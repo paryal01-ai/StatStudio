@@ -1,0 +1,3 @@
+prune validation
+prune PYPI
+exclude opencode.json

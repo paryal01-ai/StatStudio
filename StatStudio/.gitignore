@@ -19,3 +19,6 @@ dist/
 htmlcov/
 .mypy_cache/
 .DS_Store
+/PYPI/
+/validation/
+/opencode.json
