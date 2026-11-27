@@ -4,13 +4,34 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "statstudio"
-version = "0.1.0"
+version = "0.1.1"
 description = "A desktop environment for statistical analysis, visualization, and design of experiments"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "P Aryal" }]
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
+keywords = [
+    "statistics",
+    "data analysis",
+    "design of experiments",
+    "statistical modeling",
+    "desktop",
+    "pyside6",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: MacOS X",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+]
 dependencies = [
     "PySide6>=6.5",
     "pandas>=2.0",
@@ -38,6 +59,12 @@ statstudio = "statstudio.cli:main"
 
 [project.gui-scripts]
 statstudio-gui = "statstudio.app:main"
+
+[project.urls]
+Homepage = "https://github.com/paryal01-ai/StatStudio"
+Repository = "https://github.com/paryal01-ai/StatStudio"
+Issues = "https://github.com/paryal01-ai/StatStudio/issues"
+Changelog = "https://github.com/paryal01-ai/StatStudio/releases"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

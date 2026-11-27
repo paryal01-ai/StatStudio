@@ -3,6 +3,39 @@
 StatStudio is a desktop environment for statistical analysis, visualization,
 and design of experiments, built with Python and PySide6.
 
+## Install
+
+StatStudio requires Python 3.11 or newer. Install the package from PyPI:
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install statstudio
+```
+
+Launch the desktop app:
+
+```bash
+statstudio-gui
+```
+
+`statstudio` also launches the desktop app. If neither command is on your
+`PATH`, use the module fallback:
+
+```bash
+python -m statstudio
+```
+
+Install optional format and modeling support as needed:
+
+```bash
+python -m pip install "statstudio[excel]"     # legacy .xls via xlrd
+python -m pip install "statstudio[spss]"      # SPSS .sav via pyreadstat
+python -m pip install "statstudio[ml]"        # XGBoost models
+python -m pip install "statstudio[bayesian]"  # PyMC/ArviZ analysis
+```
+
+For a development checkout, see [Run from source](#run-from-source).
+
 ## Features
 
 - Multiple data tables per project with editable cells, column metadata, modeling
@@ -103,8 +136,8 @@ and known limitations. It is built into the app and works offline.
 The `examples/` directory contains CSV/STBL datasets, `.sst` projects, and Python
 scripts for quality, predictive modeling, survival analysis, time series, PCA,
 custom DOE, and Titanic random forest examples. Open the projects from **File >
-Open Project**, or search **Help > StatStudio Help...** for the example guide. Regenerate
-the assets with:
+Open Project**, or search **Help > StatStudio Help...** for the example guide.
+From a source checkout, regenerate the assets with:
 
 ```bash
 PYTHONPATH=src python examples/generate_examples.py
@@ -112,20 +145,19 @@ PYTHONPATH=src python examples/generate_examples.py
 
 See `examples/README.md` and `examples/NOTICE.md` for details and attribution.
 
-## Run
+## Run from source
 
-Without installation:
+Clone the repository and install an editable development environment:
 
 ```bash
+git clone https://github.com/paryal01-ai/StatStudio.git
+cd StatStudio
+python -m pip install -e ".[dev]"
 python run.py
 ```
 
-Or install the package:
-
-```bash
-pip install -e .
-statstudio
-```
+The editable install also provides `statstudio-gui`, `statstudio`, and
+`python -m statstudio`.
 
 ## Optional data formats
 
@@ -133,17 +165,20 @@ The base install reads CSV/TSV, Parquet, JSON, Stata, SAS, and XLSX/XLSM files.
 Two formats need optional packages:
 
 ```bash
-pip install -e ".[excel]"   # legacy .xls support via xlrd
-pip install -e ".[spss]"    # SPSS .sav support via pyreadstat
+python -m pip install "statstudio[excel]"   # legacy .xls support via xlrd
+python -m pip install "statstudio[spss]"    # SPSS .sav support via pyreadstat
 ```
 
 Other extras:
 
 ```bash
-pip install -e ".[ml]"        # XGBoost predictive models
-pip install -e ".[bayesian]"  # PyMC/ArviZ Bayesian analysis
-pip install -e ".[dev]"       # pytest, ruff, and PyInstaller
+python -m pip install "statstudio[ml]"        # XGBoost predictive models
+python -m pip install "statstudio[bayesian]"  # PyMC/ArviZ Bayesian analysis
+python -m pip install "statstudio[dev]"       # pytest, ruff, and PyInstaller
 ```
+
+When working from a source checkout, replace `"statstudio[...]"` with
+`-e ".[...]"`, for example `python -m pip install -e ".[dev]"`.
 
 ## ODBC
 
