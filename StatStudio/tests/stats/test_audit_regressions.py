@@ -1,0 +1,323 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from statstudio.core import transform
+from statstudio.core.project import JournalEntry, Project
+from statstudio.core.table import DataTable
+from statstudio.core import scripting
+from statstudio.core.formulas import evaluate_formula
+from statstudio.plots.registry import build_figure
+from statstudio.stats import descriptive, distributions, hypothesis
+from statstudio.stats.results import PlotSpec
+
+
+def _three_groups() -> pd.DataFrame:
+    rng = np.random.default_rng(7)
+    return pd.DataFrame(
+        {
+            "value": np.concatenate(
+                [rng.normal(0, 1, 15), rng.normal(1, 1, 15), rng.normal(3, 1.5, 15)]
+            ),
+            "group": np.repeat(["a", "b", "c"], 15),
+        }
+    )
+
+
+def test_posthoc_nonparametric_tests_are_distinct():
+    frame = _three_groups()
+    dunn = hypothesis.posthoc_test(frame, "value", "group", "dunn").tables[0].frame
+    steel = hypothesis.posthoc_test(frame, "value", "group", "steel-dwass").tables[0].frame
+    neuman = hypothesis.posthoc_test(frame, "value", "group", "newman-keuls").tables[0].frame
+    fisher = hypothesis.posthoc_test(frame, "value", "group", "fisher-lsd").tables[0].frame
+
+    assert not np.allclose(dunn["Adjusted p"].to_numpy(), steel["p-value"].to_numpy())
+    assert not np.allclose(neuman["p-value"].to_numpy(), fisher["p-value"].to_numpy())
+    assert {"z"} <= set(dunn.columns)
+    assert {"U", "Statistic"} <= set(steel.columns)
+    assert {"Range", "q"} <= set(neuman.columns)
+
+
+def test_recode_matches_missing_values():
+    frame = pd.DataFrame({"a": ["Yes", "No", np.nan, None]})
+    table = DataTable(frame, "T")
+    result = transform.recode_column(table, "a", {"Yes": 1, "No": 0, None: "M"}, keep_unmapped=False)
+    assert result.data["a"].tolist() == [1, 0, "M", "M"]
+
+    kept = transform.recode_column(table, "a", {"Yes": 1, "No": 0}, keep_unmapped=False)
+    assert kept.data["a"].isna().tolist() == [False, False, True, True]
+
+
+def test_string_formulas_preserve_missing_values_and_types():
+    frame = pd.DataFrame({"first": ["A", "B", None], "last": ["C", None, "D"]})
+    combined = evaluate_formula(frame, 'concat(col("first"), "-", col("last"))')
+    assert combined.isna().tolist() == [False, True, True]
+
+    table = DataTable(frame, "T")
+    transform.add_formula_column(table, "label", 'concat(col("first"), "-", col("last"))')
+    assert table.specs["label"].data_type == "text"
+    assert table.specs["label"].modeling_type == "nominal"
+    assert table.data["label"].isna().tolist() == [False, True, True]
+
+
+def test_export_and_prep_use_visible_rows(tmp_path):
+    from statstudio.io.export import export_table
+
+    frame = pd.DataFrame({"x": [1, 2, 3, 4], "g": ["a", "a", "b", "b"]})
+    table = DataTable(frame, "T")
+    table.set_excluded([1])
+    table.set_hidden([2])
+    table.set_filter('col("x") > 1')
+
+    path = export_table(table, tmp_path / "out.csv")
+    exported = pd.read_csv(path)
+    assert exported["x"].tolist() == [2, 4]
+    assert table.visible_df()["x"].tolist() == [2, 4]
+    assert table.visible_df(include_excluded=False)["x"].tolist() == [4]
+
+
+def test_distribution_bootstrap_pvalue_is_bounded():
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame({"x": rng.weibull(2.0, 30) + 1.0})
+    result = distributions.fit_distribution(frame, "x", "weibull_min")
+    metrics = result.tables[1].frame.set_index("Metric")["Value"]
+    assert 0.0 < float(metrics["KS p-value (parametric bootstrap)"]) <= 1.0
+
+
+def test_frequency_table_other_level_keeps_total_percent():
+    frame = pd.DataFrame({"g": [f"L{i}" for i in range(60)]})
+    result = descriptive.frequency_table(frame, "g", max_levels=50)
+    table = result.tables[0].frame
+    assert table.iloc[-1]["g"] == "(other levels)"
+    assert table["Count"].sum() == 60
+    assert abs(table["Percent"].sum() - 100.0) < 1e-6
+
+
+def test_bar_chart_aggregates_and_groups():
+    frame = pd.DataFrame(
+        {
+            "category": ["A", "A", "A", "B", "B", "B"],
+            "value": [1, 2, 3, 4, 5, 6],
+            "group": ["u", "v", "u", "v", "u", "v"],
+        }
+    )
+    figure = build_figure(
+        PlotSpec(kind="bar", params={"x": "category", "y": "value", "group": "group"}, data=frame)
+    )
+    ax = figure.axes[0]
+    heights = [patch.get_height() for patch in ax.patches]
+    assert sorted(heights) == [2.0, 4.0, 5.0, 10.0]
+
+
+def test_scatter_date_axis_uses_dates():
+    frame = pd.DataFrame(
+        {
+            "when": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03"]),
+            "value": [1.0, 2.0, 3.0],
+        }
+    )
+    figure = build_figure(PlotSpec(kind="scatter", params={"x": "when", "y": "value"}, data=frame))
+    x_values = figure.axes[0].collections[0].get_offsets()[:, 0]
+    assert x_values.min() > 18000
+
+
+def test_report_hash_tracks_filters_and_modeling(sample_table):
+    from statstudio.ui.main_window import MainWindow
+
+    window = MainWindow.__new__(MainWindow)
+    baseline = window._table_hash(sample_table)
+    sample_table.set_filter('col("x") > 0')
+    filtered = window._table_hash(sample_table)
+    sample_table.set_modeling_type("x", "nominal")
+    modeled = window._table_hash(sample_table)
+    assert baseline != filtered
+    assert filtered != modeled
+
+
+def test_cumulative_script_skips_undone_entries(sample_table):
+    project = Project(name="P")
+    project.add_table(sample_table)
+    project.add_journal(
+        JournalEntry(
+            kind="data_prep",
+            operation="filter",
+            result_table=sample_table.name,
+            code="_tables['Sample'].set_filter('col(\"x\") > 0')",
+            undone=True,
+        )
+    )
+    script = scripting.cumulative_script(project)
+    assert "(undone)" in script
+    assert "set_filter" not in script
+
+
+def test_cumulative_script_seeds_tables_without_creation_events(sample_table):
+    project = Project(name="P")
+    project.add_table(sample_table)
+    project.add_journal(
+        JournalEntry(
+            kind="data_prep",
+            operation="rename_column",
+            result_table=sample_table.name,
+            params={"old": "x", "new": "x2"},
+            code=f"_tables[{sample_table.name!r}].rename_column('x', 'x2')",
+        )
+    )
+    script = scripting.cumulative_script(project)
+    assert "already reflected in the seeded table snapshot" in script
+    assert f"_tables = {{name: sdk.dataset(name).copy() for name in [{sample_table.name!r}]}}" in script
+
+
+def test_tolerance_factor_uses_lower_chi_square_quantile():
+    from statstudio.stats import tolerance
+
+    result = tolerance.tolerance_interval(
+        pd.DataFrame({"x": np.random.default_rng(1).normal(0, 1, 10)}), "x"
+    )
+    k = float(result.tables[0].frame["K Factor"].iloc[0])
+    assert 3.0 < k < 3.6
+
+
+def test_contingency_g_statistic_handles_zero_cells():
+    frame = pd.DataFrame(
+        {
+            "row": ["a", "a", "b", "b", "c", "c"],
+            "col": ["x", "y", "x", "x", "y", "y"],
+        }
+    )
+    result = hypothesis.contingency_table(frame, "row", "col")
+    tests = result.tables[2].frame
+    g = float(tests[tests["Test"] == "Likelihood-Ratio G"]["Statistic"].iloc[0])
+    assert np.isfinite(g)
+
+
+def test_find_replace_literal_does_not_interpret_replacement():
+    table = DataTable(pd.DataFrame({"a": ["x", "y"]}), "T")
+    transform.find_replace(table, ["a"], "x", r"\\1", regex=False, match_case=True, whole_cell=False)
+    assert table.data["a"].tolist() == [r"\\1", "y"]
+
+
+def test_text_to_columns_preserves_missing():
+    table = DataTable(pd.DataFrame({"a": ["x,y", None]}), "T")
+    result = transform.text_to_columns(table, "a", ",")
+    assert result.data.iloc[1].isna().all()
+
+
+def test_round_accepts_decimals_keyword():
+    series = evaluate_formula(pd.DataFrame({"x": [1.2345]}), 'round(col("x"), decimals=2)')
+    assert series.tolist() == [1.23]
+
+
+def test_date_detection_does_not_convert_fractions(tmp_path):
+    from statstudio.io.file_import import _convert_date_columns
+
+    frame = _convert_date_columns(pd.DataFrame({"a": ["1/2", "3/4", "5/8"]}))
+    assert frame["a"].dtype == object
+
+
+def test_overall_desirability_aligns_importance_with_nan():
+    from statstudio.stats.desirability import overall_desirability
+
+    score = overall_desirability([0.9, float("nan"), 0.1], [1.0, 99.0, 1.0])
+    assert np.isfinite(score)
+
+
+def test_set_cells_preserves_integer_dtype_for_integers():
+    table = DataTable(pd.DataFrame({"a": [1, 2, 3]}), "T")
+    table.set_cells([(table.data.index[0], "a", "5")])
+    assert pd.api.types.is_integer_dtype(table.data["a"].dtype)
+    assert table.data["a"].iloc[0] == 5
+
+
+def test_set_cells_upcasts_only_for_fractional_values():
+    table = DataTable(pd.DataFrame({"a": [1, 2, 3]}), "T")
+    table.set_cells([(table.data.index[0], "a", "5.5")])
+    assert pd.api.types.is_float_dtype(table.data["a"].dtype)
+    assert table.data["a"].iloc[0] == 5.5
+
+
+def test_gee_qic_is_a_number():
+    from statstudio.stats import regression
+
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame(
+        {
+            "y": rng.normal(size=40),
+            "x": rng.normal(size=40),
+            "group": np.repeat(np.arange(10), 4),
+        }
+    )
+    result = regression.gee_regression(frame, "y", ["x"], "group")
+    qic = result.tables[1].frame["QIC"].iloc[0]
+    assert np.isfinite(float(qic))
+
+
+def test_proportion_test_rejects_more_than_two_levels():
+    import pytest
+
+    frame = pd.DataFrame({"flag": ["a", "b", "c", "a"], "group": ["x", "y", "z", "x"]})
+    with pytest.raises(ValueError):
+        hypothesis.proportion_test(frame, "flag", "a", group="group")
+
+
+def test_fit_y_by_x_numeric_branch_replays_with_factor():
+    rng = np.random.default_rng(5)
+    frame = pd.DataFrame({"x": rng.normal(size=40), "y": rng.normal(size=40)})
+    frame["y"] = 2 * frame["x"] + frame["y"] * 0.1
+    result = hypothesis.fit_y_by_x(frame, "y", "x")
+    code = scripting.analysis_code(result)
+    assert "fit_y_by_x" in code
+    assert "factor='x'" in code
+
+
+def test_power_sample_size_uses_distinct_analysis_type():
+    from statstudio.stats import power
+
+    result = power.sample_size_t_test(0.5)
+    assert result.analysis_type == "power_t_sample_size"
+    assert "sample_size_t_test" in scripting.analysis_code(result)
+
+
+def test_stepwise_replay_records_criterion_and_candidates():
+    from statstudio.stats import regression
+
+    rng = np.random.default_rng(6)
+    x = rng.normal(size=60)
+    frame = pd.DataFrame({"y": 2 * x + rng.normal(scale=0.5, size=60), "x": x, "z": rng.normal(size=60)})
+    result = regression.stepwise_regression(frame, "y", ["x", "z"])
+    assert result.params["criterion"] == "pvalue"
+    code = scripting.analysis_code(result)
+    assert "criterion='pvalue'" in code
+    assert "predictors=['x', 'z']" in code
+
+
+def test_fisher_ci_only_for_pearson():
+    from statstudio.stats import correlation
+
+    rng = np.random.default_rng(7)
+    frame = pd.DataFrame({"a": rng.normal(size=30), "b": rng.normal(size=30), "c": rng.normal(size=30)})
+    spearman = correlation.correlation_matrix(frame, ["a", "b", "c"], "spearman")
+    titles = [table.title for table in spearman.tables]
+    assert "Fisher 95% CI Low" not in titles
+    assert spearman.notes
+    pearson = correlation.correlation_matrix(frame, ["a", "b", "c"], "pearson")
+    assert "Fisher 95% CI Low" in [table.title for table in pearson.tables]
+
+
+def test_tolerance_one_sided_factor_is_smaller():
+    from statstudio.stats import tolerance
+
+    frame = pd.DataFrame({"value": np.linspace(0, 10, 30)})
+    two_sided = tolerance.tolerance_interval(frame, "value", sided="two-sided").tables[0].frame["K Factor"].iloc[0]
+    one_sided = tolerance.tolerance_interval(frame, "value", sided="lower").tables[0].frame["K Factor"].iloc[0]
+    assert one_sided < two_sided
+
+
+def test_acf_pacf_requires_at_least_three_observations():
+    import pytest
+    from statstudio.stats import timeseries
+
+    with pytest.raises(ValueError):
+        timeseries.acf_pacf(pd.DataFrame({"x": [1.0]}), "x")
+

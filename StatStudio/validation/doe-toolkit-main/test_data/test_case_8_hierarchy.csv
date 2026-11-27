@@ -1,0 +1,26 @@
+# DOE-TOOLKIT DESIGN
+# Version: 1.0
+# Design Type: full_factorial
+# True Model: Response = 60 + 5*A + 8*A*B + 2*C
+# Note: B not significant but A*B is - tests hierarchy enforcement
+#
+# FACTOR DEFINITIONS
+# Name,Type,Changeability,Levels,Units
+# A,continuous,easy,10.0|20.0,
+# B,continuous,easy,100.0|200.0,
+# C,continuous,easy,5.0|15.0,
+#
+# RESPONSE DEFINITIONS
+# Name,Units
+# Response,
+#
+# DESIGN DATA
+StdOrder,RunOrder,A,B,C,Response
+1,5,10,100,5,60.94292815935467
+2,2,20,100,5,55.59034914457467
+3,7,10,200,5,45.75705911059712
+4,1,20,200,5,73.30689914796334
+5,8,10,100,15,67.05491400146806
+6,3,20,100,15,56.56152521871595
+7,6,10,200,15,47.62139719132477
+8,4,20,200,15,76.15882935121948

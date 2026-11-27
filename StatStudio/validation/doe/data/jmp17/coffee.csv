@@ -1,0 +1,13 @@
+Run,Grind,Temperature,Time,Charge,Station,Strength
+1,Medium,205,4,2.4,1,1.78
+2,Coarse,195,3,1.6,1,1.25
+3,Medium,205,3,1.6,1,1.10
+4,Coarse,195,4,2.4,1,1.63
+5,Coarse,205,4,1.6,2,1.26
+6,Medium,195,4,2.4,2,1.63
+7,Medium,195,3,1.6,2,1.22
+8,Coarse,205,3,2.4,2,1.51
+9,Coarse,205,4,1.6,3,1.07
+10,Coarse,195,3,2.4,3,1.26
+11,Medium,195,4,1.6,3,1.13
+12,Medium,205,3,2.4,3,1.25

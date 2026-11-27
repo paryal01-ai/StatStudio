@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import importlib.metadata
+from dataclasses import dataclass
+from typing import Any, Callable, Literal
+
+from statstudio.stats.results import AnalysisResult, PlotSpec
+
+
+@dataclass(frozen=True)
+class ParamSpec:
+    name: str
+    kind: Literal["column", "columns", "int", "float", "bool", "choice", "text"]
+    label: str = ""
+    default: Any = None
+    choices: tuple[str, ...] = ()
+    required: bool = False
+
+
+@dataclass(frozen=True)
+class AnalysisContext:
+    table: Any
+    frame: Any
+    params: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class AnalysisPlugin:
+    id: str
+    label: str
+    run: Callable[[AnalysisContext], AnalysisResult]
+    category: str = "Plugins"
+    params: tuple[ParamSpec, ...] = ()
+    primary_plots: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PlotPlugin:
+    kind: str
+    label: str
+    build: Callable[[PlotSpec], Any]
+    roles: tuple[str, ...] = ("x", "y", "group", "facet")
+    build_plotly: Callable[[PlotSpec], Any] | None = None
+
+
+class PluginRegistry:
+    def __init__(self) -> None:
+        self.analyses: dict[str, AnalysisPlugin] = {}
+        self.plots: dict[str, PlotPlugin] = {}
+        self.errors: list[str] = []
+        self.discovered = False
+
+    def register_analysis(self, plugin: AnalysisPlugin) -> AnalysisPlugin:
+        if plugin.id in self.analyses:
+            raise ValueError(f"Duplicate analysis plugin: {plugin.id}")
+        self.analyses[plugin.id] = plugin
+        return plugin
+
+    def register_plot(self, plugin: PlotPlugin) -> PlotPlugin:
+        if plugin.kind in self.plots:
+            raise ValueError(f"Duplicate plot plugin: {plugin.kind}")
+        self.plots[plugin.kind] = plugin
+        return plugin
+
+    def discover(self) -> None:
+        if self.discovered:
+            return
+        self.discovered = True
+        for group, register in (
+            ("statstudio.analyses", self.register_analysis),
+            ("statstudio.plots", self.register_plot),
+        ):
+            try:
+                entry_points = importlib.metadata.entry_points(group=group)
+            except Exception as exc:  # pragma: no cover - metadata backend failures
+                self.errors.append(f"{group}: {exc}")
+                continue
+            for entry_point in entry_points:
+                try:
+                    register(entry_point.load())
+                except Exception as exc:
+                    self.errors.append(f"{entry_point.name}: {exc}")
+
+    def plot_definitions(self) -> dict[str, dict[str, Any]]:
+        return {kind: {"label": plugin.label, "roles": list(plugin.roles)} for kind, plugin in self.plots.items()}
+
+    def run_analysis(self, plugin_id: str, table, params: dict[str, Any] | None = None) -> AnalysisResult:
+        plugin = self.analyses.get(plugin_id)
+        if plugin is None:
+            raise KeyError(f"Unknown analysis plugin: {plugin_id}")
+        context = AnalysisContext(table=table, frame=table.analysis_df(honor_modeling=True), params=dict(params or {}))
+        return plugin.run(context)
+
+    def build_plot(self, spec: PlotSpec):
+        plugin = self.plots.get(spec.kind)
+        if plugin is None:
+            raise KeyError(f"Unknown plot plugin: {spec.kind}")
+        return plugin.build(spec)
+
+
+registry = PluginRegistry()
+
+
+def run_analysis(plugin_id: str, table, params: dict[str, Any] | None = None) -> AnalysisResult:
+    registry.discover()
+    return registry.run_analysis(plugin_id, table, params)
+
+
+def build_plot(spec: PlotSpec):
+    registry.discover()
+    return registry.build_plot(spec)

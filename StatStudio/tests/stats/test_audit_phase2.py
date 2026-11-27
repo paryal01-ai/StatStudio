@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from scipy import stats as scipy_stats
+
+from statstudio.stats import custom_doe, descriptive, doe, hypothesis, quality, regression, survival, tolerance
+
+
+def test_nonparametric_tolerance_uses_widest_valid_order_statistics():
+    frame = pd.DataFrame({"x": np.linspace(0.0, 1.0, 100)})
+    result = tolerance.tolerance_interval(frame, "x", method="nonparametric")
+    row = result.tables[0].frame.iloc[0]
+    assert row["Order Statistics"] == "X(1) and X(100)"
+    assert row["Achieved Confidence"] == pytest.approx(scipy_stats.beta.sf(0.95, 99, 2))
+    assert row["Achieved Confidence"] > 0.95
+
+
+def test_nonparametric_tolerance_reports_unattainable_confidence():
+    frame = pd.DataFrame({"x": np.linspace(0.0, 1.0, 60)})
+    result = tolerance.tolerance_interval(frame, "x", method="nonparametric")
+    row = result.tables[0].frame.iloc[0]
+    assert row["Order Statistics"] == "X(1) and X(60)"
+    assert row["Achieved Confidence"] < 0.95
+    assert "below the requested" in result.notes
+
+
+def test_axial_points_use_factor_centers():
+    factors = [doe.Factor("A", 10.0, 20.0), doe.Factor("B", 100.0, 200.0)]
+    table = doe.full_factorial(factors, randomize=False)
+    augmented = doe.add_axial_points(table, alpha=2.0)
+    axial = augmented.data[augmented.data["Point Type"] == "Axial"].reset_index(drop=True)
+    assert axial.loc[0, "A"] == pytest.approx(5.0)
+    assert axial.loc[0, "B"] == pytest.approx(150.0)
+    assert axial.loc[1, "A"] == pytest.approx(25.0)
+    assert axial.loc[1, "B"] == pytest.approx(150.0)
+    assert axial.loc[2, "A"] == pytest.approx(15.0)
+    assert axial.loc[2, "B"] == pytest.approx(50.0)
+    assert axial.loc[3, "A"] == pytest.approx(15.0)
+    assert axial.loc[3, "B"] == pytest.approx(250.0)
+
+
+def test_missing_survival_event_is_not_silently_censored():
+    frame = pd.DataFrame(
+        {
+            "time": [1.0, 2.0, 3.0, 4.0, 5.0],
+            "event": [1, np.nan, 0, 1, 0],
+        }
+    )
+    result = survival.kaplan_meier(frame, "time", "event")
+    assert "4 subjects" in result.summary
+    assert "2 events" in result.summary
+
+
+def test_numeric_event_values_match_string_labels():
+    frame = pd.DataFrame({"time": [1.0, 2.0, 3.0], "event": [1, 0, 1]})
+    result = survival.kaplan_meier(frame, "time", "event", event_value="1")
+    assert "2 events" in result.summary
+
+
+def test_grouped_descriptives_keep_missing_groups_and_missing_counts():
+    frame = pd.DataFrame(
+        {
+            "x": [1.0, 2.0, np.nan, 4.0],
+            "group": ["A", None, "A", "B"],
+        }
+    )
+    result = descriptive.describe(frame, ["x"], "group")
+    table = result.tables[0].frame
+    assert "Missing" in set(table["Group"])
+    assert table.loc[table["Group"] == "A", "Missing"].iloc[0] == 1
+    assert table["N"].sum() == 3
+
+
+def test_chi_square_reports_uncorrected_pearson_statistic():
+    frame = pd.DataFrame(
+        {
+            "row": ["a"] * 30 + ["b"] * 30,
+            "col": ["x"] * 10 + ["y"] * 20 + ["x"] * 20 + ["y"] * 10,
+        }
+    )
+    result = hypothesis.chi_square_test(frame, "row", "col")
+    table = pd.crosstab(frame["row"], frame["col"])
+    expected = scipy_stats.chi2_contingency(table, correction=False)[0]
+    tested = result.tables[2].frame.iloc[0]
+    assert tested["Chi-Square"] == pytest.approx(expected)
+    alternatives = result.tables[3].frame
+    assert "Yates-corrected Pearson" in set(alternatives["Test"])
+    assert "Fisher Exact" in set(alternatives["Test"])
+
+
+def test_stepwise_selection_and_final_model_use_same_complete_cases():
+    rng = np.random.default_rng(4)
+    frame = pd.DataFrame(
+        {
+            "y": rng.normal(size=40),
+            "a": rng.normal(size=40),
+            "b": rng.normal(size=40),
+        }
+    )
+    frame["y"] = 2.0 * frame["a"] + rng.normal(0, 0.2, 40)
+    frame.loc[:4, "b"] = np.nan
+    result = regression.stepwise_regression(frame, "y", ["a", "b"])
+    metrics = next(table.frame for table in result.tables if table.title == "Model Metrics")
+    assert int(metrics.set_index("Metric").loc["N", "Value"]) == 35
+
+
+def test_boxcox_capability_with_zero_lower_limit_has_no_lower_tail():
+    frame = pd.DataFrame({"x": np.linspace(1.0, 20.0, 40)})
+    result = quality.capability(frame, "x", lsl=0.0, usl=30.0, nonnormal="boxcox")
+    row = result.tables[0].frame.iloc[0]
+    transformed_limit = -1.0 / float(row["Box-Cox Lambda"])
+    expected = scipy_stats.norm.cdf((transformed_limit - row["Mean"]) / row["Std Dev (Overall)"]) * 1e6
+    assert row["PPM Below"] == pytest.approx(expected, rel=1e-6)
+
+
+def test_custom_response_simulation_respects_linear_constraints():
+    factors = [
+        custom_doe.CustomFactor("A", role="continuous", low=0, high=10),
+        custom_doe.CustomFactor("B", role="continuous", low=0, high=10),
+    ]
+    constraint = custom_doe.LinearConstraint({"A": 1.0, "B": 1.0}, "<=", 12.0)
+    table = custom_doe.build_custom_design(
+        custom_doe.CustomDesignSpec(
+            factors=factors,
+            responses=[custom_doe.ResponseSpec("Y")],
+            terms=["A", "B", "A*B"],
+            runs=8,
+            constraints=[constraint],
+            randomize=False,
+        )
+    )
+    rng = np.random.default_rng(7)
+    table.data["Y"] = 5.0 + 0.2 * table.data["A"] + 0.1 * table.data["B"] + rng.normal(0, 0.1, len(table))
+    result = custom_doe.simulate_response(table, "Y", simulations=100, seed=3)
+    simulated = result.tables[1].frame
+    assert ((simulated["A"] + simulated["B"]) <= 12 + 1e-9).all()
+
+
+def test_xbar_limits_support_unequal_subgroup_sizes():
+    frame = pd.DataFrame(
+        {
+            "x": [1.0, 2.0, 10.0, 11.0, 12.0, 9.0, 10.0, 11.0],
+            "sg": ["a", "a", "b", "b", "b", "c", "c", "c"],
+        }
+    )
+    table = quality.spc_chart(frame, "x", "xbar_r", "sg").tables[0].frame
+    assert table["N"].tolist() == [2, 3, 3]
+    upper_delta = table["UCL"] - table["Center"]
+    assert upper_delta.iloc[0] > upper_delta.iloc[1]

@@ -1,0 +1,665 @@
+from __future__ import annotations
+
+import pandas as pd
+
+from statstudio.core.table import DataTable
+from statstudio.stats import distributions, hypothesis, predictive, quality, survival, timeseries
+from statstudio.stats.results import AnalysisResult
+from statstudio.ui.dialogs.base import BaseDialog, combo_value, text_value
+from statstudio.ui.dialogs.stats_dialogs import (
+    all_columns,
+    binary_columns,
+    categorical_columns,
+    first_categorical,
+    low_cardinality_columns,
+    numeric_columns,
+    preferred_categorical,
+)
+
+
+def _parse_int_list(text: str) -> list[int]:
+    values = []
+    for part in text.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            values.append(int(float(part)))
+        except ValueError:
+            raise ValueError(f"Invalid index: {part!r}")
+    return values
+
+
+class FitYByXDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Simple", parent)
+        numeric = numeric_columns(table)
+        self.response_combo = self.add_combo("Y (response)", numeric, default=numeric[0] if numeric else None)
+        self.factor_combo = self.add_combo("X (factor or covariate)", all_columns(table), default=first_categorical(table))
+        self.robust_check = self.add_bool("Robust standard errors (HC3, regression only)", False)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            hypothesis.fit_y_by_x(
+                self.df,
+                combo_value(self.response_combo) or "",
+                combo_value(self.factor_combo) or "",
+                self.robust_check.isChecked(),
+            )
+        )
+
+
+class TwoWayANOVADialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Two-Way ANOVA", parent)
+        numeric = numeric_columns(table)
+        categorical = low_cardinality_columns(table) or categorical_columns(table) or all_columns(table)
+        self.response_combo = self.add_combo("Response", numeric, default=numeric[0] if numeric else None)
+        self.factor1_combo = self.add_combo("Factor 1", categorical, default=categorical[0] if categorical else None)
+        self.factor2_combo = self.add_combo("Factor 2", categorical, default=categorical[1] if len(categorical) > 1 else None)
+        if len(categorical) < 2:
+            self.factor2_combo.setCurrentIndex(-1)
+        self.interaction_check = self.add_bool("Include interaction", True)
+        self.ss_combo = self.add_combo("Sums of squares", ["Type II", "Type III", "Type I"], default="Type II")
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        ss_type = params.pop("ss_type", None)
+        if ss_type is not None:
+            self.ss_combo.setCurrentText({1: "Type I", 2: "Type II", 3: "Type III"}.get(int(ss_type), "Type II"))
+        super().apply_params(params)
+
+    def compute(self) -> AnalysisResult:
+        factor2 = combo_value(self.factor2_combo)
+        if not factor2:
+            raise ValueError("Choose a second factor.")
+        return self.finish(
+            hypothesis.two_way_anova(
+                self.df,
+                combo_value(self.response_combo) or "",
+                combo_value(self.factor1_combo) or "",
+                factor2,
+                self.interaction_check.isChecked(),
+                {"Type I": 1, "Type II": 2, "Type III": 3}.get(combo_value(self.ss_combo) or "Type II", 2),
+            )
+        )
+
+
+class ContingencyDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Contingency Analysis", parent)
+        categorical = low_cardinality_columns(table) or categorical_columns(table) or all_columns(table)
+        self.row_combo = self.add_combo("Row variable", all_columns(table), default=categorical[0] if categorical else None)
+        self.column_combo = self.add_combo("Column variable", all_columns(table), default=categorical[1] if len(categorical) > 1 else None)
+        if len(categorical) < 2:
+            self.column_combo.setCurrentIndex(-1)
+
+    def compute(self) -> AnalysisResult:
+        column = combo_value(self.column_combo)
+        if not column:
+            raise ValueError("Choose a second (column) variable.")
+        return self.finish(
+            hypothesis.contingency_table(
+                self.df,
+                combo_value(self.row_combo) or "",
+                column,
+            )
+        )
+
+
+class PostHocDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Post-Hoc Comparisons", parent)
+        numeric = numeric_columns(table)
+        self.response_combo = self.add_combo("Response", numeric, default=numeric[0] if numeric else None)
+        self.factor_combo = self.add_combo("Factor", all_columns(table), default=preferred_categorical(table))
+        self.method_combo = self.add_combo(
+            "Method",
+            [
+                "Tukey HSD",
+                "Bonferroni",
+                "Dunnett (vs control)",
+                "Hsu MCB",
+                "Games-Howell",
+                "Tamhane T2",
+                "Fisher LSD",
+                "Newman-Keuls",
+                "Steel-Dwass",
+                "Dunn",
+            ],
+            default="Tukey HSD",
+        )
+        self.alpha_spin = self.add_float("Alpha", 0.05, 0.0001, 0.5, 4)
+        self.control_combo = self.add_combo("Control level (Dunnett)", [], allow_none=True)
+        self.factor_combo.currentTextChanged.connect(self._refresh_control_levels)
+        self._refresh_control_levels()
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        method = params.pop("method", None)
+        labels = {
+            "tukey": "Tukey HSD",
+            "bonferroni": "Bonferroni",
+            "dunnett": "Dunnett (vs control)",
+            "hsu": "Hsu MCB",
+            "games-howell": "Games-Howell",
+            "tamhane": "Tamhane T2",
+            "fisher-lsd": "Fisher LSD",
+            "newman-keuls": "Newman-Keuls",
+            "steel-dwass": "Steel-Dwass",
+            "dunn": "Dunn",
+        }
+        if method:
+            self.method_combo.setCurrentText(labels.get(str(method).lower(), str(method)))
+        super().apply_params(params)
+        self._refresh_control_levels()
+
+    def _refresh_control_levels(self) -> None:
+        factor = combo_value(self.factor_combo)
+        self.control_combo.blockSignals(True)
+        self.control_combo.clear()
+        self.control_combo.addItem("(none)", None)
+        if factor and factor in self.df.columns:
+            for level in sorted(pd.unique(self.df[factor].dropna()).tolist(), key=str):
+                self.control_combo.addItem(str(level), str(level))
+        self.control_combo.blockSignals(False)
+
+    def compute(self) -> AnalysisResult:
+        method = {
+            "Tukey HSD": "tukey",
+            "Bonferroni": "bonferroni",
+            "Dunnett (vs control)": "dunnett",
+            "Hsu MCB": "hsu",
+            "Games-Howell": "games-howell",
+            "Tamhane T2": "tamhane",
+            "Fisher LSD": "fisher-lsd",
+            "Newman-Keuls": "newman-keuls",
+            "Steel-Dwass": "steel-dwass",
+            "Dunn": "dunn",
+        }.get(combo_value(self.method_combo) or "", "tukey")
+        factor = combo_value(self.factor_combo) or ""
+        control = combo_value(self.control_combo)
+        if method == "dunnett" and not control:
+            levels = sorted(pd.unique(self.df[factor].dropna()).tolist(), key=str) if factor in self.df.columns else []
+            control = str(levels[0]) if levels else None
+        return self.finish(
+            hypothesis.posthoc_test(self.df, combo_value(self.response_combo) or "", factor, method, control, self.alpha_spin.value())
+        )
+
+
+class DistributionSummaryDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Distribution Summary", parent)
+        numeric = numeric_columns(table)
+        self.columns = self.add_multi("Variables", numeric, numeric[: min(4, len(numeric))])
+        self.group_combo = self.add_combo("Group by", all_columns(table), allow_none=True)
+        self.ci_spin = self.add_float("Confidence level (%)", 95.0, 50.0, 99.9, 2)
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        if params.get("ci_width") is not None:
+            self.ci_spin.setValue(float(params.pop("ci_width")))
+        super().apply_params(params)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            distributions.distribution_summary(
+                self.df,
+                self.columns.checked_items(),
+                combo_value(self.group_combo),
+                self.ci_spin.value(),
+            )
+        )
+
+
+class PredictiveDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Predictive Modeling", parent)
+        self.type_combo = self.add_combo(
+            "Model",
+            ["CART", "Random Forest", "Neural Network", "SVM", "Naive Bayes", "XGBoost", "Auto Model"],
+            default="CART",
+        )
+        numeric = numeric_columns(table)
+        self.response_combo = self.add_combo("Response", all_columns(table), default=numeric[-1] if numeric else None)
+        self.predictors = self.add_multi("Predictors", [c for c in all_columns(table)], numeric[: min(4, len(numeric))])
+        self.predictors.setMaximumHeight(130)
+        self.criterion_combo = self.add_combo("Criterion", ["Auto", "Regression", "Classification"], default="Auto")
+        self.validation_spin = self.add_float("Validation holdout (%)", 20.0, 0.0, 50.0, 1)
+        self.seed_spin = self.add_int("Random seed", 42, 0, 2_000_000_000)
+        self.depth_spin = self.add_int("Max tree depth", 6, 1, 50)
+        self.leaf_spin = self.add_int("Min samples per leaf", 1, 1, 1000)
+        self.trees_spin = self.add_int("Trees (forest)", 100, 10, 5000)
+        self.hidden_spin = self.add_int("Hidden units (neural)", 10, 1, 200)
+        self.rounds_spin = self.add_int("Boosting rounds", 100, 10, 5000)
+        self.lr_spin = self.add_float("Learning rate", 0.1, 0.001, 1.0, 4)
+        self.folds_spin = self.add_int("CV folds (Auto Model)", 5, 2, 20)
+        self.type_combo.currentTextChanged.connect(self._update_model_controls)
+        self._update_model_controls()
+
+    def _set_visible(self, widget, visible: bool) -> None:
+        self._form.setRowVisible(widget, visible)
+
+    def _update_model_controls(self, *_args) -> None:
+        model = combo_value(self.type_combo) or "CART"
+        visible = {
+            "CART": {"criterion_combo", "depth_spin", "leaf_spin"},
+            "Random Forest": {"criterion_combo", "leaf_spin", "trees_spin"},
+            "Neural Network": {"criterion_combo", "hidden_spin"},
+            "SVM": {"criterion_combo"},
+            "Naive Bayes": set(),
+            "XGBoost": {"criterion_combo", "depth_spin", "rounds_spin", "lr_spin"},
+            "Auto Model": {
+                "criterion_combo",
+                "depth_spin",
+                "leaf_spin",
+                "trees_spin",
+                "hidden_spin",
+                "rounds_spin",
+                "lr_spin",
+                "folds_spin",
+            },
+        }.get(model, set())
+        widgets = {
+            "criterion_combo": self.criterion_combo,
+            "depth_spin": self.depth_spin,
+            "leaf_spin": self.leaf_spin,
+            "trees_spin": self.trees_spin,
+            "hidden_spin": self.hidden_spin,
+            "rounds_spin": self.rounds_spin,
+            "lr_spin": self.lr_spin,
+            "folds_spin": self.folds_spin,
+        }
+        for name, widget in widgets.items():
+            self._set_visible(widget, name in visible)
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        criterion = params.pop("criterion", None)
+        if criterion:
+            self.criterion_combo.setCurrentText({"auto": "Auto", "regression": "Regression", "classification": "Classification"}.get(str(criterion).lower(), str(criterion).title()))
+        aliases = {
+            "max_depth": self.depth_spin,
+            "rf_trees": self.trees_spin,
+            "rf_min_leaf": self.leaf_spin,
+            "rounds": self.rounds_spin,
+            "learning_rate": self.lr_spin,
+            "hidden": self.hidden_spin,
+            "folds": self.folds_spin,
+            "validation": self.validation_spin,
+        }
+        for key, widget in aliases.items():
+            if params.get(key) is not None:
+                widget.setValue(params.pop(key))
+        super().apply_params(params)
+        self._update_model_controls()
+
+    def apply_kind(self, kind: str) -> None:
+        label = {
+            "cart": "CART",
+            "random_forest": "Random Forest",
+            "neural": "Neural Network",
+            "svm": "SVM",
+            "naive_bayes": "Naive Bayes",
+            "xgboost": "XGBoost",
+            "automl": "Auto Model",
+        }.get(kind)
+        if label:
+            self.type_combo.setCurrentText(label)
+
+    def _request(self):
+        response = combo_value(self.response_combo) or ""
+        predictors = [p for p in self.predictors.checked_items() if p != response]
+        criterion = {"Auto": "auto", "Regression": "regression", "Classification": "classification"}.get(combo_value(self.criterion_combo) or "Auto", "auto")
+        return {
+            "df": self.df,
+            "response": response,
+            "predictors": predictors,
+            "criterion": criterion,
+            "validation": self.validation_spin.value(),
+            "seed": self.seed_spin.value(),
+            "kind": combo_value(self.type_combo),
+            "max_depth": self.depth_spin.value(),
+            "leaf": self.leaf_spin.value(),
+            "trees": self.trees_spin.value(),
+            "hidden": self.hidden_spin.value(),
+            "rounds": self.rounds_spin.value(),
+            "learning_rate": self.lr_spin.value(),
+            "folds": self.folds_spin.value(),
+        }
+
+    @staticmethod
+    def _run_request(values):
+        df = values["df"]
+        response = values["response"]
+        predictors = values["predictors"]
+        criterion = values["criterion"]
+        validation = values["validation"]
+        seed = values["seed"]
+        kind = values["kind"]
+        if kind == "CART":
+            return predictive.cart(df, response, predictors, criterion, values["max_depth"], values["leaf"], 0.0, validation, seed)
+        if kind == "Random Forest":
+            return predictive.random_forest(df, response, predictors, criterion, values["trees"], None, values["leaf"], validation, seed)
+        if kind == "Neural Network":
+            return predictive.neural_network(df, response, predictors, criterion, values["hidden"], 0.0001, 500, validation, seed)
+        if kind == "SVM":
+            return predictive.svm_model(df, response, predictors, criterion, 1.0, "scale", validation, seed)
+        if kind == "Naive Bayes":
+            return predictive.naive_bayes(df, response, predictors, "classification", validation, seed)
+        if kind == "XGBoost":
+            return predictive.xgboost_model(df, response, predictors, criterion, values["rounds"], values["max_depth"], values["learning_rate"], 1.0, 1.0, 1.0, 1.0, 0.0, validation, seed)
+        return predictive.automl(
+            df,
+            response,
+            predictors,
+            criterion,
+            validation,
+            values["folds"],
+            seed,
+            values["max_depth"],
+            0.0,
+            values["trees"],
+            None,
+            values["leaf"],
+            values["rounds"],
+            values["max_depth"],
+            values["learning_rate"],
+            values["hidden"],
+            0.0001,
+            500,
+        )
+
+    def make_job(self):
+        values = self._request()
+        return lambda token, progress: self._run_request(values)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(self._run_request(self._request()))
+
+
+class GageRRDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Gage R&R", parent)
+        numeric = numeric_columns(table)
+        self.measure_combo = self.add_combo("Measurement", numeric, default=numeric[0] if numeric else None)
+        low_card = low_cardinality_columns(table)
+        self.part_combo = self.add_combo("Part", all_columns(table), default=low_card[0] if low_card else None)
+        self.operator_combo = self.add_combo("Operator", all_columns(table), default=low_card[1] if len(low_card) > 1 else None)
+        self.batch_combo = self.add_combo("Batch (expanded design)", all_columns(table), allow_none=True, default=low_card[2] if len(low_card) > 2 else None)
+        self.design_combo = self.add_combo("Design", ["Crossed", "Nested", "Expanded"], default="Crossed")
+        self.interaction_check = self.add_bool("Include part x operator interaction", True)
+        self.tolerance_edit = self.add_text("Tolerance (optional)", "")
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            quality.gage_rr(
+                self.df,
+                combo_value(self.measure_combo) or "",
+                combo_value(self.part_combo) or "",
+                combo_value(self.operator_combo) or "",
+                (combo_value(self.design_combo) or "crossed").lower(),
+                self.interaction_check.isChecked(),
+                combo_value(self.batch_combo),
+                float(text_value(self.tolerance_edit)) if text_value(self.tolerance_edit) else None,
+            )
+        )
+
+
+class CompetingRiskDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Competing Risks", parent)
+        numeric = numeric_columns(table)
+        self.time_combo = self.add_combo("Time", numeric, default=numeric[0] if numeric else None)
+        binaries = binary_columns(table)
+        self.event_combo = self.add_combo("Event code column", all_columns(table), default=binaries[0] if binaries else None)
+        self.event_value_edit = self.add_text("Event of interest value", "1")
+        self.competing_value_edit = self.add_text("Competing event value", "2")
+        self.group_combo = self.add_combo("Group (optional)", all_columns(table), allow_none=True)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            survival.cumulative_incidence(
+                self.df,
+                combo_value(self.time_combo) or "",
+                combo_value(self.event_combo) or "",
+                text_value(self.event_value_edit) or None,
+                text_value(self.competing_value_edit) or None,
+                combo_value(self.group_combo),
+            )
+        )
+
+
+class ReliabilityDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Reliability / Weibull", parent)
+        numeric = numeric_columns(table)
+        self.time_combo = self.add_combo("Time", numeric, default=numeric[0] if numeric else None)
+        binaries = binary_columns(table)
+        self.event_combo = self.add_combo("Event / censor", all_columns(table), default=binaries[0] if binaries else None)
+        self.event_value_edit = self.add_text("Event value (blank = auto)", "")
+        self.dist_combo = self.add_combo("Distribution", ["Weibull", "Exponential", "Lognormal", "Loglogistic"], default="Weibull")
+        self.predictors = self.add_multi("Accelerating covariates", all_columns(table), [])
+        self.predictors.setMaximumHeight(110)
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        distribution = params.pop("distribution", None)
+        if distribution:
+            self.dist_combo.setCurrentText(str(distribution).title())
+        super().apply_params(params)
+
+    def make_job(self):
+        df = self.df
+        time = combo_value(self.time_combo) or ""
+        event = combo_value(self.event_combo) or ""
+        predictors = [p for p in self.predictors.checked_items() if p not in {time, event}]
+        distribution = (combo_value(self.dist_combo) or "weibull").lower()
+        event_value = text_value(self.event_value_edit) or None
+        return lambda token, progress: survival.weibull_aft(df, time, event, predictors, distribution, event_value)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            survival.weibull_aft(
+                self.df,
+                combo_value(self.time_combo) or "",
+                combo_value(self.event_combo) or "",
+                self.predictors.checked_items(),
+                (combo_value(self.dist_combo) or "weibull").lower(),
+                text_value(self.event_value_edit) or None,
+            )
+        )
+
+
+class ZeroFailureReliabilityDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Reliability with Zero Failures", parent)
+        self.add_label("Reliability demonstration with zero observed failures.")
+        self.test_time_spin = self.add_float("Test time per unit", 100.0, 0.0001, 1e12, 4)
+        self.units_spin = self.add_int("Units tested", 1, 1, 1_000_000)
+        self.confidence_spin = self.add_float("Confidence (%)", 95.0, 50.0, 99.999, 3)
+        self.shape_spin = self.add_float("Weibull shape", 1.0, 0.0001, 1000.0, 4)
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        if params.get("confidence") is not None:
+            self.confidence_spin.setValue(float(params.pop("confidence")) * 100.0)
+        super().apply_params(params)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            survival.reliability_zero_failures(
+                self.test_time_spin.value(),
+                self.units_spin.value(),
+                self.confidence_spin.value() / 100.0,
+                self.shape_spin.value(),
+            )
+        )
+
+
+class ForecastDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Forecast", parent)
+        self.column_combo = self.add_combo("Series", numeric_columns(table))
+        self.method_combo = self.add_combo(
+            "Method",
+            ["Auto (ETS)", "ARIMA", "Manual ARIMA", "STL", "Seasonal naive", "Naive", "Mean", "Drift"],
+            default="Auto (ETS)",
+        )
+        self.period_spin = self.add_int("Seasonal period", 12, 0, 1000)
+        self.horizon_spin = self.add_int("Horizon", 12, 1, 1000)
+        self.level_spin = self.add_float("Confidence level (%)", 95.0, 50.0, 99.9, 2)
+        self.p_spin = self.add_int("p", 1, 0, 10)
+        self.d_spin = self.add_int("d", 0, 0, 3)
+        self.q_spin = self.add_int("q", 0, 0, 10)
+        self.sp_spin = self.add_int("Seasonal P", 0, 0, 5)
+        self.sd_spin = self.add_int("Seasonal D", 0, 0, 2)
+        self.sq_spin = self.add_int("Seasonal Q", 0, 0, 5)
+        self.seasonal_period_spin = self.add_int("Seasonal period (SARIMA)", 0, 0, 365)
+        self.term_combo = self.add_combo("ARIMA term", ["none", "constant", "trend", "constant+trend"], default="none")
+        self.backtest_spin = self.add_int("Backtest windows", 0, 0, 50)
+        self.pulse_edit = self.add_text("Pulse interventions (indices, comma separated)", "")
+        self.step_edit = self.add_text("Step interventions (indices, comma separated)", "")
+        self.robust_check = self.add_bool("Robust STL", False)
+
+    def apply_kind(self, kind: str) -> None:
+        label = {
+            "forecast": "Auto (ETS)",
+            "arima": "ARIMA",
+            "exponential_smoothing": "Auto (ETS)",
+        }.get(kind)
+        if label:
+            self.method_combo.setCurrentText(label)
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        method = params.get("method")
+        label = {
+            "auto": "Auto (ETS)",
+            "arima": "ARIMA",
+            "manual": "Manual ARIMA",
+            "stl": "STL",
+            "snaive": "Seasonal naive",
+            "naive": "Naive",
+            "mean": "Mean",
+            "drift": "Drift",
+        }.get(method or "")
+        if label:
+            self.method_combo.setCurrentText(label)
+        order = params.get("order")
+        if order and len(order) >= 3:
+            self.p_spin.setValue(int(order[0]))
+            self.d_spin.setValue(int(order[1]))
+            self.q_spin.setValue(int(order[2]))
+        seasonal_order = params.get("seasonal_order")
+        if seasonal_order and len(seasonal_order) >= 4:
+            self.sp_spin.setValue(int(seasonal_order[0]))
+            self.sd_spin.setValue(int(seasonal_order[1]))
+            self.sq_spin.setValue(int(seasonal_order[2]))
+            self.seasonal_period_spin.setValue(int(seasonal_order[3]))
+        manual_term = params.get("manual_term")
+        if manual_term:
+            label = {"none": "none", "c": "constant", "t": "trend", "ct": "constant+trend"}.get(manual_term)
+            if label:
+                self.term_combo.setCurrentText(label)
+        super().apply_params(params)
+
+    def make_job(self):
+        method = {
+            "Auto (ETS)": "auto",
+            "ARIMA": "arima",
+            "Manual ARIMA": "manual",
+            "STL": "stl",
+            "Seasonal naive": "snaive",
+            "Naive": "naive",
+            "Mean": "mean",
+            "Drift": "drift",
+        }.get(combo_value(self.method_combo) or "Auto (ETS)", "auto")
+        term = {"none": "none", "constant": "c", "trend": "t", "constant+trend": "ct"}.get(combo_value(self.term_combo) or "none", "none")
+        seasonal = None
+        if self.seasonal_period_spin.value() > 0:
+            seasonal = (self.sp_spin.value(), self.sd_spin.value(), self.sq_spin.value(), self.seasonal_period_spin.value())
+        values = {
+            "df": self.df,
+            "column": combo_value(self.column_combo) or "",
+            "method": method,
+            "period": self.period_spin.value() or None,
+            "horizon": self.horizon_spin.value(),
+            "level": self.level_spin.value(),
+            "order": (self.p_spin.value(), self.d_spin.value(), self.q_spin.value()),
+            "seasonal_order": seasonal,
+            "manual_term": term,
+            "backtest": self.backtest_spin.value(),
+            "pulse": _parse_int_list(text_value(self.pulse_edit)),
+            "step": _parse_int_list(text_value(self.step_edit)),
+            "robust": self.robust_check.isChecked(),
+        }
+        return lambda token, progress: timeseries.forecast(
+            values["df"],
+            values["column"],
+            method=values["method"],
+            period=values["period"],
+            horizon=values["horizon"],
+            level=values["level"],
+            order=values["order"],
+            seasonal_order=values["seasonal_order"],
+            manual_term=values["manual_term"],
+            backtest=values["backtest"],
+            pulse=values["pulse"],
+            step=values["step"],
+            robust=values["robust"],
+        )
+
+    def compute(self) -> AnalysisResult:
+        method = {
+            "Auto (ETS)": "auto",
+            "ARIMA": "arima",
+            "Manual ARIMA": "manual",
+            "STL": "stl",
+            "Seasonal naive": "snaive",
+            "Naive": "naive",
+            "Mean": "mean",
+            "Drift": "drift",
+        }.get(combo_value(self.method_combo) or "Auto (ETS)", "auto")
+        term = {"none": "none", "constant": "c", "trend": "t", "constant+trend": "ct"}.get(combo_value(self.term_combo) or "none", "none")
+        seasonal = None
+        if self.seasonal_period_spin.value() > 0:
+            seasonal = (self.sp_spin.value(), self.sd_spin.value(), self.sq_spin.value(), self.seasonal_period_spin.value())
+        period = self.period_spin.value() or None
+        return self.finish(
+            timeseries.forecast(
+                self.df,
+                combo_value(self.column_combo) or "",
+                method=method,
+                period=period,
+                horizon=self.horizon_spin.value(),
+                level=self.level_spin.value(),
+                order=(self.p_spin.value(), self.d_spin.value(), self.q_spin.value()),
+                seasonal_order=seasonal,
+                manual_term=term,
+                backtest=self.backtest_spin.value(),
+                pulse=_parse_int_list(text_value(self.pulse_edit)),
+                step=_parse_int_list(text_value(self.step_edit)),
+                robust=self.robust_check.isChecked(),
+            )
+        )
+
+
+class STLDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "STL Decomposition", parent)
+        self.column_combo = self.add_combo("Series", numeric_columns(table))
+        self.period_spin = self.add_int("Period", 12, 2, 1000)
+        self.seasonal_spin = self.add_int("Seasonal smoother", 7, 3, 101)
+        self.robust_check = self.add_bool("Robust", False)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            timeseries.stl_decomposition(
+                self.df,
+                combo_value(self.column_combo) or "",
+                self.period_spin.value(),
+                self.seasonal_spin.value(),
+                self.robust_check.isChecked(),
+            )
+        )

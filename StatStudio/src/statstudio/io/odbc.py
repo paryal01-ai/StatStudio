@@ -1,0 +1,334 @@
+from __future__ import annotations
+
+import getpass
+import re
+from dataclasses import asdict, dataclass
+from decimal import Decimal
+from datetime import date, datetime
+from typing import Any
+
+import pandas as pd
+
+from statstudio.core.table import DataTable
+
+try:  # pragma: no cover - optional runtime dependency
+    import pyodbc
+except Exception:  # pragma: no cover
+    pyodbc = None  # type: ignore[assignment]
+
+try:  # pragma: no cover - optional runtime dependency
+    import keyring
+except Exception:  # pragma: no cover
+    keyring = None  # type: ignore[assignment]
+
+
+SERVICE_NAME = "statstudio-odbc"
+_SENSITIVE_KEYS = {"pwd", "password", "uid", "user", "user id", "username", "pass"}
+_WRITE_KEYWORDS = re.compile(
+    r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|call|exec|execute|attach|detach|vacuum|into)\b",
+    re.IGNORECASE,
+)
+
+
+class OdbcError(RuntimeError):
+    pass
+
+
+def _odbc_value(value: str) -> str:
+    text = str(value)
+    if any(character in text for character in ";{}") or text != text.strip():
+        return "{" + text.replace("}", "}}") + "}"
+    return text
+
+
+def _scrub_extra(extra: str) -> str:
+    parts = []
+    for part in str(extra or "").replace("\r", ";").replace("\n", ";").split(";"):
+        if not part.strip():
+            continue
+        key = part.split("=", 1)[0].strip().lower()
+        if key in _SENSITIVE_KEYS:
+            continue
+        parts.append(part.strip())
+    return ";".join(parts)
+
+
+def quote_identifier(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+_quote_identifier = quote_identifier
+
+
+def validate_read_query(query: str) -> str:
+    text = str(query or "").strip()
+    if not text:
+        raise OdbcError("Enter a SQL query.")
+    body = text[:-1].rstrip() if text.endswith(";") else text
+    if ";" in body:
+        raise OdbcError("Only one read-only SQL statement can be previewed or imported at a time.")
+    first = body.lstrip().split(None, 1)[0].lower()
+    if first not in {"select", "with", "show", "describe", "desc", "explain"}:
+        raise OdbcError("Only read-only SELECT/WITH/EXPLAIN queries are allowed.")
+    if _WRITE_KEYWORDS.search(body):
+        raise OdbcError("The SQL query contains a statement that can modify the database.")
+    return text
+
+
+@dataclass
+class OdbcProfile:
+    name: str = "New Connection"
+    dsn: str = ""
+    driver: str = ""
+    server: str = ""
+    database: str = ""
+    username: str = ""
+    password: str = ""
+    trusted_connection: bool = False
+    extra: str = ""
+    use_dsn: bool = True
+    remember_password: bool = False
+
+    def connection_string(self) -> str:
+        if self.use_dsn and self.dsn:
+            parts = [f"DSN={_odbc_value(self.dsn)}"]
+            if self.username:
+                parts.append(f"UID={_odbc_value(self.username)}")
+            if self.password:
+                parts.append(f"PWD={_odbc_value(self.password)}")
+            if self.extra:
+                parts.append(self.extra)
+            return ";".join(parts) + ";"
+        if not self.driver:
+            raise OdbcError("Choose an ODBC driver or a DSN.")
+        parts = [f"DRIVER={{{self.driver}}}"]
+        if self.server:
+            parts.append(f"SERVER={_odbc_value(self.server)}")
+        if self.database:
+            parts.append(f"DATABASE={_odbc_value(self.database)}")
+        if self.trusted_connection:
+            parts.append("Trusted_Connection=yes")
+        else:
+            if self.username:
+                parts.append(f"UID={_odbc_value(self.username)}")
+            if self.password:
+                parts.append(f"PWD={_odbc_value(self.password)}")
+        if self.extra:
+            parts.append(self.extra)
+        return ";".join(parts) + ";"
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["password"] = ""
+        payload["extra"] = _scrub_extra(self.extra)
+        return payload
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> "OdbcProfile":
+        known = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
+        profile = cls(**{k: v for k, v in payload.items() if k in known})
+        if profile.remember_password:
+            profile.password = load_password(profile.name) or ""
+        return profile
+
+
+def available_drivers() -> list[str]:
+    if pyodbc is None:
+        return []
+    try:
+        return list(pyodbc.drivers())
+    except Exception:
+        return []
+
+
+def available_dsns() -> dict[str, str]:
+    if pyodbc is None:
+        return {}
+    try:
+        return dict(pyodbc.dataSources())
+    except Exception:
+        return {}
+
+
+def default_username() -> str:
+    try:
+        return getpass.getuser()
+    except Exception:
+        return ""
+
+
+def _require_pyodbc() -> None:
+    if pyodbc is None:
+        raise OdbcError("pyodbc is not installed. Install it with: pip install pyodbc")
+
+
+def _coerce_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """Convert driver-native scalar types (Decimal, date) into pandas-friendly types."""
+    for column in frame.columns:
+        series = frame[column]
+        if series.dtype != object:
+            continue
+        non_missing = series.dropna()
+        if non_missing.empty:
+            continue
+        sample = non_missing.iloc[:100]
+        if all(isinstance(value, Decimal) for value in sample):
+            converted = series.map(lambda value: float(value) if isinstance(value, Decimal) else value)
+            if pd.to_numeric(converted, errors="coerce").notna().sum() == len(non_missing):
+                frame[column] = pd.to_numeric(converted, errors="coerce")
+        elif all(isinstance(value, (date, datetime)) for value in sample):
+            frame[column] = pd.to_datetime(series, errors="coerce")
+    return frame
+
+
+def connect(profile: OdbcProfile, timeout: int = 15):
+    _require_pyodbc()
+    try:
+        return pyodbc.connect(profile.connection_string(), timeout=timeout)
+    except Exception as exc:
+        raise OdbcError(str(exc)) from exc
+
+
+def test_connection(profile: OdbcProfile) -> tuple[bool, str]:
+    try:
+        connection = connect(profile)
+        cursor = connection.cursor()
+        cursor.execute("SELECT 1")
+        cursor.fetchone()
+        cursor.close()
+        connection.close()
+        return True, "Connection successful."
+    except Exception as exc:
+        return False, str(exc)
+
+
+def list_schemas(profile: OdbcProfile) -> list[str]:
+    connection = connect(profile)
+    try:
+        cursor = connection.cursor()
+        schemas = set()
+        for row in cursor.tables(tableType="TABLE"):
+            schema = row.table_schem or ""
+            if schema:
+                schemas.add(str(schema))
+        return sorted(schemas)
+    finally:
+        connection.close()
+
+
+def list_tables(profile: OdbcProfile) -> list[dict[str, str]]:
+    connection = connect(profile)
+    try:
+        cursor = connection.cursor()
+        tables = []
+        for row in cursor.tables():
+            table_type = (row.table_type or "").upper()
+            if "TABLE" not in table_type and "VIEW" not in table_type:
+                continue
+            tables.append(
+                {
+                    "schema": str(row.table_schem or ""),
+                    "table": str(row.table_name or ""),
+                    "type": str(row.table_type or ""),
+                }
+            )
+        return sorted(tables, key=lambda item: (item["schema"], item["table"]))
+    finally:
+        connection.close()
+
+
+def preview_query(profile: OdbcProfile, query: str, limit: int = 100) -> pd.DataFrame:
+    query = validate_read_query(query)
+    connection = connect(profile)
+    try:
+        cursor = connection.cursor()
+        cursor.execute(query)
+        if cursor.description is None:
+            return pd.DataFrame()
+        columns = [item[0] for item in cursor.description]
+        rows = cursor.fetchmany(limit)
+        return _coerce_frame(pd.DataFrame.from_records(rows, columns=columns))
+    except Exception as exc:
+        raise OdbcError(str(exc)) from exc
+    finally:
+        connection.close()
+
+
+def import_query(
+    profile: OdbcProfile,
+    query: str,
+    name: str = "ODBC Query",
+    chunk_size: int = 50_000,
+) -> DataTable:
+    query = validate_read_query(query)
+    connection = connect(profile)
+    frames: list[pd.DataFrame] = []
+    try:
+        cursor = connection.cursor()
+        cursor.execute(query)
+        if cursor.description is None:
+            raise OdbcError("The query did not return a result set.")
+        columns = [item[0] for item in cursor.description]
+        while True:
+            rows = cursor.fetchmany(chunk_size)
+            if not rows:
+                break
+            frames.append(pd.DataFrame.from_records(rows, columns=columns))
+            if sum(len(f) for f in frames) > 20_000_000:
+                raise OdbcError("Result set is too large to load into memory.")
+        frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
+        frame = _coerce_frame(frame)
+    except OdbcError:
+        raise
+    except Exception as exc:
+        raise OdbcError(str(exc)) from exc
+    finally:
+        connection.close()
+    table = DataTable(frame, name=name, source=f"ODBC: {profile.name}")
+    table.metadata["odbc"] = {"profile": profile.name, "query": query}
+    return table
+
+
+def import_table(
+    profile: OdbcProfile,
+    schema: str,
+    table_name: str,
+    limit: int | None = None,
+) -> DataTable:
+    qualified = (
+        f"{_quote_identifier(schema)}.{_quote_identifier(table_name)}"
+        if schema
+        else _quote_identifier(table_name)
+    )
+    query = f"SELECT * FROM {qualified}"
+    if limit:
+        # LIMIT is supported by many engines but not all; use only when requested.
+        query += f" LIMIT {int(limit)}"
+    return import_query(profile, query, name=table_name)
+
+
+def save_password(profile: OdbcProfile) -> None:
+    if keyring is None:
+        return
+    try:
+        keyring.set_password(SERVICE_NAME, profile.name, profile.password)
+    except Exception:
+        pass
+
+
+def load_password(profile_name: str) -> str | None:
+    if keyring is None:
+        return None
+    try:
+        return keyring.get_password(SERVICE_NAME, profile_name)
+    except Exception:
+        return None
+
+
+def delete_password(profile_name: str) -> None:
+    if keyring is None:
+        return
+    try:
+        keyring.delete_password(SERVICE_NAME, profile_name)
+    except Exception:
+        pass

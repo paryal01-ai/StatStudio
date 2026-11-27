@@ -1,0 +1,26 @@
+# DOE-TOOLKIT DESIGN
+# Version: 1.0
+# Design Type: full_factorial
+# True Model: Quality = 70 + 6*A + 4*B - 2*C + 3*A*B
+# Outlier: Run 5 is outlier (40 vs expected ~78)
+#
+# FACTOR DEFINITIONS
+# Name,Type,Changeability,Levels,Units
+# A,continuous,easy,100.0|200.0,
+# B,continuous,easy,50.0|150.0,
+# C,continuous,easy,10.0|30.0,
+#
+# RESPONSE DEFINITIONS
+# Name,Units
+# Quality,score
+#
+# DESIGN DATA
+StdOrder,RunOrder,A,B,C,Quality
+1,1,100,50,10,65.66792173618587
+2,2,200,50,10,71.7313677145546
+3,3,100,150,10,72.16266019747732
+4,4,200,150,10,85.97051386817839
+5,5,100,50,30,40.0
+6,6,200,50,30,68.27836236308089
+7,7,100,150,30,63.8207529766453
+8,8,200,150,30,80.48926382368263

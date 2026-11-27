@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+import importlib
+from typing import Any
+
+_MODULES: dict[str, str] = {
+    "ANOVADialog": "stats_dialogs",
+    "AppendDialog": "table_dialogs",
+    "BayesianANOVADialog": "bayesian_dialogs",
+    "BayesianLinearRegressionDialog": "bayesian_dialogs",
+    "BayesianLogisticRegressionDialog": "bayesian_dialogs",
+    "BayesianOptimizationDialog": "bayesian_optimization_dialog",
+    "BayesianTwoSampleDialog": "bayesian_dialogs",
+    "ChiSquareDialog": "stats_dialogs",
+    "ColumnManagerDialog": "table_dialogs",
+    "ColumnPropertiesDialog": "table_dialogs",
+    "ColumnSwitcherDialog": "plot_dialog",
+    "CompetingRiskDialog": "extended_dialogs",
+    "ContingencyDialog": "extended_dialogs",
+    "CorrelationDialog": "stats_dialogs",
+    "CovarianceDialog": "stats_dialogs",
+    "CSVOptionsDialog": "table_dialogs",
+    "CustomDesignDialog": "custom_doe_dialog",
+    "DescriptiveDialog": "stats_dialogs",
+    "DistributionIDDialog": "advanced_dialogs",
+    "DistributionSummaryDialog": "extended_dialogs",
+    "DistributionDialog": "stats_dialogs",
+    "DOEAnalysisDialog": "stats_dialogs",
+    "DOEDesignDialog": "doe_dialogs",
+    "DuplicateTableDialog": "table_dialogs",
+    "EquivalentTestDialog": "advanced_dialogs",
+    "FilterDialog": "table_dialogs",
+    "FindReplaceDialog": "table_dialogs",
+    "FitYByXDialog": "extended_dialogs",
+    "ForecastDialog": "extended_dialogs",
+    "FormulaDialog": "table_dialogs",
+    "FrequencyDialog": "stats_dialogs",
+    "FriedmanDialog": "advanced_dialogs",
+    "GroupSummaryDialog": "stats_dialogs",
+    "ImportPreviewDialog": "table_dialogs",
+    "JoinDialog": "table_dialogs",
+    "MannWhitneyDialog": "stats_dialogs",
+    "MissingDialog": "table_dialogs",
+    "MoodMedianDialog": "advanced_dialogs",
+    "MultiResponseDialog": "advanced_dialogs",
+    "MultivariateDialog": "stats_dialogs",
+    "NewColumnDialog": "table_dialogs",
+    "NewTableDialog": "table_dialogs",
+    "NormalityDialog": "stats_dialogs",
+    "ODBCDialog": "odbc_dialog",
+    "PasteDialog": "table_dialogs",
+    "PlotDialog": "plot_dialog",
+    "PostHocDialog": "extended_dialogs",
+    "PowerDialog": "stats_dialogs",
+    "PredictiveDialog": "extended_dialogs",
+    "ProcessScreeningDialog": "advanced_dialogs",
+    "ProfilerDialog": "advanced_dialogs",
+    "ProportionDialog": "stats_dialogs",
+    "QualityDialog": "stats_dialogs",
+    "RecodeDialog": "table_dialogs",
+    "RegressionDialog": "stats_dialogs",
+    "RegressionMultiResponseDialog": "stats_dialogs",
+    "RegressionProfilerDialog": "stats_dialogs",
+    "ReliabilityDialog": "extended_dialogs",
+    "RenameTableDialog": "table_dialogs",
+    "ReportComposerDialog": "report_composer",
+    "RunsTestDialog": "advanced_dialogs",
+    "SignTestDialog": "advanced_dialogs",
+    "SimulationDialog": "advanced_dialogs",
+    "SortDialog": "table_dialogs",
+    "SplitDialog": "table_dialogs",
+    "StackDialog": "table_dialogs",
+    "StandardizeDialog": "table_dialogs",
+    "STLDialog": "extended_dialogs",
+    "SubsetColumnsDialog": "table_dialogs",
+    "SurvivalDialog": "stats_dialogs",
+    "TTestDialog": "stats_dialogs",
+    "TimeSeriesDialog": "stats_dialogs",
+    "ToleranceDialog": "advanced_dialogs",
+    "TwoWayANOVADialog": "extended_dialogs",
+    "UnstackDialog": "table_dialogs",
+    "WilcoxonDialog": "stats_dialogs",
+    "WilcoxonOneDialog": "advanced_dialogs",
+    "ZeroFailureReliabilityDialog": "extended_dialogs",
+}
+
+
+class LazyDialog:
+    """Resolve a dialog class on first use without importing heavy stats modules."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def load(self):
+        module = importlib.import_module(f"statstudio.ui.dialogs.{_MODULES[self.name]}")
+        return getattr(module, self.name)
+
+    def __call__(self, *args: Any, **kwargs: Any):
+        return self.load()(*args, **kwargs)
+
+    def __repr__(self) -> str:
+        return f"LazyDialog({self.name!r})"
+
+
+ANOVADialog = LazyDialog("ANOVADialog")
+AppendDialog = LazyDialog("AppendDialog")
+BayesianANOVADialog = LazyDialog("BayesianANOVADialog")
+BayesianLinearRegressionDialog = LazyDialog("BayesianLinearRegressionDialog")
+BayesianLogisticRegressionDialog = LazyDialog("BayesianLogisticRegressionDialog")
+BayesianOptimizationDialog = LazyDialog("BayesianOptimizationDialog")
+BayesianTwoSampleDialog = LazyDialog("BayesianTwoSampleDialog")
+ChiSquareDialog = LazyDialog("ChiSquareDialog")
+ColumnManagerDialog = LazyDialog("ColumnManagerDialog")
+ColumnPropertiesDialog = LazyDialog("ColumnPropertiesDialog")
+ColumnSwitcherDialog = LazyDialog("ColumnSwitcherDialog")
+CompetingRiskDialog = LazyDialog("CompetingRiskDialog")
+ContingencyDialog = LazyDialog("ContingencyDialog")
+CorrelationDialog = LazyDialog("CorrelationDialog")
+CovarianceDialog = LazyDialog("CovarianceDialog")
+CSVOptionsDialog = LazyDialog("CSVOptionsDialog")
+CustomDesignDialog = LazyDialog("CustomDesignDialog")
+DescriptiveDialog = LazyDialog("DescriptiveDialog")
+DistributionIDDialog = LazyDialog("DistributionIDDialog")
+DistributionSummaryDialog = LazyDialog("DistributionSummaryDialog")
+DistributionDialog = LazyDialog("DistributionDialog")
+DOEAnalysisDialog = LazyDialog("DOEAnalysisDialog")
+DOEDesignDialog = LazyDialog("DOEDesignDialog")
+DuplicateTableDialog = LazyDialog("DuplicateTableDialog")
+EquivalentTestDialog = LazyDialog("EquivalentTestDialog")
+FilterDialog = LazyDialog("FilterDialog")
+FindReplaceDialog = LazyDialog("FindReplaceDialog")
+FitYByXDialog = LazyDialog("FitYByXDialog")
+ForecastDialog = LazyDialog("ForecastDialog")
+FormulaDialog = LazyDialog("FormulaDialog")
+FrequencyDialog = LazyDialog("FrequencyDialog")
+FriedmanDialog = LazyDialog("FriedmanDialog")
+GroupSummaryDialog = LazyDialog("GroupSummaryDialog")
+ImportPreviewDialog = LazyDialog("ImportPreviewDialog")
+JoinDialog = LazyDialog("JoinDialog")
+MannWhitneyDialog = LazyDialog("MannWhitneyDialog")
+MissingDialog = LazyDialog("MissingDialog")
+MoodMedianDialog = LazyDialog("MoodMedianDialog")
+MultiResponseDialog = LazyDialog("MultiResponseDialog")
+MultivariateDialog = LazyDialog("MultivariateDialog")
+NewColumnDialog = LazyDialog("NewColumnDialog")
+NewTableDialog = LazyDialog("NewTableDialog")
+NormalityDialog = LazyDialog("NormalityDialog")
+ODBCDialog = LazyDialog("ODBCDialog")
+PasteDialog = LazyDialog("PasteDialog")
+PlotDialog = LazyDialog("PlotDialog")
+PostHocDialog = LazyDialog("PostHocDialog")
+PowerDialog = LazyDialog("PowerDialog")
+PredictiveDialog = LazyDialog("PredictiveDialog")
+ProcessScreeningDialog = LazyDialog("ProcessScreeningDialog")
+ProfilerDialog = LazyDialog("ProfilerDialog")
+ProportionDialog = LazyDialog("ProportionDialog")
+QualityDialog = LazyDialog("QualityDialog")
+RecodeDialog = LazyDialog("RecodeDialog")
+RegressionDialog = LazyDialog("RegressionDialog")
+RegressionMultiResponseDialog = LazyDialog("RegressionMultiResponseDialog")
+RegressionProfilerDialog = LazyDialog("RegressionProfilerDialog")
+ReliabilityDialog = LazyDialog("ReliabilityDialog")
+RenameTableDialog = LazyDialog("RenameTableDialog")
+ReportComposerDialog = LazyDialog("ReportComposerDialog")
+RunsTestDialog = LazyDialog("RunsTestDialog")
+SignTestDialog = LazyDialog("SignTestDialog")
+SimulationDialog = LazyDialog("SimulationDialog")
+SortDialog = LazyDialog("SortDialog")
+SplitDialog = LazyDialog("SplitDialog")
+StackDialog = LazyDialog("StackDialog")
+StandardizeDialog = LazyDialog("StandardizeDialog")
+STLDialog = LazyDialog("STLDialog")
+SubsetColumnsDialog = LazyDialog("SubsetColumnsDialog")
+SurvivalDialog = LazyDialog("SurvivalDialog")
+TTestDialog = LazyDialog("TTestDialog")
+TimeSeriesDialog = LazyDialog("TimeSeriesDialog")
+ToleranceDialog = LazyDialog("ToleranceDialog")
+TwoWayANOVADialog = LazyDialog("TwoWayANOVADialog")
+UnstackDialog = LazyDialog("UnstackDialog")
+WilcoxonDialog = LazyDialog("WilcoxonDialog")
+WilcoxonOneDialog = LazyDialog("WilcoxonOneDialog")
+ZeroFailureReliabilityDialog = LazyDialog("ZeroFailureReliabilityDialog")
+
+__all__ = sorted(_MODULES)

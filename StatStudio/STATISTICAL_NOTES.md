@@ -1,0 +1,103 @@
+# Statistical implementation notes
+
+These notes flag methods that are useful in StatStudio but are not full
+reference implementations. Results should be validated against the source
+software before regulated or publication-critical use.
+
+- **GEE QIC** (`stats/regression.py`): reported from statsmodels' fitted GEE
+  result when available. When statsmodels does not expose QIC, the result is
+  `NaN` rather than an independent reimplementation.
+
+- **Fleiss kappa** (`stats/quality.py`): the attribute-agreement platform
+  reports an approximate Fleiss kappa computed from observed and expected
+  agreement. Pairwise appraiser kappas and raw agreement are also shown.
+
+- **Forecast intervals** (`stats/timeseries.py`): ARIMA/SARIMAX intervals come
+  from statsmodels. ETS and STL intervals use a normal residual-SD
+  approximation. Naive, drift, and seasonal-naive intervals widen with the
+  forecast horizon using the standard random-walk formulas; the mean method
+  uses a constant interval. These are residual-based approximations, not full
+  model-based (state-space) prediction intervals.
+
+- **Fractional-factorial generators** (`stats/doe.py`): a small catalog of
+  common minimum-run designs is built in (2^3-1 III, 2^4-1 IV, 2^5-2 III,
+  2^6-2 IV, 2^7-3 IV, 2^8-2 V); otherwise generators are selected
+  algorithmically and the realized resolution is validated from the defining
+  relation. This is not an exhaustive or minimum-aberration catalog. Supply
+  explicit generators when a specific catalog design is required.
+
+- **Optimal DOE** (`stats/optimal_doe.py`): D/A/I-optimal designs enumerate the
+  candidate set exactly when the number of candidate combinations is small
+  (<= 200,000); otherwise a seeded coordinate-exchange heuristic is used, which
+  is not guaranteed to find a global optimum.
+
+- **Hand-rolled survival/log-rank routines** (`stats/survival.py`): Kaplan-Meier,
+  log-rank, Aalen-Johansen CIF, and Weibull/AFT fits are NumPy/SciPy
+  implementations. They have been cross-checked against `lifelines` on reference
+  datasets. Rows with a missing event status are excluded rather than treated as
+  censored; numeric event values also match equivalent text values. Compare
+  against a validated third-party implementation such as `lifelines` when one is
+  available.
+
+- **Nonparametric tolerance intervals** (`stats/tolerance.py`): confidence is
+  evaluated exactly with the Beta distribution for the selected order
+  statistics. When the requested confidence is unattainable for the sample size,
+  StatStudio reports the widest available interval and its achieved confidence
+  instead of silently returning an under-covering interval.
+
+- **Contingency tests** (`stats/hypothesis.py`): the reported Pearson chi-square
+  is uncorrected. For 2x2 tables, Yates-corrected Pearson and Fisher exact
+  results are shown separately. Cramér's V uses the uncorrected Pearson
+  statistic.
+
+- **Box-Cox capability** (`stats/quality.py`): specification limits at zero are
+  mapped to the Box-Cox boundary (`-1/lambda` when lambda is positive, otherwise
+  `-inf`) rather than being left on the original scale.
+
+- **SPC subgroup sizes** (`stats/quality.py`): X-bar/R, X-bar/S, and capability
+  subgroup methods use per-subgroup constants when subgroup sizes differ. Sizes
+  outside 2-25 are rejected explicitly.
+
+- **Reference alignment conventions**:
+  - Skewness and kurtosis use population moments (divisor `n`, sample SD
+    standardization).
+  - OLS AIC and BIC count the residual variance as an estimated parameter;
+    AICc is reported alongside AIC/BIC.
+  - Capability `Sigma Level` is the Z Bench,
+    `Phi^-1(1 - total PPM/1e6)`. `Cpm` uses within-subgroup sigma; some
+    implementations report Cpm on overall sigma.
+  - DOE D-efficiency uses the 0-100 scale:
+    `100 * |X'X|^(1/p) / n`.
+  - Classical decomposition uses a centered moving average and phase means,
+    matching R's `decompose` edge handling.
+  - Nested and expanded Gage R&R use balanced nested part coding and pooled
+    crossed-factorial mean squares.
+  - Neural networks standardize predictors and the regression target, and use
+    a logistic hidden layer with an LBFGS solver.
+  - Mixed models use effect coding for nominal fixed effects and a CG REML
+    optimizer; coefficients and variance components are reported directly.
+  - Bayesian one-way ANOVA uses an explicit half-normal between-group SD with
+    centered group effects; ICC = between-SD^2 / (between-SD^2 + sigma^2).
+  - Bayesian optimization uses a Gaussian-process surrogate with an ARD Matern
+    kernel and EI/PI/UCB acquisition. Recommendations are bounded by the stated
+    factor ranges and levels and are not guaranteed global optima.
+
+- **Optional dependencies**: Bayesian analyses require PyMC and ArviZ (the
+  `bayesian` extra) and raise an install hint when they are absent. XGBoost
+  models require the `xgboost` package (the `ml` extra). These paths are not
+  part of the default install or CI and are not exercised by the reference
+  validation suite.
+
+A numerical validation suite against reference datasets lives in
+`tests/stats/test_reference_validation.py` and `tests/stats/test_correctness.py`
+(AFT, fractional and optimal designs, mixed models, forecast intervals, and SPC
+constants).
+
+
+### GUI execution
+
+Long-running analyses are submitted to a background worker with a progress window.
+The Qt event loop remains responsive; cancellation is cooperative because some
+third-party estimators, including PyMC sampling, cannot be interrupted safely in
+the middle of a call. Console/script runs use copied tables and reconcile them
+back into the project after completion.

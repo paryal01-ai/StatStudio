@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+from typing import Callable
+
+import pandas as pd
+
+from statstudio.core.table import DataTable
+
+
+class ExportError(ValueError):
+    pass
+
+
+def atomic_write(path: str | Path, writer: Callable[[Path], None]) -> Path:
+    """Write through a sibling temporary file so failures preserve the old export."""
+    path = Path(path)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{path.stem}-",
+        suffix=path.suffix,
+        dir=path.parent,
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+    try:
+        writer(temp_path)
+        os.replace(temp_path, path)
+    finally:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return path
+
+
+def export_table(
+    table: DataTable,
+    path: str | Path,
+    *,
+    include_excluded: bool = True,
+    sheet_name: str = "Data",
+) -> Path:
+    path = Path(path)
+    suffix = path.suffix.lower()
+    frame = table.visible_df(include_excluded=include_excluded)
+    if suffix in {".csv", ".tsv", ".txt"}:
+        separator = "\t" if suffix == ".tsv" else ","
+
+        def write(target: Path) -> None:
+            frame.to_csv(target, index=False, sep=separator)
+
+    elif suffix in {".xlsx", ".xlsm"}:
+
+        def write(target: Path) -> None:
+            frame.to_excel(target, index=False, sheet_name=sheet_name[:31] or "Data")
+
+    elif suffix in {".parquet", ".pq"}:
+
+        def write(target: Path) -> None:
+            frame.to_parquet(target, index=False)
+
+    elif suffix == ".json":
+
+        def write(target: Path) -> None:
+            frame.to_json(target, orient="records", indent=2, date_format="iso")
+
+    else:
+        raise ExportError(f"Unsupported export type: {suffix or 'unknown'}")
+    return atomic_write(path, write)
+
+
+def export_dataframe(frame: pd.DataFrame, path: str | Path) -> Path:
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix in {".csv", ".tsv", ".txt"}:
+
+        def write(target: Path) -> None:
+            frame.to_csv(target, index=False, sep="\t" if suffix == ".tsv" else ",")
+
+    elif suffix in {".xlsx", ".xlsm"}:
+
+        def write(target: Path) -> None:
+            frame.to_excel(target, index=False)
+
+    elif suffix in {".parquet", ".pq"}:
+
+        def write(target: Path) -> None:
+            frame.to_parquet(target, index=False)
+
+    elif suffix == ".json":
+
+        def write(target: Path) -> None:
+            frame.to_json(target, orient="records", indent=2, date_format="iso")
+
+    else:
+        raise ExportError(f"Unsupported export type: {suffix or 'unknown'}")
+    return atomic_write(path, write)

@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from statstudio.io.export import export_table
+from statstudio.io.file_import import parse_clipboard_frame, read_file
+
+
+def test_csv_roundtrip(tmp_path, sample_table):
+    path = tmp_path / "data.csv"
+    export_table(sample_table, path)
+    imported = read_file(path)
+    assert imported.name == "data"
+    assert imported.data.shape == sample_table.data.shape
+    assert imported.columns == sample_table.columns
+
+
+def test_excel_roundtrip(tmp_path, sample_table):
+    path = tmp_path / "data.xlsx"
+    export_table(sample_table, path)
+    imported = read_file(path)
+    assert imported.data.shape == sample_table.data.shape
+
+
+def test_parquet_roundtrip(tmp_path, sample_table):
+    path = tmp_path / "data.parquet"
+    export_table(sample_table, path)
+    imported = read_file(path)
+    assert imported.data.shape == sample_table.data.shape
+
+
+def test_stata_import(tmp_path):
+    import pandas as pd
+    from statstudio.io.file_import import read_file
+
+    path = tmp_path / "data.dta"
+    pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]}).to_stata(path)
+    table = read_file(path)
+    assert table.shape == (3, 2)
+
+
+def test_clipboard_headers_ignore_trailing_empty_columns():
+    frame = parse_clipboard_frame("A\tB\t\n1\t2\t\n3\t4\t\n", None, True)
+    assert list(frame.columns) == ["A", "B"]
+    assert frame.shape == (2, 2)
+
+
+def test_clipboard_header_only_keeps_column_names():
+    frame = parse_clipboard_frame("A\tB\n", None, True)
+    assert list(frame.columns) == ["A", "B"]
+    assert frame.empty
+
+
+def test_clean_frame_uniquifies_generated_suffixes():
+    from statstudio.io.file_import import _clean_frame
+
+    frame = _clean_frame(pd.DataFrame([[1, 2, 3]], columns=["A", "A", "A_2"]))
+    assert list(frame.columns) == ["A", "A_2", "A_2_2"]
+
+
+def test_tsv_read_does_not_mutate_options(tmp_path):
+    from statstudio.io.file_import import CSVOptions, read_file
+
+    path = tmp_path / "data.tsv"
+    path.write_text("a\tb\n1\t2\n")
+    options = CSVOptions()
+    read_file(path, options)
+    assert options.delimiter is None
+
+
+def test_unsupported_file_raises_file_import_error(tmp_path):
+    from statstudio.io.file_import import FileImportError, read_file
+
+    path = tmp_path / "data.unknown"
+    path.write_text("x")
+    with pytest.raises(FileImportError):
+        read_file(path)

@@ -1,0 +1,41 @@
+Run,Rater,Variety,Field,De-Stem,Yeast,Temperature,Press,Barrel Age,Barrel Seasoning,Filtering
+1,1,Dijon,3,No,Wild,High,Soft,New,Kiln,Yes
+2,2,Bernard,4,Yes,Cultured,Low,Hard,New,Kiln,No
+3,3,Bernard,2,Yes,Wild,High,Hard,New,Air,No
+4,4,Bernard,1,Yes,Wild,Low,Hard,2 Years,Air,Yes
+5,5,Dijon,1,Yes,Wild,Low,Soft,New,Kiln,No
+6,1,Dijon,2,Yes,Cultured,Low,Soft,2 Years,Air,Yes
+7,2,Dijon,1,No,Cultured,High,Hard,New,Air,No
+8,3,Dijon,4,No,Cultured,High,Soft,New,Air,Yes
+9,4,Dijon,4,Yes,Wild,High,Hard,New,Kiln,Yes
+10,5,Bernard,2,No,Wild,Low,Hard,New,Air,Yes
+11,1,Bernard,3,Yes,Wild,High,Hard,New,Air,No
+12,2,Dijon,1,Yes,Wild,High,Soft,2 Years,Air,Yes
+13,3,Bernard,4,Yes,Wild,Low,Soft,2 Years,Kiln,No
+14,4,Bernard,3,No,Cultured,Low,Soft,New,Air,No
+15,5,Dijon,2,No,Cultured,High,Soft,2 Years,Kiln,No
+16,1,Dijon,1,Yes,Cultured,Low,Hard,2 Years,Kiln,Yes
+17,2,Bernard,2,No,Cultured,Low,Hard,2 Years,Air,No
+18,3,Dijon,2,Yes,Cultured,High,Hard,New,Kiln,No
+19,4,Bernard,1,No,Cultured,Low,Hard,New,Kiln,Yes
+20,5,Bernard,3,Yes,Cultured,High,Hard,2 Years,Air,Yes
+21,1,Bernard,4,No,Wild,High,Hard,2 Years,Kiln,No
+22,2,Bernard,4,Yes,Cultured,High,Soft,2 Years,Kiln,Yes
+23,3,Dijon,1,No,Wild,Low,Hard,2 Years,Kiln,No
+24,4,Dijon,2,Yes,Wild,High,Soft,2 Years,Air,No
+25,5,Bernard,1,No,Cultured,High,Soft,New,Kiln,No
+26,1,Bernard,2,No,Wild,Low,Soft,New,Kiln,Yes
+27,2,Dijon,3,No,Wild,High,Hard,New,Kiln,Yes
+28,3,Bernard,1,No,Wild,High,Soft,2 Years,Air,Yes
+29,4,Bernard,3,Yes,Cultured,High,Soft,2 Years,Kiln,No
+30,5,Dijon,3,Yes,Wild,Low,Hard,2 Years,Kiln,No
+31,1,Dijon,4,No,Cultured,Low,Hard,2 Years,Air,No
+32,2,Bernard,2,Yes,Wild,Low,Soft,New,Kiln,Yes
+33,3,Bernard,3,No,Cultured,Low,Soft,2 Years,Kiln,Yes
+34,4,Dijon,2,No,Cultured,High,Hard,2 Years,Kiln,Yes
+35,5,Dijon,4,Yes,Cultured,Low,Soft,New,Air,Yes
+36,1,Bernard,1,Yes,Cultured,High,Soft,New,Air,No
+37,2,Dijon,3,No,Wild,Low,Soft,2 Years,Air,No
+38,3,Dijon,3,Yes,Cultured,Low,Hard,New,Air,Yes
+39,4,Dijon,4,No,Wild,Low,Soft,New,Air,No
+40,5,Bernard,4,No,Wild,High,Hard,2 Years,Air,Yes

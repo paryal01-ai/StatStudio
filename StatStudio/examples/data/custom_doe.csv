@@ -1,0 +1,19 @@
+Std Order,Run Order,Replicate,Point Type,Block,Temperature,Time,Material,Strength,Defects
+7,1,1,Optimal,Block 1,160.0,15.0,B,48.342,2.88
+13,2,1,Optimal,Block 3,160.0,15.0,C,44.043,4.52
+11,3,1,Optimal,Block 2,200.0,13.333333333333334,A,56.374,1.51
+9,4,1,Optimal,Block 1,160.0,10.0,C,47.963,3.54
+1,5,1,Optimal,Block 2,200.0,10.0,B,57.279,1.07
+14,6,1,Optimal,Block 2,180.0,20.0,B,49.135,2.14
+16,7,1,Optimal,Block 2,200.0,20.0,C,51.466,3.09
+3,8,1,Optimal,Block 3,200.0,10.0,C,54.103,2.49
+8,9,1,Optimal,Block 1,200.0,20.0,B,53.796,1.7
+5,10,1,Optimal,Block 2,160.0,10.0,B,51.962,2.42
+12,11,1,Optimal,Block 3,160.0,20.0,B,43.159,3.31
+17,12,1,Optimal,Block 1,180.0,16.666666666666668,A,50.476,3.53
+4,13,1,Optimal,Block 3,160.0,10.0,A,50.821,3.77
+18,14,1,Optimal,Block 3,180.0,10.0,B,55.467,1.68
+15,15,1,Optimal,Block 2,160.0,20.0,A,39.759,3.85
+10,16,1,Optimal,Block 1,200.0,10.0,A,53.759,2.17
+6,17,1,Optimal,Block 1,160.0,20.0,C,40.526,4.85
+2,18,1,Optimal,Block 3,200.0,20.0,A,52.747,2.77

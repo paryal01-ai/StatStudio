@@ -1,0 +1,17 @@
+# Pinned direct dependencies used by CI. This is a constraints file, not a
+# fully transitive lock; install with: pip install -e ".[dev]" -c requirements-lock.txt
+PySide6==6.9.2
+pandas==2.3.3
+numpy==2.3.5
+scipy==1.16.3
+statsmodels==0.14.5
+matplotlib==3.10.6
+plotly==6.3.0
+pyodbc==5.3.0
+openpyxl==3.1.5
+pyarrow==21.0.0
+scikit-learn==1.7.2
+keyring==25.7.0
+pytest==8.4.2
+ruff==0.12.0
+pyinstaller==6.22.3

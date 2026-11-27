@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=StatStudio
+Comment=Statistical analysis, visualization, and design of experiments
+Exec=statstudio
+Icon=statstudio
+Terminal=false
+Categories=Science;
+StartupNotify=true
+StartupWMClass=StatStudio
