@@ -486,6 +486,7 @@ class DataTable:
         self._df[name] = series
         self.specs[name].data_type = _infer_data_type(self._df[name])
         self.specs[name].modeling_type = _infer_modeling_type(self._df[name])
+        self.recompute_formulas()
         self.modified = True
 
     def drop_columns(self, columns: Iterable[str]) -> None:
@@ -685,15 +686,22 @@ class DataTable:
         if columns is not None:
             frame = frame.loc[:, list(columns)]
         selected = list(frame.columns)
+        from statstudio.core.formulas import formula_references_column
+
+        removed = set(self.specs) - set(selected)
+        specs: dict[str, ColumnSpec] = {}
+        for column in selected:
+            if column not in self.specs:
+                continue
+            spec = ColumnSpec.from_dict(self.specs[column].to_dict())
+            if spec.formula and any(formula_references_column(spec.formula, missing) for missing in removed):
+                spec.formula = None
+            specs[column] = spec
         result = DataTable(
             frame.reset_index(drop=True),
             name=name or f"{self.name} Subset",
             source=f"Subset of {self.name}",
-            specs={
-                column: ColumnSpec.from_dict(self.specs[column].to_dict())
-                for column in selected
-                if column in self.specs
-            },
+            specs=specs,
             metadata=dict(self.metadata),
         )
         return result
@@ -719,7 +727,14 @@ class DataTable:
 
     @classmethod
     def from_payload(cls, df: pd.DataFrame, payload: dict[str, Any]) -> "DataTable":
-        specs = {k: ColumnSpec.from_dict(v) for k, v in payload.get("specs", {}).items()}
+        spec_payload = payload.get("specs", {})
+        if not isinstance(spec_payload, dict):
+            raise ValueError("Column specifications must be a mapping.")
+        specs = {}
+        for key, value in spec_payload.items():
+            if not isinstance(value, dict):
+                raise ValueError(f"Invalid column specification for {key!r}.")
+            specs[str(key)] = ColumnSpec.from_dict(value)
         index_map = {str(row_id): row_id for row_id in df.index}
 
         def restore_ids(values: Iterable[Any]) -> list[Any]:

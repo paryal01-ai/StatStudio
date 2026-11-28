@@ -98,6 +98,7 @@ def kaplan_meier(
     frame[time] = pd.to_numeric(frame[time], errors="coerce")
     frame["__event__"] = _event_indicator(frame[event], event_value)
     frame = frame.dropna(subset=[time, "__event__"])
+    frame = frame[frame[time] >= 0]
     if frame.empty:
         raise ValueError("No valid survival times.")
     frames = []
@@ -209,6 +210,9 @@ def cox_regression(
     frame[time] = pd.to_numeric(frame[time], errors="coerce")
     frame["__event__"] = _event_indicator(frame[event], event_value)
     frame = frame.dropna()
+    frame = frame[frame[time] >= 0]
+    if frame.empty:
+        raise ValueError("No valid non-negative survival times.")
     if len(frame) < len(predictors) + 2:
         raise ValueError("Not enough complete observations.")
     design = pd.get_dummies(frame[predictors], drop_first=True, dtype=float)
@@ -292,6 +296,7 @@ def cumulative_incidence(
     frame[time] = pd.to_numeric(frame[time], errors="coerce")
     frame["__code__"] = _cause_code(frame[event], event_value, competing_value)
     frame = frame.dropna(subset=[time, "__code__"])
+    frame = frame[frame[time] >= 0]
     if frame.empty:
         raise ValueError("No valid survival times.")
     frames = []
@@ -313,7 +318,7 @@ def cumulative_incidence(
         plot_frame["Group"] = "All"
     result.add_plot(
         "survival",
-        {"time": "Time", "survival": "CIF Event", "group": "Group"},
+        {"time": "Time", "survival": "CIF Event", "group": "Group", "ylabel": "Cumulative Incidence"},
         title="Cumulative Incidence of the Event of Interest",
         data=plot_frame,
     )
@@ -372,6 +377,7 @@ def _cause_specific_logrank(df, time, event, group, event_value, competing_value
     frame[time] = pd.to_numeric(frame[time], errors="coerce")
     frame["__code__"] = _cause_code(frame[event], event_value, competing_value)
     frame = frame.dropna(subset=[time, group, "__code__"])
+    frame = frame[frame[time] >= 0]
     levels = list(pd.unique(frame[group]))
     if len(levels) != 2:
         raise ValueError("The test requires exactly two groups.")
@@ -389,7 +395,17 @@ def _cause_specific_logrank(df, time, event, group, event_value, competing_value
         variance += total_events * (group_at_risk / at_risk) * (1 - group_at_risk / at_risk) * (at_risk - total_events) / (at_risk - 1)
     chi2 = (observed - expected) ** 2 / variance if variance > 0 else np.nan
     pvalue = float(stats.chi2.sf(chi2, 1)) if variance > 0 else np.nan
-    result = AnalysisResult(title="Cause-Specific Log-Rank Test", analysis_type="cause_specific_logrank", params={"time": time, "event": event, "group": group})
+    result = AnalysisResult(
+        title="Cause-Specific Log-Rank Test",
+        analysis_type="cause_specific_logrank",
+        params={
+            "time": time,
+            "event": event,
+            "group": group,
+            "event_value": event_value,
+            "competing_value": competing_value,
+        },
+    )
     result.add_table("Cause-Specific Log-Rank", pd.DataFrame([{"Group 1": str(levels[0]), "Group 2": str(levels[1]), "Observed": observed, "Expected": expected, "Chi-Square": chi2, "df": 1, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
     result.summary = f"Cause-specific log-rank chi-square = {chi2:.4g}, p = {pvalue:.4g}."
     return result
@@ -534,11 +550,21 @@ def reliability_zero_failures(
     confidence: float = 0.95,
     shape: float = 1.0,
 ) -> AnalysisResult:
-    if test_time <= 0 or units <= 0:
+    try:
+        test_time = float(test_time)
+        units_value = float(units)
+        confidence = float(confidence)
+        shape = float(shape)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Test time, units, confidence, and shape must be numeric.") from exc
+    if not np.isfinite(test_time) or test_time <= 0:
         raise ValueError("Test time and units must be positive.")
-    if not (0 < confidence < 1):
+    if not np.isfinite(units_value) or units_value < 1 or not units_value.is_integer():
+        raise ValueError("Units must be a positive whole number.")
+    units = int(units_value)
+    if not np.isfinite(confidence) or not (0 < confidence < 1):
         raise ValueError("Confidence must be between 0 and 1.")
-    if shape <= 0:
+    if not np.isfinite(shape) or shape <= 0:
         raise ValueError("Shape must be positive.")
     total_time = float(test_time) * int(units)
     alpha = 1.0 - confidence
@@ -584,13 +610,18 @@ def interval_censored_weibull(
     if lower not in df.columns or upper not in df.columns:
         raise KeyError("Lower and upper time columns are required.")
     frame = df.loc[:, [lower, upper]].copy()
-    frame[lower] = pd.to_numeric(frame[lower], errors="coerce").fillna(0.0)
+    frame[lower] = pd.to_numeric(frame[lower], errors="coerce")
     frame[upper] = pd.to_numeric(frame[upper], errors="coerce")
     frame = frame.dropna(subset=[lower])
     if frame.empty:
         raise ValueError("No valid interval-censored observations.")
-    low = np.maximum(frame[lower].to_numpy(dtype=float), 0.0)
+    if (frame[lower] < 0).any() or (frame[upper].dropna() < 0).any():
+        raise ValueError("Interval-censored times cannot be negative.")
+    low = frame[lower].to_numpy(dtype=float)
     high = frame[upper].to_numpy(dtype=float)
+    exact_zero = np.isfinite(high) & np.isclose(low, high) & (low <= 0)
+    if exact_zero.any():
+        raise ValueError("Exact interval-censored times must be positive.")
     distribution = distribution.lower()
     if distribution not in {"weibull", "lognormal"}:
         raise ValueError("Interval-censored fitting supports Weibull and lognormal distributions.")

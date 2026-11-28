@@ -159,7 +159,7 @@ def optimal_design(
                 "center_points": 0,
                 "randomize": True,
                 "seed": seed,
-                "notes": f"{criterion}-optimal coordinate-exchange design.",
+                "notes": f"{criterion}-optimal {search_method} design.",
                 **metrics,
                 "score": best_score,
                 "search": search_method,

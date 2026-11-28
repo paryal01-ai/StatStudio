@@ -505,7 +505,7 @@ def analyze_design(
     if not factors:
         raise ValueError("This table has no DOE design metadata. Create a design with StatStudio first.")
     if order not in {1, 2, 3}:
-        raise ValueError("Model order must be 1 (main), 2 (full quadratic), or 3 (full quadratic plus three-way interactions).")
+        raise ValueError("Model order must be 1 (main), 2 (full quadratic), or 3 (quadratic plus three-way interactions, without cubic terms).")
     frame = _coded_frame(table, factors, response)
     include_block = "Block" in frame.columns and frame["Block"].nunique(dropna=True) > 1
     terms = _model_terms(factors, order, include_block=include_block)
@@ -581,6 +581,12 @@ def analyze_design(
     profiler = _profiler_frame(model, factors, response)
     result.add_table("Prediction Profiler", profiler)
     result.add_plot("profiler", {"factor": "Factor", "level": "Level", "predicted": "Predicted", "x_label": "Actual Level"}, title="Prediction Profiler", data=profiler)
+    if order == 3:
+        result.notes = (
+            "Order 3 includes main effects, two-factor interactions, quadratic terms, "
+            "and three-factor interactions. It does not include cubic terms or "
+            "quadratic-by-linear terms."
+        )
     result.add_model("doe_model", model)
     result.add_model("doe_factors", factors)
     try:
@@ -728,6 +734,12 @@ def prediction_profiler(
     )
     result.add_table("Profiler Grid", profiler)
     result.add_plot("profiler", {"factor": "Factor", "level": "Level", "predicted": "Predicted"}, title="Prediction Profiler", data=profiler)
+    if order == 3:
+        result.notes = (
+            "Order 3 includes main effects, two-factor interactions, quadratic terms, "
+            "and three-factor interactions. It does not include cubic terms or "
+            "quadratic-by-linear terms."
+        )
     result.add_model("doe_model", model)
     result.add_model("doe_factors", factors)
     try:

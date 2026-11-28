@@ -97,6 +97,7 @@ from statstudio.ui.dialogs.lazy import (
     GroupSummaryDialog,
     ImportPreviewDialog,
     JoinDialog,
+    LeveneDialog,
     MannWhitneyDialog,
     MissingDialog,
     MoodMedianDialog,
@@ -136,6 +137,7 @@ from statstudio.ui.dialogs.lazy import (
     TTestDialog,
     TimeSeriesDialog,
     ToleranceDialog,
+    ToleranceSampleSizeDialog,
     TwoWayANOVADialog,
     UnstackDialog,
     WilcoxonDialog,
@@ -156,6 +158,11 @@ class DocumentSubWindow(QMdiSubWindow):
         if event.type() == QEvent.Type.WindowStateChange:
             self.state_changed.emit()
         super().changeEvent(event)
+
+
+def _path_with_suffix(path: str, suffix: str) -> str:
+    target = Path(path)
+    return str(target if target.suffix else target.with_suffix(suffix))
 
 
 def _qt_alive(obj) -> bool:
@@ -497,6 +504,7 @@ class MainWindow(QMainWindow):
         self._add_action(distribution_menu, "Distribution Identification...", lambda: self._open_stats(DistributionIDDialog))
         self._add_action(distribution_menu, "Distribution Summary...", lambda: self._open_stats(DistributionSummaryDialog))
         self._add_action(distribution_menu, "Tolerance Interval...", lambda: self._open_stats(ToleranceDialog))
+        self._add_action(distribution_menu, "Tolerance Interval Sample Size...", lambda: self._open_stats(ToleranceSampleSizeDialog))
         self._add_action(distribution_menu, "Normality Test...", lambda: self._open_stats(NormalityDialog))
         summary_menu.addSeparator()
         self._add_action(summary_menu, "Correlation...", lambda: self._open_stats(CorrelationDialog))
@@ -505,6 +513,7 @@ class MainWindow(QMainWindow):
         parametric_menu = compare_menu.addMenu("Parametric")
         self._add_action(parametric_menu, "t Test...", lambda: self._open_stats(TTestDialog))
         self._add_action(parametric_menu, "ANOVA / Kruskal-Wallis...", lambda: self._open_stats(ANOVADialog))
+        self._add_action(parametric_menu, "Homogeneity of Variance (Levene)...", lambda: self._open_stats(LeveneDialog))
         self._add_action(parametric_menu, "Two-Way ANOVA...", lambda: self._open_stats(TwoWayANOVADialog))
         self._add_action(parametric_menu, "Repeated-Measures ANOVA...", lambda: self._open_stats(RepeatedMeasuresANOVADialog))
         self._add_action(parametric_menu, "Post-Hoc Comparisons...", lambda: self._open_stats(PostHocDialog))
@@ -1195,7 +1204,14 @@ class MainWindow(QMainWindow):
             def rerun() -> None:
                 self._rerun_saved_report(record)
         title = f"{record.title} [stale]" if self._report_is_stale(record) else record.title
-        view = SavedReportView(title, self._report_html(record), rerun=rerun, code=record.code, table_name=record.source_table)
+        view = SavedReportView(
+            title,
+            self._report_html(record),
+            rerun=rerun,
+            code=record.code,
+            table_name=record.source_table,
+            interactive_html=lambda r=record: self._report_html(r, interactive=True),
+        )
         view.report_record = record
         self._add_document(view, title)
         self.report_views.append(view)
@@ -1221,11 +1237,15 @@ class MainWindow(QMainWindow):
         report_timer = QTimer(self)
         report_timer.setSingleShot(True)
         report_timer.setInterval(200)
+        view_holder: dict = {"view": None}
 
         def flush_report_change() -> None:
             record.html = result.to_html(include_plots=True)
             self._persist_report_state(record, result)
             record.code = scripting.analysis_code(result, "table") if table is not None else ""
+            view = view_holder.get("view")
+            if view is not None:
+                view.code = record.code
 
         def report_changed() -> None:
             self._persist_report_state(record, result)
@@ -1246,6 +1266,7 @@ class MainWindow(QMainWindow):
             report_changed=report_changed,
             create_subset=self._create_subset_from_selection,
         )
+        view_holder["view"] = view
         view.title_label.setText(title)
         view.report_record = record
         self._add_document(view, title)
@@ -1416,6 +1437,7 @@ class MainWindow(QMainWindow):
             "t_test_paired": TTestDialog,
             "anova": ANOVADialog,
             "kruskal": ANOVADialog,
+            "levene": LeveneDialog,
             "two_way_anova": TwoWayANOVADialog,
             "repeated_measures_anova": RepeatedMeasuresANOVADialog,
             "posthoc": PostHocDialog,
@@ -1434,6 +1456,7 @@ class MainWindow(QMainWindow):
             "equivalence": EquivalentTestDialog,
             "distribution_id": DistributionIDDialog,
             "tolerance_interval": ToleranceDialog,
+            "tolerance_sample_size": ToleranceSampleSizeDialog,
             "process_screening": ProcessScreeningDialog,
             "prediction_profiler": ProfilerDialog,
             "custom_prediction_profiler": ProfilerDialog,
@@ -1477,6 +1500,7 @@ class MainWindow(QMainWindow):
             "survival": SurvivalDialog,
             "competing_risk": CompetingRiskDialog,
             "cumulative_incidence": CompetingRiskDialog,
+            "cause_specific_logrank": CompetingRiskDialog,
             "reliability": ReliabilityDialog,
             "forecast": ForecastDialog,
             "control_chart": QualityDialog,
@@ -2082,6 +2106,7 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
+        path = _path_with_suffix(path, TABLE_SUFFIX)
         try:
             saved = save_table(table, path)
         except Exception as exc:
@@ -2107,7 +2132,7 @@ class MainWindow(QMainWindow):
         table = self._require_table()
         if table is None:
             return
-        path, _ = QFileDialog.getSaveFileName(
+        path, selected_filter = QFileDialog.getSaveFileName(
             self,
             "Export Table",
             f"{table.name}.csv",
@@ -2115,6 +2140,9 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
+        if not Path(path).suffix:
+            suffix = ".xlsx" if "Excel" in selected_filter else ".parquet" if "Parquet" in selected_filter else ".json" if "JSON" in selected_filter else ".tsv" if "Tab-delimited" in selected_filter else ".csv"
+            path = f"{path}{suffix}"
         try:
             export_table(table, path)
         except Exception as exc:
@@ -3083,12 +3111,20 @@ class MainWindow(QMainWindow):
         report_timer = QTimer(self)
         report_timer.setSingleShot(True)
         report_timer.setInterval(200)
+        view_holder: dict = {"view": None}
+
+        def replay_code() -> str:
+            return scripting.analysis_code(result, "table") if table is not None else ""
 
         def flush_report_change() -> None:
             record = record_holder.get("record")
             if record is None:
                 return
             record.html = result.to_html(include_plots=True)
+            record.code = replay_code()
+            view = view_holder.get("view")
+            if view is not None:
+                view.code = record.code
             self._persist_report_state(record, result)
 
         def report_changed() -> None:
@@ -3113,6 +3149,7 @@ class MainWindow(QMainWindow):
             report_changed=report_changed,
             create_subset=self._create_subset_from_selection,
         )
+        view_holder["view"] = view
         self._add_document(view, result.title)
         self.report_views.append(view)
         try:
@@ -3299,11 +3336,11 @@ class MainWindow(QMainWindow):
         )
         self._log(f"Recorded graph script for {table.name}")
 
-    def _report_html(self, record: ReportRecord) -> str:
+    def _report_html(self, record: ReportRecord, interactive: bool = False) -> str:
         if record.kind == "plot_page":
             for page, plot_record in self._plot_records.items():
                 if plot_record is record:
-                    return page.result.to_html(include_plots=True)
+                    return page.result.to_html(include_plots=True, interactive=interactive)
             page_result, _table = self._plot_page_result(record)
             if page_result is not None:
                 local_filter = (record.params or {}).get("local_filter", "") or ""
@@ -3315,7 +3352,15 @@ class MainWindow(QMainWindow):
                             plot.row_ids = ids
                         except Exception:
                             continue
-                return page_result.to_html(include_plots=True)
+                return page_result.to_html(include_plots=True, interactive=interactive)
+        if interactive:
+            try:
+                result = self._recompute_record(record)
+            except Exception:
+                result = None
+            if result is not None:
+                self._apply_recomputed_record(record, result)
+                return result.to_html(include_plots=True, interactive=True)
         return record.html
 
     def _update_plot_report(self, page) -> None:
@@ -3517,7 +3562,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Rename failed", str(exc))
             return
-        self._record_table_operation(
+        rename_entry = self._record_table_operation(
             operation="rename_table",
             title=f"Rename table {old_name}",
             source_tables=[old_name],
@@ -3532,6 +3577,8 @@ class MainWindow(QMainWindow):
         for code in list(self.project.scripts):
             self.project.scripts[code] = self.project.scripts[code].replace(old_ref, new_ref)
         for entry in self.project.journal:
+            if entry is rename_entry:
+                continue
             entry.code = (entry.code or "").replace(old_ref, new_ref)
         for record in self.project.reports:
             if record.source_table == old_name:
@@ -3798,7 +3845,12 @@ class MainWindow(QMainWindow):
         self._add_table(augmented)
 
     def _report_composer(self) -> None:
-        dialog = ReportComposerDialog(self.project, self, html_resolver=self._report_html)
+        dialog = ReportComposerDialog(
+            self.project,
+            self,
+            html_resolver=self._report_html,
+            interactive_resolver=lambda record: self._report_html(record, interactive=True),
+        )
         dialog.exec()
 
     # ---------------------------------------------------------------- tools
@@ -3903,6 +3955,17 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self.isVisible() and not self._confirm_discard_changes("closing StatStudio"):
+            event.ignore()
+            return
+        from statstudio.ui.jobs import cancel_active_jobs
+
+        running = cancel_active_jobs()
+        if running:
+            QMessageBox.information(
+                self,
+                "Background work in progress",
+                "StatStudio is still finishing a background calculation. Close again when it completes.",
+            )
             event.ignore()
             return
         help_dialog = self._help_dialog

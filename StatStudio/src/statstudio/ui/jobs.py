@@ -21,6 +21,20 @@ def active_job_count() -> int:
     return len(_ACTIVE_JOBS)
 
 
+def cancel_active_jobs(timeout_ms: int = 5000) -> list[FunctionJob]:
+    """Cancel active jobs and wait briefly so Qt does not tear down running threads."""
+    jobs = list(_ACTIVE_JOBS)
+    for job in jobs:
+        job.cancel()
+    deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+    for job in jobs:
+        remaining = max(0, int((deadline - time.monotonic()) * 1000))
+        if remaining == 0:
+            break
+        job.wait(remaining)
+    return [job for job in jobs if job.isRunning()]
+
+
 class JobCancelled(Exception):
     pass
 

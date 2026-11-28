@@ -58,6 +58,11 @@ from statstudio.ui.profiler_widget import InteractiveProfilerWidget
 from statstudio.ui.window_controls import WindowControls
 
 
+def _with_suffix(path: str, suffix: str) -> str:
+    target = Path(path)
+    return str(target if target.suffix else target.with_suffix(suffix))
+
+
 def _export_button(parent: QWidget, entries: list[tuple[str, Callable[[], None]]]) -> QToolButton:
     button = QToolButton(parent)
     button.setText("Export")
@@ -1083,6 +1088,25 @@ class ReportView(QWidget):
         self._rebuild_plot_view(plot)
         self._refresh_heading(plot)
 
+    def _sync_replay_plot(self, plot) -> None:
+        params = getattr(self.result, "params", None)
+        if not isinstance(params, dict):
+            return
+        replay = params.get("_replay_plots")
+        if not isinstance(replay, list):
+            return
+        index = next(
+            (position for position, candidate in enumerate(self.result.plots) if candidate is plot),
+            None,
+        )
+        if index is None or index >= len(replay) or not isinstance(replay[index], dict):
+            return
+        item = replay[index]
+        item["kind"] = plot.kind
+        item["params"] = dict(plot.params or {})
+        item["title"] = plot.title
+        item["include_in_report"] = bool(plot.include_in_report)
+
     def _refresh_heading(self, plot) -> None:
         for entry in self._plot_views:
             if entry["plot"] is plot:
@@ -1117,6 +1141,7 @@ class ReportView(QWidget):
             else:
                 plot.data = base[0].copy(deep=False)
                 plot.row_ids = list(base[1]) if base[1] is not None else None
+        self._sync_replay_plot(plot)
         self._render_plot_body(entry)
         self._refresh_heading(plot)
         if self.report_changed is not None:
@@ -1192,6 +1217,7 @@ class ReportView(QWidget):
         )
         if not path:
             return
+        path = _with_suffix(path, suffix)
         try:
             figure.savefig(path, dpi=180, bbox_inches="tight")
         except Exception as exc:
@@ -1221,7 +1247,7 @@ class ReportView(QWidget):
         if not path:
             return
         try:
-            Path(path).write_text(self._python_text(), encoding="utf-8")
+            Path(_with_suffix(path, ".py")).write_text(self._python_text(), encoding="utf-8")
         except Exception as exc:
             QMessageBox.critical(self, "Save failed", str(exc))
 
@@ -1230,7 +1256,7 @@ class ReportView(QWidget):
         if not path:
             return
         try:
-            Path(path).write_text(self.result.to_html(include_plots=True), encoding="utf-8")
+            Path(_with_suffix(path, ".html")).write_text(self.result.to_html(include_plots=True), encoding="utf-8")
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))
 
@@ -1239,7 +1265,7 @@ class ReportView(QWidget):
         if not path:
             return
         try:
-            Path(path).write_text(self.result.to_html(include_plots=True, interactive=True), encoding="utf-8")
+            Path(_with_suffix(path, ".html")).write_text(self.result.to_html(include_plots=True, interactive=True), encoding="utf-8")
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))
 
@@ -1435,7 +1461,7 @@ class ReportView(QWidget):
                 blocks.append(("heading", "Figures"))
                 for _ in figures:
                     blocks.append(("image", None))
-            write_docx(path, self.result.title, blocks, figures)
+            write_docx(_with_suffix(path, ".docx"), self.result.title, blocks, figures)
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))
 
@@ -1464,7 +1490,7 @@ class ReportView(QWidget):
                 document.setHtml(html)
                 printer = QPrinter(QPrinter.PrinterMode.HighResolution)
                 printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-                printer.setOutputFileName(path)
+                printer.setOutputFileName(_with_suffix(path, ".pdf"))
                 document.print_(printer)
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))
@@ -1547,6 +1573,7 @@ class SavedReportView(QWidget):
         rerun: Callable[[], None] | None = None,
         code: str = "",
         table_name: str = "",
+        interactive_html: Callable[[], str] | None = None,
     ) -> None:
         super().__init__(parent)
         self.title = title
@@ -1554,6 +1581,7 @@ class SavedReportView(QWidget):
         self.rerun = rerun
         self.code = code
         self.table_name = table_name
+        self.interactive_html = interactive_html
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.header = QFrame()
@@ -1582,16 +1610,11 @@ class SavedReportView(QWidget):
             save_button = QPushButton("Save Python")
             save_button.clicked.connect(self.export_python)
             toolbar.addWidget(save_button)
-        toolbar.addWidget(
-            _export_button(
-                self,
-                [
-                    ("HTML...", self.export_html),
-                    ("PDF...", self.export_pdf),
-                    ("Word...", self.export_word),
-                ],
-            )
-        )
+        exports = [("HTML...", self.export_html)]
+        if self.interactive_html is not None:
+            exports.append(("Interactive HTML...", self.export_interactive_html))
+        exports.extend([("PDF...", self.export_pdf), ("Word...", self.export_word)])
+        toolbar.addWidget(_export_button(self, exports))
         self.window_controls = WindowControls()
         self.window_controls.minimize_requested.connect(self.minimize_requested.emit)
         self.window_controls.maximize_requested.connect(self.maximize_requested.emit)
@@ -1621,7 +1644,7 @@ class SavedReportView(QWidget):
         if not path:
             return
         try:
-            Path(path).write_text(self._python_text(), encoding="utf-8")
+            Path(_with_suffix(path, ".py")).write_text(self._python_text(), encoding="utf-8")
         except Exception as exc:
             QMessageBox.critical(self, "Save failed", str(exc))
 
@@ -1630,7 +1653,24 @@ class SavedReportView(QWidget):
         if not path:
             return
         try:
-            Path(path).write_text(self.html_text, encoding="utf-8")
+            Path(_with_suffix(path, ".html")).write_text(self.html_text, encoding="utf-8")
+        except Exception as exc:
+            QMessageBox.critical(self, "Export failed", str(exc))
+
+    def export_interactive_html(self) -> None:
+        if self.interactive_html is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Interactive Report",
+            f"{self.title}.html",
+            "HTML (*.html)",
+        )
+        if not path:
+            return
+        try:
+            content = self.interactive_html()
+            Path(_with_suffix(path, ".html")).write_text(content, encoding="utf-8")
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))
 
@@ -1661,7 +1701,7 @@ class SavedReportView(QWidget):
                 blocks.append(("heading", "Figures"))
             for data in images:
                 blocks.append(("image_data", data))
-            write_docx(path, self.title, blocks)
+            write_docx(_with_suffix(path, ".docx"), self.title, blocks)
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))
 
@@ -1693,7 +1733,7 @@ class SavedReportView(QWidget):
                 document.setHtml(html)
                 printer = QPrinter(QPrinter.PrinterMode.HighResolution)
                 printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-                printer.setOutputFileName(path)
+                printer.setOutputFileName(_with_suffix(path, ".pdf"))
                 document.print_(printer)
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))

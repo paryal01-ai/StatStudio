@@ -24,8 +24,21 @@ def _positional_ids(spec: PlotSpec, index) -> list:
 
 
 def _ids_for(spec: PlotSpec, data: pd.DataFrame, index) -> list:
-    ids = _positional_ids(spec, data.index)
-    return pd.Series(ids, index=data.index).loc[index].tolist()
+    if spec.row_ids is None or len(spec.row_ids) != len(data.index):
+        return list(index)
+    if not data.index.has_duplicates:
+        return pd.Series(spec.row_ids, index=data.index).loc[index].tolist()
+    positions: dict[object, list[int]] = {}
+    for position, label in enumerate(data.index):
+        key = "__nan__" if pd.isna(label) else label
+        positions.setdefault(key, []).append(position)
+    result = []
+    for label in index:
+        key = "__nan__" if pd.isna(label) else label
+        available = positions.get(key, [])
+        position = available.pop(0) if available else None
+        result.append(spec.row_ids[position] if position is not None else label)
+    return result
 
 
 def _hover_data(spec: PlotSpec, row_ids: list) -> tuple[list, str]:
@@ -170,27 +183,56 @@ def _apply_ranges(figure: go.Figure, spec: PlotSpec) -> None:
         return
     if any(getattr(trace, "type", "") == "scatter3d" for trace in traces):
         return
+    def optional_float(value):
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    x_min, x_max = params.get("x_min"), params.get("x_max")
+    y_min, y_max = params.get("y_min"), params.get("y_max")
     if any(getattr(trace, "type", "") == "histogram" for trace in traces):
         x_values = _trace_values(traces, "x")
         x_range = _range_pair(x_values)
         if x_range is not None:
+            parsed = optional_float(x_min)
+            if parsed is not None:
+                x_range[0] = parsed
+            parsed = optional_float(x_max)
+            if parsed is not None:
+                x_range[1] = parsed
             figure.update_xaxes(range=x_range)
+        y_range = _range_pair(_trace_values(traces, "y"))
+        if y_range is None and (y_min is not None or y_max is not None):
+            y_range = [0.0, 1.0]
+        if y_range is not None:
+            parsed = optional_float(y_min)
+            if parsed is not None:
+                y_range[0] = parsed
+            parsed = optional_float(y_max)
+            if parsed is not None:
+                y_range[1] = parsed
+            figure.update_yaxes(range=y_range)
         return
     x_range = _range_pair(_trace_values(traces, "x"))
-    x_min, x_max = params.get("x_min"), params.get("x_max")
-    y_min, y_max = params.get("y_min"), params.get("y_max")
     if x_range is not None:
-        if x_min is not None:
-            x_range[0] = float(x_min)
-        if x_max is not None:
-            x_range[1] = float(x_max)
+        parsed = optional_float(x_min)
+        if parsed is not None:
+            x_range[0] = parsed
+        parsed = optional_float(x_max)
+        if parsed is not None:
+            x_range[1] = parsed
         figure.update_xaxes(range=x_range)
     y_range_data = _range_pair(_trace_values(traces, "y"))
     if y_range_data is not None:
-        if y_min is not None:
-            y_range_data[0] = float(y_min)
-        if y_max is not None:
-            y_range_data[1] = float(y_max)
+        parsed = optional_float(y_min)
+        if parsed is not None:
+            y_range_data[0] = parsed
+        parsed = optional_float(y_max)
+        if parsed is not None:
+            y_range_data[1] = parsed
         figure.update_yaxes(range=y_range_data)
 
 

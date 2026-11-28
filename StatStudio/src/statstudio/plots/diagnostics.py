@@ -141,11 +141,12 @@ def weibull_plot(spec: PlotSpec):
         survival = 1.0
         xs, ys = [], []
         n = len(times)
-        for index, (value, censor) in enumerate(zip(times, censored)):
-            at_risk = n - index
-            if not censor and at_risk > 0:
-                survival *= (1 - 1 / at_risk)
-            if 0 < survival < 1 and value > 0:
+        for value in np.unique(times):
+            at_risk = n - int(np.searchsorted(times, value, side="left"))
+            events = int(np.sum((times == value) & ~censored))
+            if events and at_risk > 0:
+                survival *= 1 - events / at_risk
+            if events and 0 < survival < 1 and value > 0:
                 xs.append(np.log(value))
                 ys.append(np.log(-np.log(survival)))
         ax.scatter(xs, ys, s=22, color=color(0), alpha=0.8, label="Empirical")

@@ -28,6 +28,10 @@ def _numeric_matrix(df: pd.DataFrame, columns: Sequence[str]) -> tuple[pd.DataFr
 def pca(df: pd.DataFrame, columns: Sequence[str] | None = None, n_components: int = 2, standardize: bool = True) -> AnalysisResult:
     if columns is None:
         columns = numeric_columns(df)
+    if not columns:
+        raise ValueError("Choose at least one numeric column.")
+    if int(n_components) < 1:
+        raise ValueError("The number of components must be at least one.")
     frame, matrix = _numeric_matrix(df, columns)
     if standardize:
         matrix = StandardScaler().fit_transform(matrix)
@@ -200,7 +204,7 @@ def discriminant_analysis(
             coefficients[f"Coefficient {index + 1}"] = row
         result.add_table("Discriminant Coefficients", coefficients)
     result.add_table("Confusion Matrix", confusion)
-    result.add_table("Accuracy", pd.DataFrame([{"Residual Accuracy": accuracy, "Cross-Validated Accuracy": cv_accuracy, "N": len(frame), "Method": method_label}]))
+    result.add_table("Accuracy", pd.DataFrame([{"Training Accuracy": accuracy, "Cross-Validated Accuracy": cv_accuracy, "N": len(frame), "Method": method_label}]))
     if cv_confusion is not None:
         result.add_table("Cross-Validated Confusion Matrix", cv_confusion)
     if hasattr(model, "priors_"):

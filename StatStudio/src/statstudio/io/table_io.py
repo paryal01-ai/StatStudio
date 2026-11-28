@@ -101,18 +101,20 @@ def load_table(path: str | Path) -> DataTable:
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise TableFileError("The table file contains invalid JSON.") from exc
             payload = _validate_table_payload(payload)
-            table_payload = payload.get("table") or {}
+            table_payload = payload.get("table")
+            if not isinstance(table_payload, dict):
+                raise TableFileError("The table definition is not a JSON object.")
             data_file = table_payload.get("data_file")
-            if not data_file:
+            if not isinstance(data_file, str) or not data_file:
                 raise TableFileError("The table file is missing its data payload.")
             try:
                 with archive.open(data_file) as handle:
                     frame = pd.read_parquet(handle)
-            except (KeyError, OSError, ValueError) as exc:
+            except (KeyError, OSError, ValueError, TypeError) as exc:
                 raise TableFileError(f"Could not read table data {data_file!r}: {exc}") from exc
     except zipfile.BadZipFile as exc:
         raise TableFileError(f"Could not read table file: {exc}") from exc
     try:
         return DataTable.from_payload(frame, table_payload)
-    except (TypeError, ValueError, KeyError) as exc:
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError) as exc:
         raise TableFileError(f"Invalid table definition: {exc}") from exc

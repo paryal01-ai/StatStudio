@@ -41,6 +41,10 @@ def _odbc_value(value: str) -> str:
     return text
 
 
+def _odbc_driver(value: str) -> str:
+    return "{" + str(value).replace("}", "}}") + "}"
+
+
 def _split_odbc_extra(extra: str) -> list[str]:
     """Split ODBC key/value pairs on semicolons outside braced values."""
     text = str(extra or "").replace("\r", ";").replace("\n", ";")
@@ -118,11 +122,13 @@ class OdbcProfile:
             if self.password:
                 parts.append(f"PWD={_odbc_value(self.password)}")
             if self.extra:
-                parts.append(self.extra)
+                cleaned = _scrub_extra(self.extra)
+                if cleaned:
+                    parts.append(cleaned)
             return ";".join(parts) + ";"
         if not self.driver:
             raise OdbcError("Choose an ODBC driver or a DSN.")
-        parts = [f"DRIVER={{{self.driver}}}"]
+        parts = [f"DRIVER={_odbc_driver(self.driver)}"]
         if self.server:
             parts.append(f"SERVER={_odbc_value(self.server)}")
         if self.database:
@@ -215,14 +221,26 @@ def connect(profile: OdbcProfile, timeout: int = 15):
 def test_connection(profile: OdbcProfile) -> tuple[bool, str]:
     try:
         connection = connect(profile)
+    except Exception as exc:
+        return False, str(exc)
+    try:
         cursor = connection.cursor()
-        cursor.execute("SELECT 1")
-        cursor.fetchone()
-        cursor.close()
-        connection.close()
+        try:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        finally:
+            try:
+                cursor.close()
+            except Exception:
+                pass
         return True, "Connection successful."
     except Exception as exc:
         return False, str(exc)
+    finally:
+        try:
+            connection.close()
+        except Exception:
+            pass
 
 
 def list_schemas(profile: OdbcProfile) -> list[str]:
@@ -262,6 +280,12 @@ def list_tables(profile: OdbcProfile) -> list[dict[str, str]]:
 
 def preview_query(profile: OdbcProfile, query: str, limit: int = 100) -> pd.DataFrame:
     query = validate_read_query(query)
+    try:
+        limit_value = int(limit)
+    except (TypeError, ValueError) as exc:
+        raise OdbcError("Preview limit must be an integer.") from exc
+    if limit_value < 0:
+        raise OdbcError("Preview limit cannot be negative.")
     connection = connect(profile)
     try:
         cursor = connection.cursor()
@@ -269,7 +293,9 @@ def preview_query(profile: OdbcProfile, query: str, limit: int = 100) -> pd.Data
         if cursor.description is None:
             return pd.DataFrame()
         columns = [item[0] for item in cursor.description]
-        rows = cursor.fetchmany(limit)
+        if limit_value == 0:
+            return pd.DataFrame(columns=columns)
+        rows = cursor.fetchmany(limit_value)
         return _coerce_frame(pd.DataFrame.from_records(rows, columns=columns))
     except Exception as exc:
         raise OdbcError(str(exc)) from exc
@@ -282,8 +308,21 @@ def import_query(
     query: str,
     name: str = "ODBC Query",
     chunk_size: int = 50_000,
+    row_limit: int | None = None,
 ) -> DataTable:
     query = validate_read_query(query)
+    try:
+        chunk_size = int(chunk_size)
+    except (TypeError, ValueError) as exc:
+        raise OdbcError("Chunk size must be an integer.") from exc
+    if chunk_size <= 0:
+        raise OdbcError("Chunk size must be positive.")
+    try:
+        row_limit_value = int(row_limit) if row_limit is not None else None
+    except (TypeError, ValueError) as exc:
+        raise OdbcError("Row limit must be an integer.") from exc
+    if row_limit_value is not None and row_limit_value < 0:
+        raise OdbcError("Row limit cannot be negative.")
     connection = connect(profile)
     frames: list[pd.DataFrame] = []
     try:
@@ -292,11 +331,17 @@ def import_query(
         if cursor.description is None:
             raise OdbcError("The query did not return a result set.")
         columns = [item[0] for item in cursor.description]
+        remaining = row_limit_value
         while True:
-            rows = cursor.fetchmany(chunk_size)
+            if remaining == 0:
+                break
+            batch_size = min(chunk_size, remaining) if remaining is not None else chunk_size
+            rows = cursor.fetchmany(batch_size)
             if not rows:
                 break
             frames.append(pd.DataFrame.from_records(rows, columns=columns))
+            if remaining is not None:
+                remaining -= len(rows)
             if sum(len(f) for f in frames) > 20_000_000:
                 raise OdbcError("Result set is too large to load into memory.")
         frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
@@ -318,16 +363,15 @@ def import_table(
     table_name: str,
     limit: int | None = None,
 ) -> DataTable:
+    if limit is not None and int(limit) < 0:
+        raise OdbcError("Row limit cannot be negative.")
     qualified = (
         f"{_quote_identifier(schema)}.{_quote_identifier(table_name)}"
         if schema
         else _quote_identifier(table_name)
     )
     query = f"SELECT * FROM {qualified}"
-    if limit:
-        # LIMIT is supported by many engines but not all; use only when requested.
-        query += f" LIMIT {int(limit)}"
-    return import_query(profile, query, name=table_name)
+    return import_query(profile, query, name=table_name, row_limit=int(limit) if limit is not None else None)
 
 
 def save_password(profile: OdbcProfile) -> None:

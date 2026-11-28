@@ -53,6 +53,9 @@ def export_table(
         def write(target: Path) -> None:
             frame.to_csv(target, index=False, sep=separator)
 
+    elif suffix == ".xls":
+        raise ExportError("Legacy .xls export is not supported. Save as .xlsx instead.")
+
     elif suffix in {".xlsx", ".xlsm"}:
 
         def write(target: Path) -> None:
@@ -80,6 +83,9 @@ def export_dataframe(frame: pd.DataFrame, path: str | Path) -> Path:
 
         def write(target: Path) -> None:
             frame.to_csv(target, index=False, sep="," if suffix == ".csv" else "\t")
+
+    elif suffix == ".xls":
+        raise ExportError("Legacy .xls export is not supported. Save as .xlsx instead.")
 
     elif suffix in {".xlsx", ".xlsm"}:
 

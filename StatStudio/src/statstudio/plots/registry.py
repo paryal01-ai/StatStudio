@@ -220,6 +220,7 @@ def build_figure(spec: PlotSpec) -> Figure:
     if builder is None:
         from statstudio import plugins
 
+        plugins.registry.discover()
         plugin = plugins.registry.plots.get(spec.kind)
         if plugin is None:
             raise ValueError(f"Unknown plot type: {spec.kind}")
@@ -227,11 +228,8 @@ def build_figure(spec: PlotSpec) -> Figure:
     else:
         figure = builder(spec)
     apply_row_styles(figure, spec)
-    if spec.kind in _OPTION_AWARE:
-        _apply_labels_and_legend(figure, spec)
-    else:
-        _apply_scale_and_references(figure, spec)
-        _apply_labels_and_legend(figure, spec)
+    _apply_scale_and_references(figure, spec)
+    _apply_labels_and_legend(figure, spec)
     apply_axis_scales(figure, spec)
     apply_data_limits(figure, spec)
     apply_axis_limits(figure, spec)

@@ -500,8 +500,13 @@ def formula_references_column(expression: str, column: str) -> bool:
         tree = ast.parse(expression, mode="eval")
     except SyntaxError:
         return column in expression
+    call_functions = {
+        id(node.func)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id == column:
+        if isinstance(node, ast.Name) and node.id == column and id(node) not in call_functions:
             return True
         if (
             isinstance(node, ast.Call)
@@ -531,13 +536,14 @@ def formula_dependencies(expression: str, columns: Iterable[str]) -> set[str]:
         tree = ast.parse(expression, mode="eval")
     except SyntaxError:
         return {name for name in names if name in expression}
-    call_names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            call_names.add(node.func.id)
+    call_functions = {
+        id(node.func)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
     dependencies: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id in names and node.id not in call_names:
+        if isinstance(node, ast.Name) and node.id in names and id(node) not in call_functions:
             dependencies.add(node.id)
         elif (
             isinstance(node, ast.Call)
@@ -612,4 +618,3 @@ def find_formula_cycles(specs: dict[str, Any]) -> list[list[str]]:
         if node not in indices:
             visit(node)
     return cycles
-

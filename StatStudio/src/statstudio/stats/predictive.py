@@ -90,7 +90,11 @@ def _prepare(
 
 def _split_indices(n: int, y: np.ndarray, validation: float, seed: int, classification: bool) -> tuple[np.ndarray, np.ndarray]:
     if 0 < validation < 100 and n >= 20:
-        stratify = y if classification else None
+        stratify = None
+        if classification:
+            counts = np.unique(y, return_counts=True)[1]
+            if len(counts) and counts.min() >= 2:
+                stratify = y
         return train_test_split(np.arange(n), test_size=validation / 100.0, random_state=seed, stratify=stratify)
     return np.arange(n), np.arange(0)
 

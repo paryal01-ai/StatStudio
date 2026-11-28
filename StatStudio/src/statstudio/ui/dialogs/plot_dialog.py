@@ -745,6 +745,7 @@ class PlotDialog(BaseDialog):
             if entry["replay_data"] is not None:
                 item["columns"] = [str(column) for column in entry["replay_data"].columns]
                 item["data"] = entry["replay_data"].to_dict(orient="records")
+                item["row_ids"] = list(entry["replay_data"].index)
             replay.append(item)
         return plots, notes, replay
 

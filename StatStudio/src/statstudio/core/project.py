@@ -43,6 +43,27 @@ class ProjectFileError(ValueError):
     pass
 
 
+def _sanitize_connection(payload: dict[str, Any]) -> dict[str, Any]:
+    """Drop credentials before a connection profile is persisted."""
+    from statstudio.io.odbc import _scrub_extra
+
+    secret_keys = {"pwd", "password", "pass", "connection_string", "connectionstring"}
+
+    def clean(value: Any, key: str = "") -> Any:
+        normalized = key.strip().lower()
+        if normalized in secret_keys:
+            return ""
+        if normalized == "extra":
+            return _scrub_extra(value) if isinstance(value, str) else ""
+        if isinstance(value, dict):
+            return {item_key: clean(item_value, str(item_key)) for item_key, item_value in value.items()}
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+
+    return clean(payload)
+
+
 def _migrate_project_payload(payload: dict[str, Any], version: int) -> dict[str, Any]:
     migrated = dict(payload)
     if version < 2:
@@ -93,6 +114,7 @@ def _validate_project_payload(payload: Any) -> dict[str, Any]:
     for item in payload["connections"]:
         if not isinstance(item, dict):
             raise ProjectFileError("The project contains an invalid connection definition.")
+    payload["connections"] = [_sanitize_connection(item) for item in payload["connections"]]
     return _migrate_project_payload(payload, version)
 
 
@@ -123,13 +145,18 @@ class ReportRecord:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "ReportRecord":
+        params = payload.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise ValueError("Report parameters must be a JSON object.")
         return cls(
             title=payload.get("title", "Report"),
             html=payload.get("html", ""),
             kind=payload.get("kind", ""),
             created=payload.get("created", ""),
             source_table=payload.get("source_table", ""),
-            params=payload.get("params") or {},
+            params=params,
             data_hash=payload.get("data_hash", ""),
             analysis_version=int(payload.get("analysis_version", 1)),
             code=payload.get("code", ""),
@@ -169,15 +196,23 @@ class JournalEntry:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "JournalEntry":
+        params = payload.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise ValueError("Journal parameters must be a JSON object.")
+        source_tables = payload.get("source_tables")
+        if not isinstance(source_tables, list):
+            raise ValueError("Journal source tables must be a JSON array.")
         return cls(
             id=payload.get("id") or uuid.uuid4().hex,
             sequence=int(payload.get("sequence", 0)),
             kind=payload.get("kind", "analysis"),
             operation=payload.get("operation", ""),
             title=payload.get("title", ""),
-            source_tables=list(payload.get("source_tables") or []),
+            source_tables=list(source_tables),
             result_table=payload.get("result_table", ""),
-            params=payload.get("params") or {},
+            params=params,
             code=payload.get("code", ""),
             created=payload.get("created", ""),
             data_hashes=payload.get("data_hashes") or {},
@@ -256,12 +291,15 @@ class Project:
         return entry
 
     def add_connection(self, payload: dict[str, Any]) -> None:
+        sanitized = _sanitize_connection(payload)
         self.connections = [
-            item for item in self.connections if item.get("name") != payload.get("name")
+            item for item in self.connections if item.get("name") != sanitized.get("name")
         ]
-        self.connections.append(payload)
+        self.connections.append(sanitized)
 
     def save(self, path: str | Path) -> Path:
+        if path is None:
+            raise ValueError("Provide a path to save this project; it has not been saved before.")
         path = Path(path)
         if path.suffix.lower() != PROJECT_SUFFIX:
             path = path.with_suffix(PROJECT_SUFFIX)
@@ -289,7 +327,7 @@ class Project:
                     "reports": reports,
                     "scripts": self.scripts,
                     "journal": [entry.to_dict() for entry in self.journal],
-                    "connections": self.connections,
+                    "connections": [_sanitize_connection(item) for item in self.connections],
                     "saved_at": datetime.now().isoformat(timespec="seconds"),
                 }
                 archive.writestr(
@@ -335,18 +373,29 @@ class Project:
                         ) from exc
                     try:
                         tables.append(DataTable.from_payload(frame, item))
-                    except (TypeError, ValueError, KeyError) as exc:
+                    except (TypeError, ValueError, KeyError, AttributeError, IndexError) as exc:
                         raise ProjectFileError(f"Invalid table definition: {exc}") from exc
         except zipfile.BadZipFile as exc:
             raise ProjectFileError(f"Could not read project file: {exc}") from exc
+        try:
+            reports = [ReportRecord.from_dict(item) for item in payload.get("reports", [])]
+            journal = [JournalEntry.from_dict(item) for item in payload.get("journal", [])]
+        except (TypeError, ValueError, KeyError, AttributeError, IndexError) as exc:
+            raise ProjectFileError(f"Invalid project report or journal entry: {exc}") from exc
+        for report in reports:
+            if not isinstance(report.params, dict):
+                raise ProjectFileError("A project report has invalid parameters.")
+        for entry in journal:
+            if not isinstance(entry.params, dict):
+                raise ProjectFileError("A project journal entry has invalid parameters.")
         project = cls(
             name=payload.get("name", path.stem),
             path=path,
             tables=tables,
-            reports=[ReportRecord.from_dict(r) for r in payload.get("reports", [])],
+            reports=reports,
             scripts=payload.get("scripts", {}),
-            journal=[JournalEntry.from_dict(item) for item in payload.get("journal", [])],
-            connections=payload.get("connections", []),
+            journal=journal,
+            connections=[_sanitize_connection(item) for item in payload.get("connections", [])],
         )
         return project
 
@@ -355,4 +404,5 @@ class Project:
         self.reports.clear()
         self.scripts.clear()
         self.journal.clear()
+        self.connections.clear()
         self.path = None

@@ -40,73 +40,44 @@ def control_chart(
     column: str,
     subgroup: str | None = None,
     chart: str = "individuals",
+    sample_size: int | None = None,
+    sample_size_column: str | None = None,
+    rules: int = 8,
 ) -> AnalysisResult:
-    if column not in df.columns:
-        raise KeyError(column)
-    frame = df.loc[:, [column] + ([subgroup] if subgroup else [])].copy()
-    frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    frame = frame.dropna(subset=[column])
-    if len(frame) < 2:
-        raise ValueError("At least two observations are required.")
-    if chart == "xbar_r" and subgroup and subgroup in frame.columns:
-        groups = frame.groupby(subgroup, sort=False)[column]
-        means = groups.mean()
-        ranges = groups.max() - groups.min()
-        sizes = groups.count().astype(int)
-        if (sizes < 2).any() or (sizes > 25).any():
-            raise ValueError("X-bar/R charts require subgroup sizes between 2 and 25.")
-        xbarbar = float((means * sizes).sum() / sizes.sum())
-        rbar = float(ranges.mean())
-        sigma_within = float((ranges / sizes.map(_D2)).dropna().mean())
-        table = pd.DataFrame(
-            {
-                "Subgroup": means.index.astype(str),
-                "Mean": means.to_numpy(),
-                "Range": ranges.to_numpy(),
-                "N": sizes.to_numpy(),
-                "Xbar Center": xbarbar,
-                "Xbar UCL": xbarbar + 3 * sigma_within / np.sqrt(sizes.to_numpy(dtype=float)),
-                "Xbar LCL": xbarbar - 3 * sigma_within / np.sqrt(sizes.to_numpy(dtype=float)),
-                "R Center": rbar,
-                "R UCL": (sizes.map(_D4) * rbar).to_numpy(),
-                "R LCL": (sizes.map(_D3) * rbar).to_numpy(),
-            }
-        )
-        result = AnalysisResult(title=f"X-bar / R Chart: {column}", analysis_type="control_chart", params={"column": column, "subgroup": subgroup, "chart": chart})
-        result.add_table("Control Chart Data", table)
-        result.add_plot("control_chart", {"x": "Subgroup", "value": "Mean", "center": "Xbar Center", "ucl": "Xbar UCL", "lcl": "Xbar LCL"}, title="X-bar Chart", data=table)
-        result.add_plot("control_chart", {"x": "Subgroup", "value": "Range", "center": "R Center", "ucl": "R UCL", "lcl": "R LCL"}, title="R Chart", data=table)
-        size_label = str(int(sizes.iloc[0])) if sizes.nunique() == 1 else f"{int(sizes.min())}-{int(sizes.max())}"
-        result.summary = f"X-bar center {xbarbar:.4g}, R center {rbar:.4g}, subgroup size {size_label}."
-        return result
+    """Legacy control-chart entry point.
 
-    values = frame[column]
-    moving_range = pd.to_numeric(df[column], errors="coerce").diff().abs().reindex(values.index)
-    center = float(values.mean())
-    mrbar = float(moving_range.dropna().mean())
-    sigma = mrbar / _D2[2]
-    ucl = center + 3 * sigma
-    lcl = center - 3 * sigma
-    mr_ucl = _D4[2] * mrbar
-    table = pd.DataFrame(
-        {
-            "Observation": np.arange(1, len(values) + 1),
-            "Value": values.to_numpy(),
-            "Moving Range": moving_range.to_numpy(),
-            "Center": center,
-            "UCL": ucl,
-            "LCL": lcl,
-            "MR Center": mrbar,
-            "MR UCL": mr_ucl,
-            "MR LCL": 0.0,
-        }
+    All chart types are delegated to :func:`spc_chart` so the requested chart
+    cannot silently fall back to an Individuals chart.
+    """
+    normalized = str(chart or "individuals").lower()
+    aliases = {"individuals": "imr", "individual": "imr"}
+    normalized = aliases.get(normalized, normalized)
+    supported = {
+        "imr",
+        "xbar_r",
+        "xbar_s",
+        "p",
+        "np",
+        "c",
+        "u",
+        "cusum",
+        "ewma",
+        "laney_p",
+        "laney_u",
+    }
+    if normalized not in supported:
+        raise ValueError(f"Unsupported control chart type: {chart}")
+    if normalized in {"xbar_r", "xbar_s"} and not subgroup:
+        raise ValueError(f"{normalized} charts require a subgroup column.")
+    return spc_chart(
+        df,
+        column,
+        normalized,
+        subgroup,
+        sample_size=sample_size,
+        sample_size_column=sample_size_column,
+        rules=rules,
     )
-    result = AnalysisResult(title=f"Individuals / Moving Range Chart: {column}", analysis_type="control_chart", params={"column": column, "chart": "individuals"})
-    result.add_table("Control Chart Data", table)
-    result.add_plot("control_chart", {"x": "Observation", "value": "Value", "center": "Center", "ucl": "UCL", "lcl": "LCL"}, title="Individuals Chart", data=table)
-    result.add_plot("control_chart", {"x": "Observation", "value": "Moving Range", "center": "MR Center", "ucl": "MR UCL", "lcl": "MR LCL"}, title="Moving Range Chart", data=table)
-    result.summary = f"Center {center:.4g}, sigma {sigma:.4g}, UCL {ucl:.4g}, LCL {lcl:.4g}."
-    return result
 
 
 def process_capability(
@@ -697,6 +668,14 @@ def capability(
         raise ValueError("At least two observations are required.")
     if lsl is None and usl is None:
         raise ValueError("Specify at least one specification limit.")
+    for label, limit in (("LSL", lsl), ("USL", usl), ("Target", target)):
+        if limit is not None and not np.isfinite(float(limit)):
+            raise ValueError(f"{label} must be a finite number.")
+    if lsl is not None and usl is not None and float(lsl) >= float(usl):
+        raise ValueError("LSL must be less than USL.")
+    confidence = float(confidence)
+    if not 0 < confidence < 1:
+        raise ValueError("Confidence must be between 0 and 1.")
     distribution_name = str(nonnormal or "normal").lower()
     capability_aliases = {"weibull": "weibull_min", "lognormal": "lognorm"}
     distribution_name = capability_aliases.get(distribution_name, distribution_name)
@@ -777,12 +756,14 @@ def capability(
         cpm = (work_usl - work_lsl) / (6 * math.sqrt(std_within**2 + (mean - work_target) ** 2))
     fitted_distribution = None
     fitted_parameters = None
+    capability_scipy_name = None
     if distribution_name not in {"normal", "boxcox", "box-cox"}:
         from statstudio.stats.distributions import DISTRIBUTIONS, POSITIVE, SCIPY_ALIASES, SCIPY_NAMES
 
         if distribution_name in POSITIVE and (values <= 0).any():
             raise ValueError(f"{DISTRIBUTIONS[distribution_name]} requires positive values.")
         scipy_name = SCIPY_NAMES.get(distribution_name, SCIPY_ALIASES.get(distribution_name, distribution_name))
+        capability_scipy_name = scipy_name
         fitted_distribution = getattr(_scipy_stats, scipy_name)
         fitted_parameters = fitted_distribution.fit(values.to_numpy(dtype=float))
         ppm_below = float(fitted_distribution.cdf(work_lsl, *fitted_parameters) * 1e6) if work_lsl is not None else np.nan
@@ -838,8 +819,29 @@ def capability(
         },
     )
     result.add_table("Capability Indices", table)
-    result.add_plot("capability", {"column": column, "lsl": lsl, "usl": usl, "target": target}, title=f"Capability Histogram: {column}", data=df)
-    result.add_plot("sixpack", {"column": column, "lsl": lsl, "usl": usl, "target": target}, title=f"Six-Pack: {column}", data=df)
+    capability_plot_params = {
+        "column": column,
+        "lsl": lsl,
+        "usl": usl,
+        "target": target,
+        "mean": mean,
+        "std_within": std_within,
+        "std_overall": std_overall,
+        "cp": cp,
+        "cpk": cpk,
+        "ppk": ppk,
+        "distribution": distribution_name,
+    }
+    if fitted_parameters is not None and capability_scipy_name is not None:
+        capability_plot_params["scipy_distribution"] = capability_scipy_name
+        capability_plot_params["fit_args"] = list(fitted_parameters)
+    if transformed_lambda is not None:
+        capability_plot_params["boxcox_lambda"] = transformed_lambda
+        capability_plot_params["lsl"] = work_lsl if work_lsl is not None and np.isfinite(work_lsl) else None
+        capability_plot_params["usl"] = work_usl if work_usl is not None and np.isfinite(work_usl) else None
+        capability_plot_params["target"] = work_target if work_target is not None and np.isfinite(work_target) else None
+    result.add_plot("capability", dict(capability_plot_params), title=f"Capability Histogram: {column}", data=df)
+    result.add_plot("sixpack", dict(capability_plot_params), title=f"Six-Pack: {column}", data=df)
     notes = []
     if transformed_lambda is not None:
         notes.append(f"Box-Cox transformation applied with lambda = {transformed_lambda:.4f}; limits were transformed for the analysis.")

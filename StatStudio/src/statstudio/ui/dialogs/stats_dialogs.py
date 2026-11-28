@@ -422,6 +422,34 @@ class NormalityDialog(BaseDialog):
         return self.finish(hypothesis.normality_test(self.df, combo_value(self.column_combo) or ""))
 
 
+class LeveneDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Homogeneity of Variance (Levene)", parent)
+        numeric = numeric_columns(table)
+        factor = first_categorical(table, exclude=numeric)
+        self.response_combo = self.add_combo("Response", numeric, default=numeric[0] if numeric else None)
+        self.factor_combo = self.add_combo("Factor", all_columns(table), default=factor)
+
+    def apply_params(self, params: dict | None) -> None:
+        super().apply_params(params)
+        params = params or {}
+        for key, widget in (("response", self.response_combo), ("factor", self.factor_combo)):
+            value = params.get(key)
+            if value:
+                index = widget.findData(value)
+                if index >= 0:
+                    widget.setCurrentIndex(index)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            hypothesis.levene_test(
+                self.df,
+                combo_value(self.response_combo) or "",
+                combo_value(self.factor_combo) or "",
+            )
+        )
+
+
 class CorrelationDialog(BaseDialog):
     def __init__(self, table: DataTable, parent=None) -> None:
         super().__init__(table, "Correlation", parent)
@@ -1677,7 +1705,7 @@ class DOEAnalysisDialog(BaseDialog):
             self.add_label(f"Design: {info.get('design_type')} | Resolution: {info.get('resolution') or 'n/a'}")
         numeric = numeric_columns(table)
         self.response_combo = self.add_combo("Response", numeric or all_columns(table), default=(numeric[-1] if numeric else table.columns[-1]))
-        self.order_combo = self.add_combo("Model order", ["Main effects", "Full quadratic (RSM)", "Full quadratic + 3-way"], default="Full quadratic (RSM)")
+        self.order_combo = self.add_combo("Model order", ["Main effects", "Full quadratic (RSM)", "Quadratic + 3-way (no cubic)"], default="Full quadratic (RSM)")
         self.optimize_combo = self.add_combo("Optimization", ["None", "Maximize", "Minimize"], default="None")
         if info and info.get("design_type") == "Custom":
             self.add_label(
@@ -1695,7 +1723,7 @@ class DOEAnalysisDialog(BaseDialog):
         order = params.pop("order", None)
         if order is not None:
             self.order_combo.setCurrentText(
-                {1: "Main effects", 2: "Full quadratic (RSM)", 3: "Full quadratic + 3-way"}.get(int(order), "Full quadratic (RSM)")
+                {1: "Main effects", 2: "Full quadratic (RSM)", 3: "Quadratic + 3-way (no cubic)"}.get(int(order), "Full quadratic (RSM)")
             )
         optimize = params.pop("optimize", None)
         if optimize is not None:
@@ -1709,7 +1737,7 @@ class DOEAnalysisDialog(BaseDialog):
             "kind": self.analysis_kind,
             "design_type": info.get("design_type"),
             "response": combo_value(self.response_combo) or "",
-            "order": {"Main effects": 1, "Full quadratic (RSM)": 2, "Full quadratic + 3-way": 3}.get(combo_value(self.order_combo) or "", 2),
+            "order": {"Main effects": 1, "Full quadratic (RSM)": 2, "Quadratic + 3-way (no cubic)": 3}.get(combo_value(self.order_combo) or "", 2),
             "optimize": {"Maximize": "max", "Minimize": "min"}.get(combo_value(self.optimize_combo) or "", None),
         }
 

@@ -63,8 +63,19 @@ def _clean_binary(
     numeric = pd.to_numeric(work[response], errors="coerce")
     values = numeric.dropna()
     if len(values) and set(values.unique()).issubset({0.0, 1.0}):
-        work[response] = numeric
         levels = ["0", "1"]
+        if event_level is not None:
+            selected = str(event_level).strip()
+            aliases = {"0": "0", "0.0": "0", "1": "1", "1.0": "1"}
+            if selected not in aliases:
+                raise ValueError(f"Event level {event_level!r} is not present in {response!r}.")
+            selected = aliases[selected]
+            if selected != "1":
+                levels = ["1", "0"]
+        event_value = float(levels[1])
+        converted = (numeric == event_value).astype(float)
+        converted[numeric.isna()] = np.nan
+        work[response] = converted
     else:
         text = work[response].astype("string")
         work = work.loc[text.notna()]

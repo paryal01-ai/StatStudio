@@ -519,15 +519,37 @@ def capability(spec: PlotSpec):
     data = frame(spec)
     name = spec.params["column"]
     values = numeric(data, name).dropna()
+    boxcox_lambda = spec.params.get("boxcox_lambda")
+    if boxcox_lambda is not None and len(values) and (values > 0).all():
+        try:
+            values = pd.Series(
+                stats.boxcox(values.to_numpy(dtype=float), float(boxcox_lambda)),
+                index=values.index,
+            )
+        except Exception:
+            pass
     lsl = spec.params.get("lsl")
     usl = spec.params.get("usl")
     target = spec.params.get("target")
     figure = new_figure()
     ax = figure.add_subplot(111)
     ax.hist(values, bins=spec.params.get("bins", "auto"), density=True, color=color(0), alpha=0.75, edgecolor="white")
-    if len(values) > 2 and values.std() > 0:
-        xs = np.linspace(values.min(), values.max(), 300)
-        ax.plot(xs, stats.norm.pdf(xs, values.mean(), values.std(ddof=1)), color=color(1), linewidth=2)
+    distribution = str(spec.params.get("distribution") or "normal").lower()
+    fit_args = spec.params.get("fit_args")
+    scipy_name = spec.params.get("scipy_distribution")
+    if fit_args and scipy_name:
+        fitted = getattr(stats, str(scipy_name), None)
+        if fitted is not None and len(values) > 2:
+            xs = np.linspace(values.min(), values.max(), 300)
+            ax.plot(xs, fitted.pdf(xs, *fit_args), color=color(1), linewidth=2, label=str(distribution))
+    elif distribution in {"normal", "", "boxcox", "box-cox"} and len(values) > 2:
+        know_mean = spec.params.get("mean")
+        know_std = spec.params.get("std_overall")
+        mean = float(know_mean) if know_mean is not None else float(values.mean())
+        std = float(know_std) if know_std is not None else float(values.std(ddof=1))
+        if std > 0:
+            xs = np.linspace(values.min(), values.max(), 300)
+            ax.plot(xs, stats.norm.pdf(xs, mean, std), color=color(1), linewidth=2, label="Normal")
     for value, label, style in [(lsl, "LSL", "--"), (usl, "USL", "--"), (target, "Target", ":")]:
         if value is not None:
             ax.axvline(value, color="#333333", linestyle=style, linewidth=1.4)
@@ -620,7 +642,7 @@ def survival(spec: PlotSpec):
             ax.fill_between(x, numeric(chunk, spec.params["lower"]), numeric(chunk, spec.params["upper"]), step="post", color=color(index), alpha=0.12)
     if group_name:
         ax.legend(title=str(group_name), frameon=False, fontsize=8)
-    style_axes(ax, spec.title or "Kaplan-Meier Survival", "Time", "Survival Probability")
+    style_axes(ax, spec.title or "Kaplan-Meier Survival", "Time", spec.params.get("ylabel", "Survival Probability"))
     return figure
 
 
@@ -898,6 +920,15 @@ def sixpack(spec: PlotSpec):
     data = frame(spec)
     name = spec.params["column"]
     values = numeric(data, name).dropna()
+    boxcox_lambda = spec.params.get("boxcox_lambda")
+    if boxcox_lambda is not None and len(values) and (values > 0).all():
+        try:
+            values = pd.Series(
+                stats.boxcox(values.to_numpy(dtype=float), float(boxcox_lambda)),
+                index=values.index,
+            )
+        except Exception:
+            pass
     lsl = spec.params.get("lsl")
     usl = spec.params.get("usl")
     target = spec.params.get("target")
@@ -905,9 +936,22 @@ def sixpack(spec: PlotSpec):
     figure.suptitle(spec.title or f"Six-Pack: {name}", fontsize=12)
     ax = figure.add_subplot(2, 3, 1)
     ax.hist(values, bins=spec.params.get("bins", "auto"), density=True, color=color(0), alpha=0.75, edgecolor="white")
-    if len(values) > 2 and values.std() > 0:
-        xs = np.linspace(values.min(), values.max(), 300)
-        ax.plot(xs, stats.norm.pdf(xs, values.mean(), values.std(ddof=1)), color=color(1), linewidth=2)
+    distribution = str(spec.params.get("distribution") or "normal").lower()
+    fit_args = spec.params.get("fit_args")
+    scipy_name = spec.params.get("scipy_distribution")
+    if fit_args and scipy_name:
+        fitted = getattr(stats, str(scipy_name), None)
+        if fitted is not None and len(values) > 2:
+            xs = np.linspace(values.min(), values.max(), 300)
+            ax.plot(xs, fitted.pdf(xs, *fit_args), color=color(1), linewidth=2)
+    elif distribution in {"normal", "", "boxcox", "box-cox"} and len(values) > 2:
+        know_mean = spec.params.get("mean")
+        know_std = spec.params.get("std_overall")
+        mean = float(know_mean) if know_mean is not None else float(values.mean())
+        std = float(know_std) if know_std is not None else float(values.std(ddof=1))
+        if std > 0:
+            xs = np.linspace(values.min(), values.max(), 300)
+            ax.plot(xs, stats.norm.pdf(xs, mean, std), color=color(1), linewidth=2)
     for value, label, style in [(lsl, "LSL", "--"), (usl, "USL", "--"), (target, "Target", ":")]:
         if value is not None:
             ax.axvline(value, color="#333333", linestyle=style, linewidth=1.1)
@@ -945,8 +989,16 @@ def sixpack(spec: PlotSpec):
         ("Max", float(values.max()) if len(values) else np.nan),
     ]
     if lsl is not None and usl is not None and len(values) > 1 and values.std() > 0:
-        cp = (usl - lsl) / (6 * values.std(ddof=1))
-        cpk = min((usl - values.mean()) / (3 * values.std(ddof=1)), (values.mean() - lsl) / (3 * values.std(ddof=1)))
+        known_cp = spec.params.get("cp")
+        known_cpk = spec.params.get("cpk")
+        if known_cp is not None:
+            cp = float(known_cp)
+        else:
+            cp = (usl - lsl) / (6 * values.std(ddof=1))
+        if known_cpk is not None:
+            cpk = float(known_cpk)
+        else:
+            cpk = min((usl - values.mean()) / (3 * values.std(ddof=1)), (values.mean() - lsl) / (3 * values.std(ddof=1)))
         rows.extend([("Cp", float(cp)), ("Cpk", float(cpk))])
     ax.axis("off")
     table = ax.table(cellText=[[k, f"{v:.6g}" if isinstance(v, (int, float, np.floating)) else str(v)] for k, v in rows], colLabels=columns, loc="center")

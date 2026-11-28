@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Literal
 
@@ -49,6 +50,8 @@ class PluginRegistry:
         self.plots: dict[str, PlotPlugin] = {}
         self.errors: list[str] = []
         self.discovered = False
+        self._discovering = False
+        self._lock = threading.RLock()
 
     def register_analysis(self, plugin: AnalysisPlugin) -> AnalysisPlugin:
         if plugin.id in self.analyses:
@@ -63,25 +66,31 @@ class PluginRegistry:
         return plugin
 
     def discover(self) -> None:
-        if self.discovered:
-            return
-        self.discovered = True
-        for group, register in (
-            ("statstudio.analyses", self.register_analysis),
-            ("statstudio.plots", self.register_plot),
-        ):
+        with self._lock:
+            if self.discovered or self._discovering:
+                return
+            self._discovering = True
             try:
-                entry_points = importlib.metadata.entry_points(group=group)
-            except Exception as exc:  # pragma: no cover - metadata backend failures
-                self.errors.append(f"{group}: {exc}")
-                continue
-            for entry_point in entry_points:
-                try:
-                    register(entry_point.load())
-                except Exception as exc:
-                    self.errors.append(f"{entry_point.name}: {exc}")
+                for group, register in (
+                    ("statstudio.analyses", self.register_analysis),
+                    ("statstudio.plots", self.register_plot),
+                ):
+                    try:
+                        entry_points = importlib.metadata.entry_points(group=group)
+                    except Exception as exc:  # pragma: no cover - metadata backend failures
+                        self.errors.append(f"{group}: {exc}")
+                        continue
+                    for entry_point in entry_points:
+                        try:
+                            register(entry_point.load())
+                        except Exception as exc:
+                            self.errors.append(f"{entry_point.name}: {exc}")
+                self.discovered = True
+            finally:
+                self._discovering = False
 
     def plot_definitions(self) -> dict[str, dict[str, Any]]:
+        self.discover()
         return {kind: {"label": plugin.label, "roles": list(plugin.roles)} for kind, plugin in self.plots.items()}
 
     def run_analysis(self, plugin_id: str, table, params: dict[str, Any] | None = None) -> AnalysisResult:

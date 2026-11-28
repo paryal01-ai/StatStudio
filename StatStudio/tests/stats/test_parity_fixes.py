@@ -55,7 +55,7 @@ def test_pca_eigenvalues_use_population_normalisation():
     assert float(eigenvalues.sum()) == pytest.approx(4.0)
 
 
-def test_ols_information_criteria_include_variance_parameter():
+def test_ols_information_criteria_match_statsmodels():
     frame = pd.DataFrame(
         {
             "x": np.arange(1, 31, dtype=float),
@@ -65,9 +65,11 @@ def test_ols_information_criteria_include_variance_parameter():
     result = regression.linear_regression(frame, "y", ["x"])
     metrics = _table(result, "Model Metrics")
     model = smf.ols("y ~ x", data=frame).fit()
-    assert _metric(metrics, "AIC") == pytest.approx(model.aic + 2.0)
-    assert _metric(metrics, "BIC") == pytest.approx(model.bic + np.log(model.nobs))
-    assert "AICc" in metrics["Metric"].tolist()
+    parameters = len(model.params)
+    expected_aicc = model.aic + 2 * parameters * (parameters + 1) / (model.nobs - parameters - 1)
+    assert _metric(metrics, "AIC") == pytest.approx(model.aic)
+    assert _metric(metrics, "BIC") == pytest.approx(model.bic)
+    assert _metric(metrics, "AICc") == pytest.approx(expected_aicc)
 
 
 def test_doe_d_efficiency_uses_percentage_scale():

@@ -4,11 +4,83 @@ from typing import Sequence
 
 import pandas as pd
 
-from statstudio.core.table import DataTable, ensure_unique_name
+from statstudio.core.formulas import formula_dependencies, rename_column_in_formula
+from statstudio.core.table import ColumnSpec, DataTable, ensure_unique_name
 
 
 class JoinError(ValueError):
     pass
+
+
+def _copy_spec(spec: ColumnSpec, name: str, renames: dict[str, str] | None = None) -> ColumnSpec:
+    copied = ColumnSpec.from_dict(spec.to_dict())
+    copied.name = name
+    for old, new in (renames or {}).items():
+        if copied.formula:
+            copied.formula = rename_column_in_formula(copied.formula, old, new)
+    return copied
+
+
+def _merge_specs(
+    result_columns: Sequence[str],
+    left: DataTable,
+    right: DataTable,
+    suffixes: tuple[str, str],
+) -> dict[str, ColumnSpec]:
+    specs: dict[str, ColumnSpec] = {}
+    left_renames = {
+        str(name): f"{name}{suffixes[0]}"
+        for name in left.specs
+        if f"{name}{suffixes[0]}" in result_columns
+    }
+    right_renames = {
+        str(name): f"{name}{suffixes[1]}"
+        for name in right.specs
+        if f"{name}{suffixes[1]}" in result_columns
+    }
+    for column in result_columns:
+        source = None
+        renames: dict[str, str] = {}
+        if column in left.specs:
+            source = left.specs[column]
+            renames = left_renames
+        elif column in right.specs:
+            source = right.specs[column]
+            renames = right_renames
+        else:
+            for base, suffix in ((str(name), suffixes[0]) for name in left.specs):
+                if column == f"{base}{suffix}" and base in left.specs:
+                    source = left.specs[base]
+                    renames = left_renames
+                    break
+            if source is None:
+                for base, suffix in ((str(name), suffixes[1]) for name in right.specs):
+                    if column == f"{base}{suffix}" and base in right.specs:
+                        source = right.specs[base]
+                        renames = right_renames
+                        break
+        if source is not None:
+            copied = _copy_spec(source, column, renames)
+            if copied.formula and not formula_dependencies(copied.formula, result_columns).issubset(result_columns):
+                copied.formula = None
+            specs[column] = copied
+    return specs
+
+
+def _append_specs(result_columns: Sequence[str], tables: Sequence[DataTable]) -> dict[str, ColumnSpec]:
+    specs: dict[str, ColumnSpec] = {}
+    for column in result_columns:
+        candidates = [table.specs[column] for table in tables if column in table.specs]
+        if not candidates:
+            continue
+        copied = _copy_spec(candidates[0], column)
+        formulas = [candidate.formula for candidate in candidates]
+        if len(candidates) != len(tables) or not all(formula == formulas[0] for formula in formulas):
+            copied.formula = None
+        if copied.formula and not formula_dependencies(copied.formula, result_columns).issubset(result_columns):
+            copied.formula = None
+        specs[column] = copied
+    return specs
 
 
 def merge_tables(
@@ -64,7 +136,15 @@ def merge_tables(
 
     base = name or f"{left.name} + {right.name}"
     base = ensure_unique_name(base, existing_names)
-    table = DataTable(result, name=base, source=f"Join({how}) {left.name}, {right.name}")
+    metadata = dict(left.metadata)
+    metadata.update(right.metadata)
+    table = DataTable(
+        result,
+        name=base,
+        source=f"Join({how}) {left.name}, {right.name}",
+        specs=_merge_specs(list(result.columns), left, right, suffixes),
+        metadata=metadata,
+    )
     left_keys = list(on or left_on or [])
     right_keys = list(on or right_on or [])
     many_to_many = False
@@ -106,7 +186,13 @@ def append_tables(tables: Sequence[DataTable], name: str, existing_names: Sequen
     result = pd.concat(frames, ignore_index=True, sort=False)
     result = result.drop(columns=[source_column], errors="ignore")
     base = ensure_unique_name(name, existing_names)
-    return DataTable(result, name=base, source=f"Append {', '.join(t.name for t in tables)}")
+    return DataTable(
+        result,
+        name=base,
+        source=f"Append {', '.join(t.name for t in tables)}",
+        specs=_append_specs(list(result.columns), tables),
+        metadata=dict(tables[0].metadata),
+    )
 
 
 def preview_merge(

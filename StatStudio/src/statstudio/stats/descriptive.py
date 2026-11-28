@@ -17,7 +17,7 @@ def _summary_rows(series: pd.Series, label: str, group: str = "", weights: pd.Se
         valid = valid & pd.Series(weights, index=series.index).notna()
     values = numeric_values[valid]
     n = int(values.count())
-    missing = int(series.isna().sum())
+    missing = int(numeric_values.isna().sum())
     if n == 0:
         return {
             "Variable": label,

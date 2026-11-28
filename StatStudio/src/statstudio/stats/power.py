@@ -8,9 +8,27 @@ from statsmodels.stats.proportion import proportion_effectsize
 from statstudio.stats.results import AnalysisResult
 
 
+def _validate_alpha(alpha: float) -> None:
+    if not 0 < alpha < 1:
+        raise ValueError("Alpha must be between 0 and 1.")
+
+
+def _validate_alpha_power(alpha: float, power: float) -> None:
+    _validate_alpha(alpha)
+    if not 0 < power < 1:
+        raise ValueError("Power must be between 0 and 1.")
+
+
+def _validate_ratio(ratio: float) -> None:
+    if not np.isfinite(ratio) or ratio <= 0:
+        raise ValueError("Allocation ratio must be a positive finite number.")
+
+
 def sample_size_t_test(effect_size: float = 0.5, alpha: float = 0.05, power: float = 0.8, ratio: float = 1.0) -> AnalysisResult:
     if effect_size <= 0:
         raise ValueError("Effect size must be positive.")
+    _validate_alpha_power(alpha, power)
+    _validate_ratio(ratio)
     solver = TTestIndPower()
     n1 = solver.solve_power(effect_size=effect_size, alpha=alpha, power=power, ratio=ratio, alternative="two-sided")
     n1 = int(np.ceil(n1))
@@ -37,6 +55,12 @@ def sample_size_t_test(effect_size: float = 0.5, alpha: float = 0.05, power: flo
 
 
 def power_t_test(effect_size: float, nobs1: int, alpha: float = 0.05, ratio: float = 1.0) -> AnalysisResult:
+    if effect_size <= 0:
+        raise ValueError("Effect size must be positive.")
+    if nobs1 < 2:
+        raise ValueError("At least two observations are required in the first group.")
+    _validate_alpha(alpha)
+    _validate_ratio(ratio)
     solver = TTestIndPower()
     power = solver.power(effect_size=effect_size, nobs1=nobs1, alpha=alpha, ratio=ratio, alternative="two-sided")
     result = AnalysisResult(title="Power for Two-Sample t Test", analysis_type="power_t", params={"effect_size": effect_size, "nobs1": nobs1, "alpha": alpha, "ratio": ratio})
@@ -67,6 +91,8 @@ def sample_size_proportion(
 ) -> AnalysisResult:
     if not (0 < baseline < 1 and 0 < alternative < 1):
         raise ValueError("Proportions must be between 0 and 1.")
+    _validate_alpha_power(alpha, power)
+    _validate_ratio(ratio)
     effect = proportion_effectsize(alternative, baseline)
     solver = NormalIndPower()
     n1 = int(np.ceil(solver.solve_power(effect_size=effect, alpha=alpha, power=power, ratio=ratio, alternative="two-sided")))
@@ -96,6 +122,9 @@ def sample_size_proportion(
 def sample_size_anova(effect_size: float = 0.25, groups: int = 3, alpha: float = 0.05, power: float = 0.8) -> AnalysisResult:
     if groups < 2:
         raise ValueError("At least two groups are required.")
+    if effect_size <= 0:
+        raise ValueError("Effect size must be positive.")
+    _validate_alpha_power(alpha, power)
     solver = FTestAnovaPower()
     total = int(np.ceil(solver.solve_power(effect_size=effect_size, alpha=alpha, power=power, k_groups=groups)))
     per_group = int(np.ceil(total / groups))
@@ -122,6 +151,7 @@ def sample_size_anova(effect_size: float = 0.25, groups: int = 3, alpha: float =
 def sample_size_paired_t(effect_size: float = 0.5, alpha: float = 0.05, power: float = 0.8) -> AnalysisResult:
     if effect_size <= 0:
         raise ValueError("Effect size must be positive.")
+    _validate_alpha_power(alpha, power)
     from statsmodels.stats.power import TTestPower
 
     n = int(np.ceil(TTestPower().solve_power(effect_size=effect_size, alpha=alpha, power=power, alternative="two-sided")))
@@ -140,6 +170,7 @@ def sample_size_equivalence(
 ) -> AnalysisResult:
     if margin <= 0 or standard_deviation <= 0:
         raise ValueError("Margin and standard deviation must be positive.")
+    _validate_alpha_power(alpha, power)
     from scipy import stats as scipy_stats
 
     z_alpha = scipy_stats.norm.ppf(1 - alpha)
@@ -159,8 +190,9 @@ def sample_size_variance(
     alpha: float = 0.05,
     power: float = 0.8,
 ) -> AnalysisResult:
-    if ratio <= 1:
+    if not np.isfinite(ratio) or ratio <= 1:
         raise ValueError("Variance ratio must be greater than 1.")
+    _validate_alpha_power(alpha, power)
     from scipy import stats as scipy_stats
 
     target_power = 0
@@ -181,6 +213,12 @@ def power_curve(
     max_n: int = 100,
     ratio: float = 1.0,
 ) -> AnalysisResult:
+    if effect_size <= 0:
+        raise ValueError("Effect size must be positive.")
+    _validate_alpha(alpha)
+    _validate_ratio(ratio)
+    if max_n < 2:
+        raise ValueError("Maximum sample size must be at least 2.")
     from statsmodels.stats.power import TTestIndPower
 
     sample_sizes = np.arange(2, max(3, max_n + 1))

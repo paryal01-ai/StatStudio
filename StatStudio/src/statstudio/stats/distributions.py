@@ -30,8 +30,8 @@ DISTRIBUTIONS = {
 }
 
 SCIPY_ALIASES = {"loglogistic": "fisk"}
-POSITIVE = {"lognorm", "gamma", "weibull_min", "loglogistic", "invgauss", "genpareto", "rayleigh", "johnsonsb"}
-UNIT_INTERVAL = {"beta", "johnsonsb"}
+POSITIVE = {"lognorm", "gamma", "weibull_min", "loglogistic", "invgauss", "genpareto", "rayleigh"}
+UNIT_INTERVAL = {"beta"}
 
 
 def fit_distribution(
@@ -61,7 +61,12 @@ def fit_distribution(
     parameter_count = len(parameters)
     aic = 2 * parameter_count - 2 * log_likelihood
     bic = parameter_count * np.log(len(values)) - 2 * log_likelihood
-    aicc = aic + (2 * parameter_count * (parameter_count + 1) / max(1, len(values) - parameter_count - 1))
+    aicc_denominator = len(values) - parameter_count - 1
+    aicc = (
+        aic + (2 * parameter_count * (parameter_count + 1) / aicc_denominator)
+        if aicc_denominator > 0
+        else np.nan
+    )
     ks_statistic, ks_pvalue = stats.kstest(values, scipy_distribution.cdf, args=parameters)
     ad_statistic = _anderson_darling(values, scipy_distribution, parameters)
     ks_label = "KS p-value"
@@ -181,6 +186,7 @@ def distribution_id(df: pd.DataFrame, column: str, candidates: Sequence[str] | N
         raise ValueError("At least five observations are required.")
     keys = list(candidates or DISTRIBUTIONS.keys())
     rows = []
+    fit_parameters: dict[str, list[float]] = {}
     for key in keys:
         if key not in DISTRIBUTIONS:
             continue
@@ -191,6 +197,9 @@ def distribution_id(df: pd.DataFrame, column: str, candidates: Sequence[str] | N
         try:
             result = fit_distribution(df, column, key, bootstrap_ks=False)
             metrics = result.tables[1].frame.set_index("Metric")["Value"]
+            fit_parameters[key] = [
+                float(value) for value in result.tables[0].frame["Estimate"].tolist()
+            ]
             rows.append({
                 "Distribution": DISTRIBUTIONS[key],
                 "Key": key,
@@ -206,13 +215,27 @@ def distribution_id(df: pd.DataFrame, column: str, candidates: Sequence[str] | N
     table = pd.DataFrame(rows).sort_values(["AICc", "Anderson-Darling"], na_position="last").reset_index(drop=True)
     table.insert(0, "Rank", np.arange(1, len(table) + 1))
     best = table.iloc[0]
+    best_key = str(best["Key"])
+    best_parameters = fit_parameters.get(best_key, [])
     result = AnalysisResult(
         title=f"Distribution Identification: {column}",
         analysis_type="distribution_id",
         params={"column": column, "candidates": keys},
     )
     result.add_table("Distribution Ranking", table)
-    result.add_plot("histogram", {"column": column, "distribution": best["Key"], "scipy_distribution": SCIPY_ALIASES.get(best["Key"], SCIPY_NAMES.get(best["Key"], best["Key"]))}, title=f"Best Fit: {best['Distribution']}", data=df)
+    best_plot_params = {
+        "column": column,
+        "distribution": best_key,
+        "scipy_distribution": SCIPY_ALIASES.get(best_key, SCIPY_NAMES.get(best_key, best_key)),
+    }
+    if best_parameters:
+        best_plot_params["fit_args"] = best_parameters
+    result.add_plot(
+        "histogram",
+        best_plot_params,
+        title=f"Best Fit: {best['Distribution']}",
+        data=df,
+    )
     result.summary = f"Best fitting distribution: {best['Distribution']} (AICc = {best['AICc']:.6g})."
     result.notes = (
         "Ranking is by AICc. Anderson-Darling statistics are provided for comparison; "

@@ -435,7 +435,8 @@ def wilcoxon_test(df: pd.DataFrame, column1: str, column2: str, alternative: str
     if len(frame) < 2:
         raise ValueError("At least two complete pairs are required.")
     statistic, pvalue = stats.wilcoxon(frame[column1], frame[column2], alternative=alternative)
-    n_pairs = int((frame[column1] != frame[column2]).sum())
+    n_pairs = len(frame)
+    n_nonzero = int((frame[column1] != frame[column2]).sum())
     result = AnalysisResult(
         title=f"Wilcoxon Signed-Rank Test: {column1} vs {column2}",
         analysis_type="wilcoxon",
@@ -447,6 +448,7 @@ def wilcoxon_test(df: pd.DataFrame, column1: str, column2: str, alternative: str
             [
                 {
                     "N Pairs": n_pairs,
+                    "N Nonzero": n_nonzero,
                     "Statistic": statistic,
                     "p-value": pvalue,
                     "Significance": p_stars(pvalue),
@@ -1280,6 +1282,15 @@ def equivalence_test(
 ) -> AnalysisResult:
     if margin <= 0:
         raise ValueError("Equivalence margin must be positive.")
+    try:
+        margin = float(margin)
+        alpha = float(alpha)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Equivalence margin and alpha must be numeric.") from exc
+    if not math.isfinite(margin) or margin <= 0:
+        raise ValueError("Equivalence margin must be positive.")
+    if not math.isfinite(alpha) or not (0 < alpha < 1):
+        raise ValueError("Alpha must be between 0 and 1.")
     frame, levels = _clean_two_groups(df, value, group)
     first = frame.loc[frame[group] == levels[0], value].to_numpy(dtype=float)
     second = frame.loc[frame[group] == levels[1], value].to_numpy(dtype=float)

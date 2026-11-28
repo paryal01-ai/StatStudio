@@ -11,15 +11,54 @@ from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
 from statstudio.stats.results import AnalysisResult
 
 
+def _index_has_gaps(index: pd.DatetimeIndex) -> bool:
+    if len(index) < 3:
+        return False
+    try:
+        frequency = pd.infer_freq(index)
+    except ValueError:
+        frequency = None
+    if frequency is not None:
+        expected = pd.date_range(index.min(), index.max(), freq=frequency)
+        return len(expected) != len(index)
+    best: pd.DatetimeIndex | None = None
+    for candidate in ("D", "B", "W", "MS", "QS", "YS", "h", "min", "s"):
+        try:
+            expected = pd.date_range(index.min(), index.max(), freq=candidate)
+        except Exception:
+            continue
+        if len(expected) == 0:
+            continue
+        if set(index).issubset(set(expected)) and (best is None or len(expected) < len(best)):
+            best = expected
+    return best is not None and len(best) != len(index)
+
+
 def _series(df: pd.DataFrame, column: str) -> pd.Series:
     if column not in df.columns:
         raise KeyError(column)
     series = pd.to_numeric(df[column], errors="coerce")
     if isinstance(df.index, pd.DatetimeIndex):
         series.index = df.index
-    else:
-        series.index = pd.RangeIndex(len(series), name="Observation")
-    return series.dropna()
+        if not series.index.is_monotonic_increasing:
+            raise ValueError("The time index must be sorted in ascending order.")
+        if series.index.has_duplicates:
+            raise ValueError("The time index contains duplicate timestamps.")
+        if series.isna().any():
+            raise ValueError(
+                "The time series contains missing values; impute or remove them before analysis."
+            )
+        if _index_has_gaps(series.index):
+            raise ValueError(
+                "The time index contains gaps; provide a complete, regular time series."
+            )
+        return series
+    if series.isna().any():
+        raise ValueError(
+            "The time series contains missing values; impute or remove them before analysis."
+        )
+    series.index = pd.RangeIndex(len(series), name="Observation")
+    return series
 
 
 def _x_values(series: pd.Series) -> list:

@@ -39,6 +39,7 @@ _MODULES: dict[str, str] = {
     "GroupSummaryDialog": "stats_dialogs",
     "ImportPreviewDialog": "table_dialogs",
     "JoinDialog": "table_dialogs",
+    "LeveneDialog": "stats_dialogs",
     "MannWhitneyDialog": "stats_dialogs",
     "MissingDialog": "table_dialogs",
     "MoodMedianDialog": "advanced_dialogs",
@@ -78,6 +79,7 @@ _MODULES: dict[str, str] = {
     "TTestDialog": "stats_dialogs",
     "TimeSeriesDialog": "stats_dialogs",
     "ToleranceDialog": "advanced_dialogs",
+    "ToleranceSampleSizeDialog": "advanced_dialogs",
     "TwoWayANOVADialog": "extended_dialogs",
     "UnstackDialog": "table_dialogs",
     "WilcoxonDialog": "stats_dialogs",
@@ -138,6 +140,7 @@ FriedmanDialog = LazyDialog("FriedmanDialog")
 GroupSummaryDialog = LazyDialog("GroupSummaryDialog")
 ImportPreviewDialog = LazyDialog("ImportPreviewDialog")
 JoinDialog = LazyDialog("JoinDialog")
+LeveneDialog = LazyDialog("LeveneDialog")
 MannWhitneyDialog = LazyDialog("MannWhitneyDialog")
 MissingDialog = LazyDialog("MissingDialog")
 MoodMedianDialog = LazyDialog("MoodMedianDialog")
@@ -177,6 +180,7 @@ SurvivalDialog = LazyDialog("SurvivalDialog")
 TTestDialog = LazyDialog("TTestDialog")
 TimeSeriesDialog = LazyDialog("TimeSeriesDialog")
 ToleranceDialog = LazyDialog("ToleranceDialog")
+ToleranceSampleSizeDialog = LazyDialog("ToleranceSampleSizeDialog")
 TwoWayANOVADialog = LazyDialog("TwoWayANOVADialog")
 UnstackDialog = LazyDialog("UnstackDialog")
 WilcoxonDialog = LazyDialog("WilcoxonDialog")

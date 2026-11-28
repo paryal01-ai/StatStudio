@@ -117,6 +117,15 @@ def _read_csv(path: Path, options: CSVOptions) -> pd.DataFrame:
 
 def read_file(path: str | Path, options: CSVOptions | None = None, sheet_name: str | int = 0) -> DataTable:
     path = Path(path)
+    try:
+        return _read_file(path, options, sheet_name)
+    except FileImportError:
+        raise
+    except Exception as exc:
+        raise FileImportError(f"Could not read {path.name}: {exc}") from exc
+
+
+def _read_file(path: Path, options: CSVOptions | None = None, sheet_name: str | int = 0) -> DataTable:
     suffix = path.suffix.lower()
     if suffix in {".csv", ".tsv", ".txt"}:
         if suffix == ".tsv" and (options is None or not options.delimiter):

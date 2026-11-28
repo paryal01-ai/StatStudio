@@ -49,10 +49,12 @@ class ReportComposerDialog(IndependentDialog):
         project: Project,
         parent: QWidget | None = None,
         html_resolver: Callable[[ReportRecord], str] | None = None,
+        interactive_resolver: Callable[[ReportRecord], str] | None = None,
     ) -> None:
         super().__init__(parent)
         self.project = project
         self.html_resolver = html_resolver
+        self.interactive_resolver = interactive_resolver
         self.setWindowTitle("Report Composer")
         self.resize(720, 560)
         layout = QVBoxLayout(self)
@@ -88,9 +90,12 @@ class ReportComposerDialog(IndependentDialog):
         action_row = QHBoxLayout()
         export_html = QPushButton("Build & Export HTML")
         export_html.clicked.connect(self.export_html)
+        export_interactive = QPushButton("Build & Export Interactive HTML")
+        export_interactive.clicked.connect(self.export_interactive_html)
         export_word = QPushButton("Build & Export Word")
         export_word.clicked.connect(self.export_word)
         action_row.addWidget(export_html)
+        action_row.addWidget(export_interactive)
         action_row.addWidget(export_word)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.reject)
@@ -139,15 +144,16 @@ class ReportComposerDialog(IndependentDialog):
                 records.append(item.data(Qt.ItemDataRole.UserRole))
         return records
 
-    def _record_html(self, record: ReportRecord) -> str:
-        if self.html_resolver is not None:
+    def _record_html(self, record: ReportRecord, interactive: bool = False) -> str:
+        resolver = self.interactive_resolver if interactive else self.html_resolver
+        if resolver is not None:
             try:
-                return self.html_resolver(record)
+                return resolver(record)
             except Exception:
                 pass
         return record.html
 
-    def build_html(self) -> str:
+    def build_html(self, interactive: bool = False) -> str:
         records = self._selected()
         if not records:
             raise ValueError("Select at least one analysis.")
@@ -166,22 +172,34 @@ class ReportComposerDialog(IndependentDialog):
         parts.append("</div>")
         for record in records:
             parts.append(f"<h2>{html.escape(record.title)}</h2>")
-            parts.append(_body_content(self._record_html(record)))
+            parts.append(_body_content(self._record_html(record, interactive)))
         parts.append("</body></html>")
         return "".join(parts)
 
     def export_html(self) -> None:
+        self._export_html(interactive=False)
+
+    def export_interactive_html(self) -> None:
+        self._export_html(interactive=True)
+
+    def _export_html(self, interactive: bool) -> None:
         from PySide6.QtWidgets import QFileDialog
 
         try:
-            content = self.build_html()
+            content = self.build_html(interactive=interactive)
         except Exception as exc:
             QMessageBox.warning(self, "Report Composer", str(exc))
             return
         path, _ = QFileDialog.getSaveFileName(self, "Export Report", "StatStudio-report.html", "HTML (*.html)")
         if not path:
             return
-        Path(path).write_text(content, encoding="utf-8")
+        target = Path(path)
+        if not target.suffix:
+            target = target.with_suffix(".html")
+        try:
+            target.write_text(content, encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.critical(self, "Export failed", str(exc))
 
     def export_word(self) -> None:
         from PySide6.QtWidgets import QFileDialog
@@ -195,6 +213,7 @@ class ReportComposerDialog(IndependentDialog):
         path, _ = QFileDialog.getSaveFileName(self, "Export Report", "StatStudio-report.docx", "Word (*.docx)")
         if not path:
             return
+        path = str(Path(path) if Path(path).suffix else Path(path).with_suffix(".docx"))
         blocks: list[tuple[str, object]] = []
         for record in records:
             document = self._record_html(record)

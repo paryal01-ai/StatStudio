@@ -70,6 +70,7 @@ ANALYSIS_SPECS: dict[str, AnalysisSpec] = {
     "cox": AnalysisSpec("survival", "cox_regression"),
     "cox_regression": AnalysisSpec("survival", "cox_regression"),
     "cumulative_incidence": AnalysisSpec("survival", "cumulative_incidence"),
+    "cause_specific_logrank": AnalysisSpec("survival", "_cause_specific_logrank"),
     "weibull_aft": AnalysisSpec("survival", "weibull_aft"),
     "interval_censored_weibull": AnalysisSpec("survival", "interval_censored_weibull"),
     "reliability_zero_failures": AnalysisSpec("survival", "reliability_zero_failures", data="none"),
@@ -186,6 +187,9 @@ def analysis_code(result, table_expression: str = "table") -> str:
                 "            _data = _data[_data[_facet] == _value]\n"
                 "    if _item.get('data') is not None:\n"
                 "        _data = pd.DataFrame.from_records(_item.get('data'), columns=_item.get('columns'))\n"
+                "        _replay_ids = _item.get('row_ids')\n"
+                "        if _replay_ids is not None and len(_replay_ids) == len(_data):\n"
+                "            _data.index = pd.Index(_replay_ids)\n"
                 "    _ids = list(_data.index)\n"
                 "    result.plots.append(PlotSpec(kind=_item.get('kind', 'histogram'), "
                 "params=dict(_item.get('params') or {}), title=_item.get('title', ''), data=_data, row_ids=_ids))\n"

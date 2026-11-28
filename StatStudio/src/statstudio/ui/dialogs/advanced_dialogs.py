@@ -68,6 +68,50 @@ class ToleranceDialog(BaseDialog):
         return self.finish(tolerance.tolerance_interval(*self._request()))
 
 
+class ToleranceSampleSizeDialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Sample Size for Tolerance Interval", parent)
+        self.standard_deviation_edit = self.add_text("Standard deviation", "1")
+        self.margin_edit = self.add_text("Margin", "1")
+        self.coverage_spin = self.add_float("Coverage (%)", 95.0, 50.0, 99.999, 3)
+        self.confidence_spin = self.add_float("Confidence (%)", 95.0, 50.0, 99.999, 3)
+        self.sided_combo = self.add_combo("Sided", ["Two-sided", "Lower bound", "Upper bound"], default="Two-sided")
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        for key, widget in (("standard_deviation", self.standard_deviation_edit), ("margin", self.margin_edit)):
+            value = params.pop(key, None)
+            if value is not None:
+                widget.setText(f"{float(value):g}")
+        for key, widget in (("coverage", self.coverage_spin), ("confidence", self.confidence_spin)):
+            value = params.pop(key, None)
+            if value is not None:
+                value = float(value)
+                widget.setValue(value * 100.0 if value <= 1.0 else value)
+        sided = params.pop("sided", None)
+        if sided:
+            label = {"two-sided": "Two-sided", "lower": "Lower bound", "upper": "Upper bound"}.get(str(sided).lower())
+            if label:
+                self.sided_combo.setCurrentText(label)
+        super().apply_params(params)
+
+    def _request(self):
+        sided = {"Two-sided": "two-sided", "Lower bound": "lower", "Upper bound": "upper"}.get(
+            combo_value(self.sided_combo) or "Two-sided",
+            "two-sided",
+        )
+        return {
+            "standard_deviation": float(text_value(self.standard_deviation_edit)),
+            "margin": float(text_value(self.margin_edit)),
+            "coverage": self.coverage_spin.value() / 100.0,
+            "confidence": self.confidence_spin.value() / 100.0,
+            "sided": sided,
+        }
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(tolerance.sample_size_tolerance(**self._request()))
+
+
 class SimulationDialog(BaseDialog):
     def __init__(self, table: DataTable, parent=None) -> None:
         super().__init__(table, "Response Simulation", parent)
@@ -76,7 +120,7 @@ class SimulationDialog(BaseDialog):
             self.add_label(f"Design: {info.get('design_type')} | Factors: {len(info.get('factors', []))}")
         numeric = numeric_columns(table)
         self.response_combo = self.add_combo("Response", numeric or all_columns(table), default=numeric[-1] if numeric else None)
-        self.order_combo = self.add_combo("Model order", ["Main effects", "Main + interactions", "Full quadratic"], default="Main + interactions")
+        self.order_combo = self.add_combo("Model order", ["Main effects", "Main + interactions", "Quadratic + 3-way (no cubic)"], default="Main + interactions")
         self.simulations_spin = self.add_int("Simulations", 1000, 10, 1_000_000)
         self.noise_edit = self.add_text("Noise standard deviation (blank = RMSE)", "")
         self.distribution_combo = self.add_combo("Noise distribution", ["Normal", "Lognormal", "Uniform"], default="Normal")
@@ -90,7 +134,7 @@ class SimulationDialog(BaseDialog):
         params = dict(params or {})
         order = params.pop("order", None)
         if order is not None:
-            label = {1: "Main effects", 2: "Main + interactions", 3: "Full quadratic"}.get(int(order))
+            label = {1: "Main effects", 2: "Main + interactions", 3: "Quadratic + 3-way (no cubic)"}.get(int(order))
             if label:
                 self.order_combo.setCurrentText(label)
         super().apply_params(params)
@@ -101,7 +145,7 @@ class SimulationDialog(BaseDialog):
             "table": self.table,
             "custom": info.get("design_type") == "Custom",
             "response": combo_value(self.response_combo) or "",
-            "order": {"Main effects": 1, "Main + interactions": 2, "Full quadratic": 3}.get(combo_value(self.order_combo) or "", 2),
+            "order": {"Main effects": 1, "Main + interactions": 2, "Quadratic + 3-way (no cubic)": 3}.get(combo_value(self.order_combo) or "", 2),
             "simulations": self.simulations_spin.value(),
             "noise_sd": _optional_float(text_value(self.noise_edit)),
             "distribution": (combo_value(self.distribution_combo) or "Normal").lower(),
@@ -246,7 +290,7 @@ class ProfilerDialog(BaseDialog):
         info = doe.design_info(table) or {}
         numeric = numeric_columns(table)
         self.response_combo = self.add_combo("Response", numeric or all_columns(table), default=numeric[-1] if numeric else None)
-        self.order_combo = self.add_combo("Model order", ["Main effects", "Main + interactions", "Full quadratic"], default="Main + interactions")
+        self.order_combo = self.add_combo("Model order", ["Main effects", "Main + interactions", "Quadratic + 3-way (no cubic)"], default="Main + interactions")
         self.points_spin = self.add_int("Grid points", 9, 3, 51)
         if info and info.get("design_type") == "Custom":
             self.order_combo.setEnabled(False)
@@ -255,7 +299,7 @@ class ProfilerDialog(BaseDialog):
         params = dict(params or {})
         order = params.pop("order", None)
         if order is not None:
-            label = {1: "Main effects", 2: "Main + interactions", 3: "Full quadratic"}.get(int(order))
+            label = {1: "Main effects", 2: "Main + interactions", 3: "Quadratic + 3-way (no cubic)"}.get(int(order))
             if label:
                 self.order_combo.setCurrentText(label)
         super().apply_params(params)
@@ -270,7 +314,7 @@ class ProfilerDialog(BaseDialog):
                     points=self.points_spin.value(),
                 )
             )
-        orders = {"Main effects": 1, "Main + interactions": 2, "Full quadratic": 3}
+        orders = {"Main effects": 1, "Main + interactions": 2, "Quadratic + 3-way (no cubic)": 3}
         return self.finish(doe.prediction_profiler(self.table, combo_value(self.response_combo) or "", orders.get(combo_value(self.order_combo) or "", 2), self.points_spin.value()))
 
 
@@ -280,7 +324,7 @@ class MultiResponseDialog(BaseDialog):
         numeric = numeric_columns(table)
         self.responses = self.add_multi("Responses", numeric, numeric[: min(2, len(numeric))])
         self.responses.setMaximumHeight(130)
-        self.order_combo = self.add_combo("Model order", ["Main effects", "Main + interactions", "Full quadratic"], default="Main + interactions")
+        self.order_combo = self.add_combo("Model order", ["Main effects", "Main + interactions", "Quadratic + 3-way (no cubic)"], default="Main + interactions")
         self.goal_combo = self.add_combo("Goal", ["Maximize", "Minimize", "Target", "Within range"], default="Maximize")
         self.low_edit = self.add_text("Low / lower bound", "")
         self.high_edit = self.add_text("High / upper bound", "")
@@ -293,7 +337,7 @@ class MultiResponseDialog(BaseDialog):
         params = dict(params or {})
         order = params.pop("order", None)
         if order is not None:
-            label = {1: "Main effects", 2: "Main + interactions", 3: "Full quadratic"}.get(int(order))
+            label = {1: "Main effects", 2: "Main + interactions", 3: "Quadratic + 3-way (no cubic)"}.get(int(order))
             if label:
                 self.order_combo.setCurrentText(label)
         responses = params.pop("responses", None)
@@ -326,7 +370,7 @@ class MultiResponseDialog(BaseDialog):
         responses = self.responses.checked_items()
         if not responses:
             raise ValueError("Choose at least one response.")
-        orders = {"Main effects": 1, "Main + interactions": 2, "Full quadratic": 3}
+        orders = {"Main effects": 1, "Main + interactions": 2, "Quadratic + 3-way (no cubic)": 3}
         order = orders.get(combo_value(self.order_combo) or "", 2)
         goal = (combo_value(self.goal_combo) or "Maximize").lower()
         table = self.table
@@ -363,7 +407,7 @@ class MultiResponseDialog(BaseDialog):
         responses = self.responses.checked_items()
         if not responses:
             raise ValueError("Choose at least one response.")
-        orders = {"Main effects": 1, "Main + interactions": 2, "Full quadratic": 3}
+        orders = {"Main effects": 1, "Main + interactions": 2, "Quadratic + 3-way (no cubic)": 3}
         order = orders.get(combo_value(self.order_combo) or "", 2)
         models = {}
         goals = {}

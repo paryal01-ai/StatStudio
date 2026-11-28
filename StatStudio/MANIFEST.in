@@ -2,8 +2,9 @@ include README.md
 include LICENSE
 include STATISTICAL_NOTES.md
 recursive-include examples *.py *.md *.csv *.stbl *.sst *.txt NOTICE*
-recursive-include packaging *.py *.spec
+recursive-include packaging *.py *.spec *.desktop
 recursive-include src/statstudio/resources *
+recursive-include tests *.py
 
 prune validation
 prune PYPI

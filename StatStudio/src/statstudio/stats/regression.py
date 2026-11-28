@@ -91,10 +91,7 @@ def _metrics(result, response: str, frame: pd.DataFrame, model_name: str) -> pd.
     bic = float(getattr(result, "bic", np.nan))
     aicc = np.nan
     if model_name.startswith(("OLS", "Polynomial")):
-        parameters = len(np.asarray(result.params)) + 1
-        aic += 2.0
-        if n > 0:
-            bic += math.log(n)
+        parameters = len(np.asarray(result.params))
         denominator = n - parameters - 1
         if denominator > 0:
             aicc = aic + (2.0 * parameters * (parameters + 1) / denominator)
@@ -430,6 +427,12 @@ def linear_regression(
             raise ValueError("Weights cannot be negative.")
     formula = _formula(response, predictors, frame, interactions)
     model = smf.wls(formula, data=frame, weights=frame[weight]).fit() if weight else smf.ols(formula, data=frame).fit()
+    design = np.asarray(model.model.exog, dtype=float)
+    if design.shape[0] <= design.shape[1]:
+        raise ValueError(
+            "Not enough complete observations for the expanded model. "
+            f"The design matrix has {design.shape[0]} rows and {design.shape[1]} parameters."
+        )
     result_fit = model.get_robustcov_results(cov_type="HC3") if robust else model
     result = AnalysisResult(
         title=f"Linear Regression: {response}",

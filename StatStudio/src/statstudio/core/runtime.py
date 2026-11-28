@@ -33,6 +33,8 @@ class HeadlessSDK:
         return [table.name for table in self.project.tables]
 
     def dataset(self, name: str) -> DataTable:
+        if self._tables is not None and name in self._tables:
+            return self._tables[name]
         return self.project.get_table(name)
 
     def analyses(self) -> list[str]:
@@ -52,10 +54,13 @@ class HeadlessSDK:
 
     def run(self, code: str) -> str:
         namespace = build_namespace(self.project, history=self.history, sdk=self)
-        output, ok = execute_code(code, namespace, capture_errors=True)
-        if ok:
-            sync_tables(self.project, namespace)
-        return output
+        try:
+            output, ok = execute_code(code, namespace, capture_errors=True)
+            if ok:
+                sync_tables(self.project, namespace)
+            return output
+        finally:
+            self._tables = None
 
     def new_dataset(self, name: str = "Dataset") -> DataTable:
         table = DataTable(pd.DataFrame({"Column 1": []}), name)
@@ -231,7 +236,10 @@ class AutomationSession:
         return cls(Project.load(path))
 
     def save(self, path=None) -> Path:
-        return self.project.save(path or self.project.path)
+        target = path or self.project.path
+        if target is None:
+            raise ValueError("Provide a path to save this project; it has not been saved before.")
+        return self.project.save(target)
 
     def table(self, name: str) -> TableHandle:
         self.project.get_table(name)

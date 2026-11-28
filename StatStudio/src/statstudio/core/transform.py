@@ -196,11 +196,20 @@ def subset_columns(table: DataTable, columns: Sequence[str], name: str | None = 
     if missing:
         raise TransformError(f"Unknown columns: {', '.join(missing)}")
     frame = table.analysis_df(include_excluded=True).loc[:, list(columns)].reset_index(drop=True)
+    from statstudio.core.formulas import formula_references_column
+
+    removed = set(table.specs) - set(columns)
+    specs: dict[str, ColumnSpec] = {}
+    for column in columns:
+        spec = ColumnSpec.from_dict(table.specs[column].to_dict())
+        if spec.formula and any(formula_references_column(spec.formula, missing) for missing in removed):
+            spec.formula = None
+        specs[column] = spec
     return DataTable(
         frame,
         name=name or f"{table.name} Subset",
         source=f"Columns from {table.name}",
-        specs={c: ColumnSpec.from_dict(table.specs[c].to_dict()) for c in columns},
+        specs=specs,
         metadata=dict(table.metadata),
     )
 
