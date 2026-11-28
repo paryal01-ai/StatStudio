@@ -18,7 +18,8 @@ The Iris, Wine, Breast Cancer, and Diabetes datasets come from scikit-learn:
 ## Titanic dataset
 
 The Titanic example is derived from the Kaggle Titanic dataset, using
-`validation/parity/data/titanic.csv`. The example keeps a cleaned modeling subset
+`validation/parity/data/titanic.csv` when available and the checked-in
+`examples/data/titanic.csv` otherwise. The example keeps a cleaned modeling subset
 with the `Survived`, `Pclass`, `Sex`, `Age`, `SibSp`, `Parch`, `Fare`, and
 `Embarked` columns; `Age` is median-imputed and missing `Embarked` values are
 filled with `Unknown`.

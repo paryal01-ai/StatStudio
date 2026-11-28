@@ -59,7 +59,7 @@ def _clean(df: pd.DataFrame, response: str, predictors: Sequence[str]) -> pd.Dat
     return frame.dropna()
 
 
-def _coefficient_table(result, exponential: bool = False) -> pd.DataFrame:
+def _coefficient_table(result, exponential: bool = False, exponential_label: str = "Odds Ratio") -> pd.DataFrame:
     conf = np.asarray(result.conf_int())
     parameters = np.asarray(result.params)
     names = list(getattr(result.params, "index", getattr(result.model, "exog_names", range(len(parameters)))))
@@ -76,9 +76,9 @@ def _coefficient_table(result, exponential: bool = False) -> pd.DataFrame:
     )
     frame["Significance"] = frame["p-value"].map(p_stars)
     if exponential:
-        frame["Odds Ratio"] = np.exp(frame["Estimate"])
-        frame["OR CI Low"] = np.exp(frame["CI Low"])
-        frame["OR CI High"] = np.exp(frame["CI High"])
+        frame[exponential_label] = np.exp(frame["Estimate"])
+        frame[f"{exponential_label} CI Low"] = np.exp(frame["CI Low"])
+        frame[f"{exponential_label} CI High"] = np.exp(frame["CI High"])
         frame = frame.rename(columns={"Statistic": "z"})
     else:
         frame = frame.rename(columns={"Statistic": "t"})
@@ -641,7 +641,24 @@ def glm_regression(
         analysis_type="glm",
         params={"response": response, "predictors": list(predictors), "family": family, "interactions": interactions, "formula": formula, "link": link, "test_size": test_size},
     )
-    result.add_table("Coefficients", _coefficient_table(model, exponential=family in {"binomial", "poisson"}))
+    link_name = link or ("logit" if family == "binomial" else "log" if family in {"poisson", "negative_binomial"} else "identity")
+    exponential_label = None
+    if link_name == "logit":
+        exponential_label = "Odds Ratio"
+    elif link_name == "log" and family == "binomial":
+        exponential_label = "Risk Ratio"
+    elif link_name == "log" and family in {"poisson", "negative_binomial"}:
+        exponential_label = "Rate Ratio"
+    elif link_name == "log":
+        exponential_label = "Ratio"
+    result.add_table(
+        "Coefficients",
+        _coefficient_table(
+            model,
+            exponential=exponential_label is not None,
+            exponential_label=exponential_label or "Odds Ratio",
+        ),
+    )
     result.add_table("Model Metrics", _metrics(model, response, frame, f"GLM {family}"))
     try:
         lr_statistic = float(2 * (model.llf - model.llnull))
@@ -907,6 +924,41 @@ def stepwise_regression(
                 "BIC": best[2].bic,
                 "R-squared": best[2].rsquared,
                 "p-value": best[3],
+            }
+        )
+    while len(selected) > 1:
+        full = smf.ols(_formula(response, selected, frame, False), data=frame).fit()
+        removal = None
+        if criterion in {"aic", "bic"}:
+            current = float(full.aic if criterion == "aic" else full.bic)
+            for candidate in selected:
+                reduced_terms = [term for term in selected if term != candidate]
+                reduced = smf.ols(_formula(response, reduced_terms, frame, False), data=frame).fit()
+                score = float(reduced.aic if criterion == "aic" else reduced.bic)
+                if score < current and (removal is None or score < removal[0]):
+                    removal = (score, candidate, reduced)
+        else:
+            worst = None
+            for candidate in selected:
+                reduced_terms = [term for term in selected if term != candidate]
+                reduced = smf.ols(_formula(response, reduced_terms, frame, False), data=frame).fit()
+                pvalue = float(full.compare_f_test(reduced)[1])
+                if worst is None or pvalue > worst[0]:
+                    worst = (pvalue, candidate, reduced)
+            if worst is not None and worst[0] > threshold:
+                removal = worst
+        if removal is None:
+            break
+        selected.remove(removal[1])
+        remaining.append(removal[1])
+        history.append(
+            {
+                "Step": len(history) + 1,
+                "Removed": removal[1],
+                "AIC": removal[2].aic,
+                "BIC": removal[2].bic,
+                "R-squared": removal[2].rsquared,
+                "p-value": removal[0] if criterion not in {"aic", "bic"} else np.nan,
             }
         )
     if not selected:

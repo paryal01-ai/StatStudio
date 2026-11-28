@@ -109,6 +109,18 @@ def test_titanic_random_forest_metrics():
     assert any(table.title == "Confusion Matrix" for table in result.tables)
 
 
+def test_titanic_generator_uses_checked_in_fallback(monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("generate_examples_test", EXAMPLES / "generate_examples.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "TITANIC_SOURCE", ROOT / "validation" / "missing" / "titanic.csv")
+    table = module._titanic_table()
+    assert len(table) > 0
+    assert "Survived" in table.columns
+
+
 def test_custom_doe_analysis():
     result = _run_script("custom_doe.py")["result"]
     assert result.analysis_type == "custom_doe_analysis"

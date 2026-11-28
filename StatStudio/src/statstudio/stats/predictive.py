@@ -20,6 +20,7 @@ from sklearn.metrics import (
     r2_score,
     recall_score,
     roc_auc_score,
+    roc_curve,
 )
 from sklearn.model_selection import KFold, StratifiedKFold, cross_val_score, train_test_split
 from sklearn.neural_network import MLPClassifier, MLPRegressor
@@ -45,7 +46,7 @@ def _prepare(
     response: str,
     predictors: Sequence[str] | None,
     criterion: str = "auto",
-) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, bool, list[str], pd.Series]:
+) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, bool, list[str], dict[int, str] | None]:
     if response not in df.columns:
         raise KeyError(response)
     if not predictors:
@@ -72,9 +73,11 @@ def _prepare(
     else:
         classification = _is_classification(frame[response])
     y = frame[response]
+    label_map: dict[int, str] | None = None
     if classification:
         classes = sorted(y.astype(str).unique().tolist())
         mapping = {label: index for index, label in enumerate(classes)}
+        label_map = {index: label for label, index in mapping.items()}
         y_array = y.astype(str).map(mapping).to_numpy(dtype=int)
     else:
         y_array = pd.to_numeric(y, errors="coerce").to_numpy(dtype=float)
@@ -82,7 +85,7 @@ def _prepare(
         frame = frame.loc[mask]
         y_array = y_array[mask]
     X = pd.get_dummies(frame[predictors], drop_first=False, dtype=float)
-    return frame, X.to_numpy(dtype=float), np.asarray(y_array), classification, list(X.columns), y
+    return frame, X.to_numpy(dtype=float), np.asarray(y_array), classification, list(X.columns), label_map
 
 
 def _split_indices(n: int, y: np.ndarray, validation: float, seed: int, classification: bool) -> tuple[np.ndarray, np.ndarray]:
@@ -209,6 +212,13 @@ def _add_common_outputs(
                 "Predicted Positive": int(tp + fp),
             })
         result.add_table("Threshold / Cost Table", pd.DataFrame(threshold_rows))
+        if len(np.unique(y_true)) == 2:
+            fpr, tpr, _ = roc_curve(y_true, probability)
+            result.add_plot(
+                "roc",
+                {"fpr": fpr.tolist(), "tpr": tpr.tolist(), "auc": float(roc_auc_score(y_true, probability))},
+                title="ROC Curve",
+            )
         order = np.argsort(-np.asarray(probability, dtype=float))
         actual_sorted = np.asarray(y_true)[order]
         positives = max(1, int(np.sum(actual_sorted == 1)))
@@ -306,7 +316,7 @@ def _run_model(
     params: dict[str, Any],
     extra: dict[str, Any] | None = None,
 ) -> AnalysisResult:
-    frame, X, y, classification, feature_names, original_y = _prepare(df, response, predictors, criterion)
+    frame, X, y, classification, feature_names, label_map = _prepare(df, response, predictors, criterion)
     train_idx, test_idx = _split_indices(len(X), y, validation, seed, classification)
     X_train, X_test, y_train, y_test = X[train_idx], X[test_idx], y[train_idx], y[test_idx]
     model = _model_wrapper(kind, classification, {**params, "seed": seed})
@@ -331,11 +341,9 @@ def _run_model(
             except Exception:
                 pass
         test_metrics = _metrics(y_test, model.predict(X_test), classification, test_probability)
-    evaluation_X, evaluation_y, evaluation_frame, evaluation_original = (X_test, y_test, frame.iloc[test_idx].reset_index(drop=True), original_y.iloc[test_idx]) if len(X_test) else (X_train, y_train, frame.iloc[train_idx].reset_index(drop=True), original_y.iloc[train_idx])
+    evaluation_X, evaluation_y, evaluation_frame = (X_test, y_test, frame.iloc[test_idx].reset_index(drop=True)) if len(X_test) else (X_train, y_train, frame.iloc[train_idx].reset_index(drop=True))
     y_pred = model.predict(evaluation_X)
     probability = test_probability if len(X_test) else train_probability
-    classes = sorted(pd.unique(evaluation_original.astype(str)).tolist())
-    label_map = {index: label for index, label in enumerate(classes)} if classification else None
     result = AnalysisResult(title=title, analysis_type=kind, params={"response": response, "predictors": list(predictors or []), "criterion": criterion, "validation": validation, "seed": seed, **params})
     result.add_table("Model Summary", _outcome_table(kind.replace("_", " ").title(), train_metrics, test_metrics, {**(extra or {}), "train_n": len(X_train), "test_n": len(X_test), "Evaluation": "Test holdout" if len(X_test) else "Training", "Predictors": len(feature_names)}))
     importance = _importance(model, feature_names, evaluation_X, evaluation_y)
@@ -466,7 +474,7 @@ def automl(
     decay: float = 0.0001,
     max_iter: int = 500,
 ) -> AnalysisResult:
-    frame, X, y, classification, feature_names, original_y = _prepare(df, response, predictors, criterion)
+    frame, X, y, classification, feature_names, label_map = _prepare(df, response, predictors, criterion)
     train_idx, test_idx = _split_indices(len(X), y, validation, seed, classification)
     X_train, X_test, y_train, y_test = X[train_idx], X[test_idx], y[train_idx], y[test_idx]
     candidates = {
@@ -526,11 +534,9 @@ def automl(
             except Exception:
                 pass
         test_metrics = _metrics(y_test, best_model.predict(X_test), classification, test_probability)
-    evaluation_X, evaluation_y, evaluation_frame, evaluation_original = (X_test, y_test, frame.iloc[test_idx].reset_index(drop=True), original_y.iloc[test_idx]) if len(X_test) else (X_train, y_train, frame.iloc[train_idx].reset_index(drop=True), original_y.iloc[train_idx])
+    evaluation_X, evaluation_y, evaluation_frame = (X_test, y_test, frame.iloc[test_idx].reset_index(drop=True)) if len(X_test) else (X_train, y_train, frame.iloc[train_idx].reset_index(drop=True))
     y_pred = best_model.predict(evaluation_X)
     probability = test_probability if len(X_test) else train_probability
-    classes = sorted(pd.unique(evaluation_original.astype(str)).tolist())
-    label_map = {index: label for index, label in enumerate(classes)} if classification else None
     result = AnalysisResult(
         title=f"Auto Model: {response}",
         analysis_type="automl",

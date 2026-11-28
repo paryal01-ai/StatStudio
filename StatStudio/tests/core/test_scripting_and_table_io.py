@@ -83,6 +83,34 @@ def test_non_custom_doe_replay_creates_design():
     assert table.metadata["design"]["design_type"] == "Full Factorial"
 
 
+def test_optimal_and_mixture_doe_replay_creates_designs():
+    factors = [
+        {"name": "A", "low": 0.0, "high": 1.0, "units": ""},
+        {"name": "B", "low": 0.0, "high": 1.0, "units": ""},
+    ]
+    base = {
+        "factors": factors,
+        "replicates": 1,
+        "centers": 0,
+        "randomize": True,
+        "seed": 7,
+        "resolution": "IV",
+        "levels": 3,
+        "runs": 8,
+        "alpha": None,
+        "optimal_runs": 6,
+        "criterion": "D",
+    }
+    for design_type, expected in (("D-Optimal", "D-Optimal"), ("Mixture", "Mixture")):
+        spec = dict(base, design_type=design_type)
+        code = scripting.operation_code("doe_design", {"spec": spec}, [], "Design")
+        namespace = {"_tables": {}}
+        exec(code, namespace)
+        table = namespace["_tables"]["Design"]
+        assert table.metadata["design"]["design_type"] == expected
+        assert len(table.data) > 0
+
+
 def test_generated_analysis_code_runs(sample_table):
     result = descriptive.describe(sample_table.data, ["x", "y"], "group")
     code = scripting.analysis_code(result, "table")

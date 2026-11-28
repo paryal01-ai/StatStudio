@@ -36,6 +36,7 @@ def test_help_catalog_is_valid():
     assert len(catalog.by_id) == len(catalog.topics)
     assert all(topic.steps for topic in catalog.topics)
     assert all(topic.prerequisites for topic in catalog.topics)
+    assert all(topic.field_notes for topic in catalog.topics)
     assert all(topic.expected for topic in catalog.topics)
     assert all(topic.troubleshooting for topic in catalog.topics)
     assert all(topic.next_steps for topic in catalog.topics)
@@ -79,6 +80,40 @@ def test_help_context_mappings_resolve_to_topics():
     for topic_id in list(_DIALOG_TOPICS.values()) + list(_ANALYSIS_TOPICS.values()):
         if topic_id:
             assert topic_id in catalog.by_id
+
+
+def test_doe_help_topic_tracks_selected_design_type(app):
+    from statstudio.ui.dialogs.doe_dialogs import DOEDesignDialog
+
+    dialog = DOEDesignDialog(design_type="D-Optimal")
+    assert dialog.help_topic() == "factorial-designs"
+    dialog.type_combo.setCurrentText("Mixture")
+    assert dialog.help_topic() == "response-surface-designs"
+    dialog.deleteLater()
+
+
+def test_lazy_dialog_registry_resolves_every_entry():
+    import importlib
+
+    from statstudio.ui.dialogs import lazy
+
+    for name, module_name in lazy._MODULES.items():
+        module = importlib.import_module(f"statstudio.ui.dialogs.{module_name}")
+        assert getattr(module, name, None) is not None, f"{name} missing from {module_name}"
+
+
+def test_new_dialog_help_topics_match_their_fields():
+    catalog = load_help_catalog()
+    expected = {
+        "repeated-measures-anova": ["Subject", "Within-subject factors"],
+        "zero-failure-reliability": ["Test time per unit", "Units tested", "Weibull shape"],
+        "factorial-designs": ["Optimal design runs", "Optimality criterion"],
+        "response-surface-designs": ["Factorial levels (Mixture)", "Mixture"],
+    }
+    for topic_id, terms in expected.items():
+        rendered = render_topic(catalog.topic(topic_id), catalog)
+        for term in terms:
+            assert term in rendered, f"{topic_id} help is missing {term!r}"
 
 
 def test_all_base_dialogs_have_help_topics():

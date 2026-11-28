@@ -86,6 +86,60 @@ def test_forecast_intervals_widen_for_naive_and_are_constant_for_mean():
     assert np.allclose(mean_widths, mean_widths[0])
 
 
+def test_mean_forecast_interval_uses_t_quantile():
+    from scipy import stats
+
+    rng = np.random.default_rng(12)
+    values = rng.normal(size=25)
+    frame = pd.DataFrame({"v": values})
+    result = timeseries.forecast(frame, "v", method="mean", horizon=3, level=95)
+    table = next(table.frame for table in result.tables if table.title == "Forecast")
+    n = len(values)
+    expected_half = stats.t.ppf(0.975, n - 1) * float(np.std(values, ddof=1)) * np.sqrt(1 + 1 / n)
+    observed_half = (table["Upper"] - table["Lower"]).to_numpy() / 2
+    assert np.allclose(observed_half, expected_half)
+
+
+def test_drift_forecast_interval_uses_estimated_drift_variance():
+    from scipy import stats
+
+    rng = np.random.default_rng(14)
+    values = np.cumsum(rng.normal(loc=0.5, size=30))
+    frame = pd.DataFrame({"v": values})
+    result = timeseries.forecast(frame, "v", method="drift", horizon=5, level=95)
+    table = next(table.frame for table in result.tables if table.title == "Forecast")
+    steps = np.arange(1, 6, dtype=float)
+    z_value = stats.norm.ppf(0.975)
+    residual_sd = float(np.diff(values).std(ddof=1))
+    expected_half = z_value * residual_sd * np.sqrt(steps * (1 + steps / (len(values) - 1)))
+    observed_half = (table["Upper"] - table["Lower"]).to_numpy() / 2
+    assert np.allclose(observed_half, expected_half)
+
+
+def test_auto_backtest_uses_requested_auto_method(monkeypatch):
+    rng = np.random.default_rng(13)
+    frame = pd.DataFrame({"v": np.cumsum(rng.normal(size=30)) + 50})
+    calls = []
+
+    def fake_backtest(series, method, *args, **kwargs):
+        calls.append(method)
+        return [{"Window": 1, "RMSE": 1.0}]
+
+    monkeypatch.setattr(timeseries, "_backtest", fake_backtest)
+    result = timeseries.forecast(frame, "v", method="auto", horizon=3, backtest=2)
+    table = next(table.frame for table in result.tables if table.title == "Backtest")
+    assert calls == ["auto"]
+    assert not table.empty
+
+
+def test_optimal_design_allows_replicated_runs():
+    table = optimal_doe.optimal_design([doe.Factor("A")], runs=4, criterion="D", seed=3)
+    assert len(table.data) == 4
+    assert table.data["A"].duplicated().any()
+    assert table.metadata["design"]["rank"] == 2
+    assert table.metadata["design"]["replicate"] == 2
+
+
 def test_small_optimal_design_uses_exact_search():
     factors = [doe.Factor("A"), doe.Factor("B")]
     table = optimal_doe.optimal_design(factors, runs=4, criterion="D", seed=3)

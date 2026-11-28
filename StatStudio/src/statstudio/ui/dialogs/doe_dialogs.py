@@ -20,8 +20,8 @@ class DOEDesignDialog(BaseDialog):
         design_type = combo_value(self.type_combo)
         if design_type in {"Central Composite", "Box-Behnken", "Mixture"}:
             return "response-surface-designs"
-        if design_type in {"D-Optimal"}:
-            return "custom-doe"
+        if design_type == "D-Optimal":
+            return "factorial-designs"
         return "factorial-designs"
 
     def __init__(self, parent=None, design_type: str | None = None) -> None:

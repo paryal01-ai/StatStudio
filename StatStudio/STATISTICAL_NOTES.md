@@ -16,8 +16,8 @@ software before regulated or publication-critical use.
   from statsmodels. ETS and STL intervals use a normal residual-SD
   approximation. Naive, drift, and seasonal-naive intervals widen with the
   forecast horizon using the standard random-walk formulas; the mean method
-  uses a constant interval. These are residual-based approximations, not full
-  model-based (state-space) prediction intervals.
+  uses a constant t-based interval. These are residual-based approximations, not
+  full model-based (state-space) prediction intervals.
 
 - **Fractional-factorial generators** (`stats/doe.py`): a small catalog of
   common minimum-run designs is built in (2^3-1 III, 2^4-1 IV, 2^5-2 III,
@@ -33,11 +33,16 @@ software before regulated or publication-critical use.
 
 - **Hand-rolled survival/log-rank routines** (`stats/survival.py`): Kaplan-Meier,
   log-rank, Aalen-Johansen CIF, and Weibull/AFT fits are NumPy/SciPy
-  implementations. They have been cross-checked against `lifelines` on reference
-  datasets. Rows with a missing event status are excluded rather than treated as
-  censored; numeric event values also match equivalent text values. Compare
-  against a validated third-party implementation such as `lifelines` when one is
-  available.
+  implementations validated against closed-form and standard reference cases.
+  Rows with a missing event status are excluded rather than treated as censored;
+  numeric event values also match equivalent text values. Compare against a
+  validated third-party implementation such as `lifelines` when one is available.
+
+- **Zero-failure reliability** (`stats/survival.py`): the reliability lower bound
+  uses the one-sided confidence tail and a Weibull shape assumption. Failure Rate
+  Upper Bound is the instantaneous Weibull hazard at the test time from the lower
+  scale bound; Mean Failure Rate Upper Bound is the reciprocal of the MTBF lower
+  bound. The two rates coincide only when the shape is 1.
 
 - **Nonparametric tolerance intervals** (`stats/tolerance.py`): confidence is
   evaluated exactly with the Beta distribution for the selected order
@@ -52,7 +57,9 @@ software before regulated or publication-critical use.
 
 - **Box-Cox capability** (`stats/quality.py`): specification limits at zero are
   mapped to the Box-Cox boundary (`-1/lambda` when lambda is positive, otherwise
-  `-inf`) rather than being left on the original scale.
+  `-inf`) rather than being left on the original scale. Within-subgroup sigma is
+  estimated on the transformed scale; a historical sigma cannot be supplied for a
+  Box-Cox capability analysis because it cannot be transformed from the raw scale.
 
 - **SPC subgroup sizes** (`stats/quality.py`): X-bar/R, X-bar/S, and capability
   subgroup methods use per-subgroup constants when subgroup sizes differ. Sizes

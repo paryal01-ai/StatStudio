@@ -34,8 +34,6 @@ def _d_efficiency(coded: np.ndarray) -> float:
 
 
 def _criterion_score(coded: np.ndarray, criterion: str, moment: np.ndarray) -> float:
-    if len(np.unique(coded, axis=0)) < len(coded):
-        return -np.inf
     matrix = _model_matrix(coded)
     gram = matrix.T @ matrix
     try:
@@ -85,7 +83,7 @@ def optimal_design(
     candidate_levels = [-1.0, 0.0, 1.0]
     candidates = np.array(list(itertools.product(candidate_levels, repeat=k)), dtype=float)
     runs = int(runs or min(len(candidates), 2 ** k + 2 * k + max(2, k)))
-    runs = max(k + 2, min(runs, len(candidates)))
+    runs = max(k + 2, runs)
     criterion = criterion.upper()
     if criterion not in {"D", "A", "I"}:
         raise ValueError("Criterion must be D, A, or I.")
@@ -94,11 +92,11 @@ def optimal_design(
     rng = np.random.default_rng(seed)
     best_design = None
     best_score = -np.inf
-    combination_count = math.comb(len(candidates), runs)
+    combination_count = math.comb(len(candidates) + runs - 1, runs)
     use_exact = combination_count <= 200_000 if exact is None else exact
     search_method = "exact" if use_exact else "coordinate-exchange"
     if use_exact:
-        for indices in itertools.combinations(range(len(candidates)), runs):
+        for indices in itertools.combinations_with_replacement(range(len(candidates)), runs):
             design = candidates[list(indices)].copy()
             score = _criterion_score(design, criterion, moment)
             if score > best_score:
@@ -106,7 +104,7 @@ def optimal_design(
                 best_design = design
     else:
         for _ in range(max(1, starts)):
-            indices = rng.choice(len(candidates), size=runs, replace=False)
+            indices = rng.choice(len(candidates), size=runs, replace=True)
             design = candidates[indices].copy()
             score = _criterion_score(design, criterion, moment)
             improved = True
@@ -130,15 +128,19 @@ def optimal_design(
                 best_design = design
     if best_design is None:
         raise ValueError("Could not construct an optimal design.")
-    if len(np.unique(best_design, axis=0)) < runs:
-        raise ValueError("The optimal design contains duplicate rows.")
     metrics = _criterion_metadata(best_design, criterion, moment)
     if metrics["rank"] < _model_matrix(best_design).shape[1]:
         raise ValueError("The optimal design is rank deficient; increase the number of runs.")
+    _, inverse, counts = np.unique(best_design, axis=0, return_inverse=True, return_counts=True)
+    replicate_number = np.zeros(runs, dtype=int)
+    seen = np.zeros(len(counts), dtype=int)
+    for position, row_index in enumerate(inverse):
+        seen[row_index] += 1
+        replicate_number[position] = seen[row_index]
     frame = pd.DataFrame({
         "Std Order": np.arange(1, runs + 1),
         "Run Order": rng.permutation(np.arange(1, runs + 1)),
-        "Replicate": 1,
+        "Replicate": replicate_number,
         "Point Type": "Optimal",
     })
     for index, factor in enumerate(factors):
@@ -153,7 +155,7 @@ def optimal_design(
                 "factors": [factor.to_dict() for factor in factors],
                 "generators": [],
                 "resolution": "",
-                "replicate": 1,
+                "replicate": int(counts.max()),
                 "center_points": 0,
                 "randomize": True,
                 "seed": seed,

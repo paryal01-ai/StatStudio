@@ -6,7 +6,18 @@ import pytest
 from statstudio.core.formulas import evaluate_formula, formula_to_series, validate_formula
 from statstudio.core.joins import append_tables, merge_tables
 from statstudio.core.table import DataTable, add_rows
-from statstudio.core.transform import add_empty_column, filter_table, recode_column, split_table, stack_table, transpose_table
+from statstudio.core.transform import (
+    add_empty_column,
+    filter_table,
+    recode_column,
+    replace_missing,
+    split_table,
+    stack_table,
+    standardize_columns,
+    subset_columns,
+    transpose_table,
+    unstack_table,
+)
 
 
 def test_formula_arithmetic(sample_frame):
@@ -86,3 +97,30 @@ def test_transform_operations(sample_frame):
     assert "Alpha" in set(recoded.data["group2"])
     add_empty_column(table, "response", "numeric")
     assert table.data["response"].isna().all()
+
+
+def test_additional_data_prep_operations(sample_frame):
+    table = DataTable(sample_frame[["x", "y", "group"]].head(12), "Data")
+    table.data.loc[table.data.index[0], "x"] = None
+    filled = replace_missing(table, "x", 0.0)
+    assert filled.data["x"].isna().sum() == 0
+    subset = subset_columns(table, ["group", "y"])
+    assert subset.columns == ["group", "y"]
+    standardized = DataTable(table.data[["x", "y"]].dropna().copy(), "Standardize")
+    standardize_columns(standardized, ["x", "y"])
+    assert standardized.data["x_z"].mean() == pytest.approx(0)
+    assert standardized.data["x_z"].std(ddof=1) == pytest.approx(1)
+
+    long = DataTable(
+        pd.DataFrame(
+            {
+                "id": [1, 1, 2, 2],
+                "measure": ["a", "b", "a", "b"],
+                "value": [10.0, 20.0, 30.0, 40.0],
+            }
+        ),
+        "Long",
+    )
+    wide = unstack_table(long, ["id"], "measure", "value")
+    assert set(wide.columns) == {"id", "a", "b"}
+    assert wide.data.loc[wide.data["id"] == 1, "b"].iloc[0] == pytest.approx(20.0)

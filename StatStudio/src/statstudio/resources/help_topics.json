@@ -1047,7 +1047,20 @@
         "A project is open through File > New Project or File > Open Project....",
         "At least one data table is available for analyses and graphs."
       ],
-      "field_notes": [],
+      "field_notes": [
+        {
+          "field": "Project tree",
+          "guidance": "Shows data tables and saved reports; double-click an item to reopen it."
+        },
+        {
+          "field": "Command Palette",
+          "guidance": "Search by command name or shortcut; it lists Analyze, Graph, DOE, and Tools commands."
+        },
+        {
+          "field": "Help search",
+          "guidance": "Search task names, menu labels, or feature keywords; results open the matching topic."
+        }
+      ],
       "expected": [
         "The main window shows the project tree, data table documents, a Python console, scripts, and a log.",
         "Analyses open in result windows with tables, plots, and generated Python where available.",
@@ -1130,7 +1143,20 @@
         "The project was saved with a compatible StatStudio project version.",
         "Required drivers and optional Python packages are installed for any ODBC connections or scripts stored in the project."
       ],
-      "field_notes": [],
+      "field_notes": [
+        {
+          "field": "Project file",
+          "guidance": "A .sst project stores tables, reports, scripts, journal entries, and table metadata."
+        },
+        {
+          "field": "Unsaved Changes prompt",
+          "guidance": "Choose Save to keep changes, Discard to close without saving, or Cancel to return to the project."
+        },
+        {
+          "field": "Title bar",
+          "guidance": "Shows the project name, file path, and a trailing * while changes are unsaved."
+        }
+      ],
       "expected": [
         "The project tree lists every table and saved report in the project.",
         "The title bar removes the trailing * after a successful save and the log shows Saved project to <path>.",
@@ -1349,7 +1375,20 @@
         "A project is open; Open Table adds to the current project rather than replacing it.",
         "The table to save is the active table document."
       ],
-      "field_notes": [],
+      "field_notes": [
+        {
+          "field": "Table file",
+          "guidance": "A .stbl or legacy .stattable file contains one table plus its column metadata."
+        },
+        {
+          "field": "Existing table name",
+          "guidance": "If the stored name already exists, StatStudio appends a number such as 2."
+        },
+        {
+          "field": "Stored metadata",
+          "guidance": "Column units, notes, formulas, row states, and linked table scripts are restored with the table."
+        }
+      ],
       "expected": [
         "The saved .stbl file contains one table's data plus column metadata, row states, formulas, and linked scripts.",
         "Open Table adds a table without closing or replacing other project tables.",
@@ -1428,7 +1467,16 @@
         "No source file is required.",
         "Open the table document before running an analysis or graph."
       ],
-      "field_notes": [],
+      "field_notes": [
+        {
+          "field": "Sample",
+          "guidance": "Choose Manufacturing, Gage R&R, Predictive, Survival, Time Series, or Custom DOE."
+        },
+        {
+          "field": "Table name",
+          "guidance": "Loaded samples receive a unique project name and can be edited without changing the built-in copy."
+        }
+      ],
       "expected": [
         "Manufacturing loads 240 rows with Batch, Date, Machine, Operator, Temperature, Pressure, Speed, Strength, and Defects.",
         "Custom DOE loads an 18-run design with Temperature, Time, Material, Strength, and Defects.",
@@ -1464,7 +1512,7 @@
         "In the export dialog enter a file name and choose CSV (*.csv), Tab-delimited (*.tsv *.txt), Excel (*.xlsx), Parquet (*.parquet), or JSON (*.json); the file extension determines the format.",
         "Confirm the export and check the log message Exported <table> to <path>.",
         "Before exporting, remember that the row filter is applied and hidden rows are omitted; excluded rows are included by default.",
-        "Use Tables > Columns > Subset Columns... if you need fewer columns, because export writes all columns, including columns hidden in the grid."
+        "Use Tables > Columns > Subset Columns... if you need fewer columns; hidden columns are omitted from export."
       ],
       "libraries": [
         "pandas \u2014 delimited, Excel, Parquet, and JSON output",
@@ -1512,7 +1560,24 @@
         "The output folder is writable.",
         "For Parquet export, pyarrow must be installed."
       ],
-      "field_notes": [],
+      "field_notes": [
+        {
+          "field": "File type",
+          "guidance": "The export extension selects CSV, TSV/TXT, Excel, Parquet, or JSON; .stbl is used only by Save Table As."
+        },
+        {
+          "field": "Rows",
+          "guidance": "The row filter is applied, hidden rows are omitted, and excluded rows are included by default."
+        },
+        {
+          "field": "Columns",
+          "guidance": "Hidden columns are omitted; use Tables > Columns > Subset Columns... to select a different column set."
+        },
+        {
+          "field": "Metadata",
+          "guidance": "Plain exports contain data only and do not preserve column metadata, formulas, row states, or scripts."
+        }
+      ],
       "expected": [
         "The .stbl file stores data plus metadata; the plain export stores only the table's columns and rows.",
         "CSV and TSV exports write no row index; Excel uses the sheet name Data; JSON uses record orientation with ISO dates.",
@@ -2206,7 +2271,20 @@
         "For row filters, the expression returns a Boolean for every row.",
         "Use Help > StatStudio Help..., search for Formula function reference, or use the Formula preview to test an expression."
       ],
-      "field_notes": [],
+      "field_notes": [
+        {
+          "field": "Column reference",
+          "guidance": "Use a bare simple name or col(\"Column Name\") for names with spaces or punctuation."
+        },
+        {
+          "field": "Formula versus filter",
+          "guidance": "Formula columns create values; Filter Rows evaluates the expression as a row condition."
+        },
+        {
+          "field": "Preview",
+          "guidance": "Preview evaluates the expression against the current table before you accept it."
+        }
+      ],
       "expected": [
         "A valid expression returns a value or Boolean column and Preview shows a success message.",
         "A filter expression produces N of M rows match. in the Filter Rows preview.",
@@ -2721,7 +2799,20 @@
         "Deleting rows changes the table data; consider hiding or excluding instead.",
         "For linked plots, the plot must be linked to the same table."
       ],
-      "field_notes": [],
+      "field_notes": [
+        {
+          "field": "Row identity",
+          "guidance": "Duplicated rows receive new identities while copying labels, colors, markers, hidden state, and excluded state."
+        },
+        {
+          "field": "Undo",
+          "guidance": "Edit > Undo reverses duplicate and delete operations during the current session."
+        },
+        {
+          "field": "Hide or exclude",
+          "guidance": "Use Hide Selected Rows or Exclude Selected Rows when you need reversible removal from plots or analyses."
+        }
+      ],
       "expected": [
         "Duplicated rows appear at the bottom of the table and in the same linked plots.",
         "Delete removes the selected rows and their row states after confirmation.",
@@ -3849,7 +3940,20 @@
         "At least one table operation has been performed so a linked script exists.",
         "To run a script, the Python console/runtime is available."
       ],
-      "field_notes": [],
+      "field_notes": [
+        {
+          "field": "Scripts linked to this table",
+          "guidance": "Lists scripts recorded for the selected table; select one to read its preview."
+        },
+        {
+          "field": "Run",
+          "guidance": "Executes the script in the Python console against the current table after confirmation."
+        },
+        {
+          "field": "Save or export",
+          "guidance": "Save to Scripts adds a project script; Export .py writes a standalone Python file with a load_table prelude."
+        }
+      ],
       "expected": [
         "The dialog lists table-specific scripts and shows the selected script's code.",
         "Run executes the recorded operation in the console and applies the resulting table changes.",
@@ -4996,6 +5100,7 @@
       "see_also": [
         "posthoc",
         "two-way-anova",
+        "repeated-measures-anova",
         "nonparametric-tests"
       ],
       "aliases": [
@@ -5070,6 +5175,106 @@
         "Graph group means and confidence intervals."
       ],
       "example": "Open Manufacturing and test Strength by Machine with One-way ANOVA, then compare Tukey grouping letters and the Tukey HSD table to see which machines differ."
+    },
+    {
+      "id": "repeated-measures-anova",
+      "title": "Repeated-measures ANOVA",
+      "category": "Analyze",
+      "summary": "Compare a numeric response measured under multiple conditions on the same subjects using a within-subject ANOVA.",
+      "menu_path": "Analyze > Compare Means > Parametric > Repeated-Measures ANOVA",
+      "steps": [
+        "Arrange the data in long format with one row per subject and within-subject condition.",
+        "Choose Analyze > Compare Means > Parametric > Repeated-Measures ANOVA....",
+        "Choose the numeric measurement column in Response.",
+        "Choose the column that uniquely identifies each subject in Subject.",
+        "Select one or more condition columns in Within-subject factors.",
+        "Confirm that every subject has a response for each within-subject combination.",
+        "Click OK to fit the within-subject ANOVA.",
+        "Review Within-Subject Effects for the F tests, degrees of freedom, p-values, and significance stars.",
+        "Use the Design table to confirm the number of subjects, observations, and within factors used."
+      ],
+      "libraries": [
+        "statsmodels \u2014 repeated-measures ANOVA",
+        "pandas \u2014 long-format data preparation"
+      ],
+      "capabilities": [
+        "Within-subject F tests for one or more repeated factors.",
+        "Subject-level accounting and complete-case handling.",
+        "Significance stars for the within-subject effects table."
+      ],
+      "limitations": [
+        "The analysis requires long-format data with a subject identifier and complete within-subject combinations.",
+        "Sphericity is assumed; use a correction or a mixed model when sphericity is doubtful.",
+        "Rows with missing response, subject, or within-factor values are excluded listwise.",
+        "Between-subject covariates and unbalanced subject designs are not supported by this dialog."
+      ],
+      "keywords": [
+        "repeated measures",
+        "within subject",
+        "long format",
+        "sphericity",
+        "subject",
+        "anova"
+      ],
+      "scripting": "df = sdk.dataset(\"Study\").analysis_df()\nresult = stats.hypothesis.repeated_measures_anova(df, \"Score\", \"Subject\", [\"Condition\"])",
+      "see_also": [
+        "anova",
+        "two-way-anova",
+        "posthoc"
+      ],
+      "aliases": [
+        "repeated measures anova",
+        "within-subject anova",
+        "subject anova",
+        "rm anova"
+      ],
+      "prerequisites": [
+        "A table in long format with one numeric response row per subject and repeated condition.",
+        "A subject identifier column that is constant within subject and unique across subjects.",
+        "At least two subjects and at least two levels for each within-subject factor.",
+        "Complete response values for every subject-by-condition combination used in the model."
+      ],
+      "field_notes": [
+        {
+          "field": "Response",
+          "guidance": "Numeric measurement collected repeatedly from each subject; nonnumeric and missing values are excluded."
+        },
+        {
+          "field": "Subject",
+          "guidance": "Identifier for the experimental unit. Repeated rows for the same subject must share this value, and different subjects must not share it."
+        },
+        {
+          "field": "Within-subject factors",
+          "guidance": "Condition columns that vary within each subject, such as time, treatment, or session. Select at least one factor."
+        }
+      ],
+      "expected": [
+        "A Within-Subject Effects table with Effect, F Value, Num DF, Den DF, Pr > F, and Significance columns.",
+        "A Design table showing Subjects, Observations, and Within factors.",
+        "A summary reporting the response and number of subjects used.",
+        "An error when the long-format design is incomplete or a within factor has only one level."
+      ],
+      "troubleshooting": [
+        {
+          "problem": "StatStudio reports that at least one within-subject factor is required.",
+          "fix": "Select one or more condition columns in Within-subject factors; the subject identifier alone is not a repeated factor."
+        },
+        {
+          "problem": "The repeated-measures fit fails or drops many rows.",
+          "fix": "Check for duplicate subject-by-condition rows, missing response values, and subjects that lack a full set of within-subject combinations."
+        },
+        {
+          "problem": "The result changes when a subject identifier is changed.",
+          "fix": "Use a stable identifier that groups the repeated measurements from the same experimental unit."
+        }
+      ],
+      "next_steps": [
+        "Review post-hoc comparisons for within-subject levels.",
+        "Use a mixed model when subjects have unequal numbers of observations.",
+        "Graph subject profiles or condition means to visualize the repeated measurements.",
+        "Save the report or export the within-subject effects table."
+      ],
+      "example": "With columns Subject, Session, and Score in long format, choose Score as Response, Subject as Subject, and Session as the within-subject factor to test whether mean Score changes across sessions."
     },
     {
       "id": "two-way-anova",
@@ -5256,7 +5461,7 @@
         },
         {
           "field": "Method",
-          "guidance": "Options are Tukey HSD, Bonferroni, Dunnett (vs control), Hsu MCB, Games-Howell, Tamhane T2, Fisher LSD, Newman-Keuls, Steel-Dwass, and Dunn. Tukey HSD also reports compact grouping letters; groups sharing a letter are not significantly different."
+          "guidance": "Options are Tukey HSD, Bonferroni, Dunnett (vs control), Games-Howell, Tamhane T2, Fisher LSD, Newman-Keuls, Steel-Dwass, and Dunn. Tukey HSD also reports compact grouping letters; groups sharing a letter are not significantly different."
         },
         {
           "field": "Alpha",
@@ -6220,7 +6425,7 @@
         }
       ],
       "expected": [
-        "A Coefficients table with Term, Estimate, Std Error, t or z, p-value, confidence limits, and Significance; Logistic and binomial/poisson GLMs add Odds Ratio columns.",
+        "A Coefficients table with Term, Estimate, Std Error, t or z, p-value, confidence limits, and Significance; logistic models add Odds Ratio columns and log-link count models add Rate Ratio columns.",
         "Model Metrics plus ANOVA for Linear, Classification (threshold 0.5) and ROC/AUC for Logistic, or a Likelihood Ratio Test for GLMs.",
         "Diagnostics, residual/actual-predicted plots, Variance Inflation Factors, and Holdout Validation when a holdout fraction is set.",
         "Mixed models add Fixed Effects, Random Effects, BLUPs, estimated marginal means, and pairwise comparisons where available.",
@@ -7084,7 +7289,7 @@
         "Group comparisons and hazard ratio summaries."
       ],
       "limitations": [
-        "Kaplan-Meier and log-rank routines are hand-rolled NumPy/SciPy implementations and have been cross-checked against lifelines on reference datasets.",
+        "Kaplan-Meier and log-rank routines are hand-rolled NumPy/SciPy implementations validated against closed-form and standard reference cases; compare with a validated third-party implementation such as lifelines when available.",
         "Cox models assume proportional hazards; inspect diagnostics.",
         "Censoring must be coded correctly and assumed non-informative.",
         "Small risk sets produce unstable tail estimates."
@@ -7338,6 +7543,7 @@
       "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.survival.weibull_aft(df, \"Time\", \"Event\")",
       "see_also": [
         "survival",
+        "zero-failure-reliability",
         "statistical-limitations"
       ],
       "aliases": [
@@ -7408,6 +7614,111 @@
         "Save the report or export the Life Estimates table."
       ],
       "example": "With the Survival sample, choose Reliability / Weibull, set Time to Time, Event / censor to Event, and keep Distribution at Weibull. The Parameters and Life Estimates tables summarize shape, mean life, median life, and B10 life."
+    },
+    {
+      "id": "zero-failure-reliability",
+      "title": "Reliability with zero failures",
+      "category": "Analyze",
+      "summary": "Demonstrate a reliability lower bound when no failures occur during a fixed-time test, using a Weibull shape assumption.",
+      "menu_path": "Analyze > Survival and Reliability > Zero-Failure Reliability",
+      "steps": [
+        "Choose Analyze > Survival & Reliability > Zero-Failure Reliability....",
+        "Enter the fixed Test time per unit accumulated by every unit on test.",
+        "Enter the number of Units tested; all units must have survived the full test time.",
+        "Set Confidence (%) for the one-sided reliability demonstration.",
+        "Enter the Weibull shape; use 1 for an exponential failure-rate assumption.",
+        "Click OK to calculate the reliability demonstration.",
+        "Review Failure Probability Upper Bound, Failure Rate Upper Bound, Weibull Scale Lower Bound, MTBF Lower Bound, and Reliability at Test Time.",
+        "Report the test time, unit count, confidence, and shape assumption with the lower bound."
+      ],
+      "libraries": [
+        "NumPy \u2014 bound calculations",
+        "pandas \u2014 result table"
+      ],
+      "capabilities": [
+        "Zero-failure reliability lower bound at a fixed test time.",
+        "Weibull scale, MTBF, mean failure rate, and instantaneous hazard bounds.",
+        "Supports an assumed Weibull shape including the exponential case."
+      ],
+      "limitations": [
+        "The calculation assumes zero observed failures and a known Weibull shape.",
+        "All units must have accumulated the stated test time; early removals make the bound invalid.",
+        "The result is a one-sided demonstration, not a full life-distribution fit.",
+        "Changing the shape assumption changes the extrapolated reliability and failure-rate bounds."
+      ],
+      "keywords": [
+        "zero failures",
+        "reliability demonstration",
+        "weibull",
+        "lower bound",
+        "mtbf",
+        "failure rate",
+        "test time"
+      ],
+      "scripting": "result = stats.survival.reliability_zero_failures(test_time=100, units=5, confidence=0.95, shape=1.0)",
+      "see_also": [
+        "reliability",
+        "survival",
+        "statistical-limitations"
+      ],
+      "aliases": [
+        "zero failure reliability",
+        "zero failures",
+        "reliability demonstration",
+        "success run",
+        "weibull zero failures"
+      ],
+      "prerequisites": [
+        "A fixed-time test in which every unit survived the full test duration.",
+        "The test time per unit and the total number of units tested.",
+        "A confidence level between 0 and 1, entered as a percentage in the dialog.",
+        "A positive Weibull shape assumption; shape 1 is exponential."
+      ],
+      "field_notes": [
+        {
+          "field": "Test time per unit",
+          "guidance": "The common survival time accumulated by each unit. It must be positive and the same for every unit in the demonstration."
+        },
+        {
+          "field": "Units tested",
+          "guidance": "The number of units that survived the full test time. More units tighten the lower reliability bound."
+        },
+        {
+          "field": "Confidence (%)",
+          "guidance": "One-sided confidence for the reliability demonstration; the default is 95%."
+        },
+        {
+          "field": "Weibull shape",
+          "guidance": "Assumed shape parameter. Use 1 for an exponential model; values above 1 imply an increasing hazard over time."
+        }
+      ],
+      "expected": [
+        "A Reliability Demonstration table with Units, Test Time per Unit, Total Time, Confidence, and Weibull Shape.",
+        "Failure Probability Upper Bound, instantaneous Failure Rate Upper Bound, and Mean Failure Rate Upper Bound.",
+        "Weibull Scale Lower Bound, MTBF Lower Bound, and Reliability at Test Time.",
+        "A summary stating the zero-failure test time, reliability lower bound, confidence, and assumed shape."
+      ],
+      "troubleshooting": [
+        {
+          "problem": "StatStudio reports that test time and units must be positive.",
+          "fix": "Enter a positive test time per unit and at least one unit tested."
+        },
+        {
+          "problem": "The reliability bound seems too optimistic.",
+          "fix": "Confirm that no unit failed or was removed before the full test time and that the shape assumption is defensible."
+        },
+        {
+          "problem": "The failure-rate bound differs from 1 divided by MTBF.",
+          "fix": "The reported Failure Rate Upper Bound is the instantaneous Weibull hazard at the test time; Mean Failure Rate Upper Bound is the reciprocal of the MTBF lower bound. They coincide only when shape is 1."
+        }
+      ],
+      "next_steps": [
+        "Compare the bound with a full Weibull fit when failures are available.",
+        "Increase units or test time to tighten the demonstration.",
+        "Use the Reliability / Weibull dialog for censored life data.",
+        "Save the report or export the demonstration table."
+      ],
+      "example": "Five units each survive 100 hours with no failures. At 95% confidence and Weibull shape 1, Reliability at Test Time is the zero-failure lower bound, and the table reports the corresponding scale, MTBF, and failure-rate bounds."
     },
     {
       "id": "quality-spc",
@@ -8061,48 +8372,53 @@
     },
     {
       "id": "factorial-designs",
-      "title": "Factorial and screening designs",
+      "title": "Factorial, screening, and D-optimal designs",
       "category": "DOE",
-      "summary": "Generate full factorial, 3-level factorial, fractional factorial, and Plackett-Burman screening designs.",
-      "menu_path": "DOE > Full Factorial Design, 3-Level Factorial Design, Fractional Factorial Design, Plackett-Burman Screening",
+      "summary": "Generate full factorial, 3-level factorial, fractional factorial, Plackett-Burman screening, and D-optimal designs.",
+      "menu_path": "DOE > Full Factorial Design, 3-Level Factorial Design, Fractional Factorial Design, Plackett-Burman Screening, D-Optimal Design",
       "steps": [
-        "Choose DOE > Full Factorial Design..., DOE > 3-Level Factorial Design..., DOE > Fractional Factorial Design..., or DOE > Plackett-Burman Screening... .",
-        "In the Create DOE Design dialog, confirm the Design selection that matches the menu command.",
+    "Choose DOE > Full Factorial Design..., DOE > 3-Level Factorial Design..., DOE > Fractional Factorial Design..., DOE > Plackett-Burman Screening..., or DOE > D-Optimal Design... .",
+    "In the Create DOE Design dialog, confirm the Design selection that matches the menu command.",
         "In the Factors table, enter Factor, Low, High, and Units for each row; use Add factor and Remove selected to change the list.",
         "Set Replicates (1), Center points (0), Randomize run order (checked), and Random seed (42).",
         "For 3-Level Factorial, set Factorial levels to 3, or another value from 2 to 5.",
         "For Fractional Factorial, choose Fractional resolution as Auto, III, IV, or V; Auto uses III for fewer than four factors and IV otherwise.",
-        "For Plackett-Burman Screening, choose Screening runs from 8 through 64; the default is 16.",
-        "Optionally enter a Table name, then click OK to create the design table.",
-        "Use print(result.summary) or sdk.show(result) to display the result in the console or as a report."
-      ],
-      "libraries": [
-        "NumPy \u2014 design matrices",
-        "SciPy \u2014 aliasing and generator checks",
-        "pandas \u2014 run table"
-      ],
-      "capabilities": [
-        "Full factorial, 3-level factorial, fractional factorial, and Plackett-Burman designs.",
-        "Replication, center points, randomization, and design metadata.",
-        "Fractional designs validate realized resolution from defining relations."
-      ],
-      "limitations": [
-        "The built-in fractional catalog is small and not an exhaustive minimum-aberration library.",
-        "When no catalog design matches, generators are selected algorithmically; supply explicit generators for a specific standard design.",
-        "Resolution determines which effects are confounded.",
-        "Plackett-Burman designs screen main effects and can alias interactions."
-      ],
-      "keywords": [
-        "full factorial",
-        "fractional factorial",
-        "3 level",
-        "plackett burman",
-        "screening",
-        "resolution",
-        "generator",
-        "aliasing",
-        "runs"
-      ],
+    "For Plackett-Burman Screening, choose Screening runs from 8 through 64; the default is 16.",
+    "For D-Optimal, choose Optimal design runs, Optimality criterion (D, A, or I), and the common random seed.",
+    "Optionally enter a Table name, then click OK to create the design table.",
+    "Use print(result.summary) or sdk.show(result) to display the result in the console or as a report."
+  ],
+  "libraries": [
+    "NumPy \u2014 design matrices",
+    "SciPy \u2014 aliasing, optimization, and generator checks",
+    "pandas \u2014 run table"
+  ],
+  "capabilities": [
+    "Full factorial, 3-level factorial, fractional factorial, Plackett-Burman, and D-optimal designs.",
+    "Replication, center points, randomization, and design metadata.",
+    "D-optimal designs support D, A, and I criteria with exact or heuristic search.",
+    "Fractional designs validate realized resolution from defining relations."
+  ],
+  "limitations": [
+    "The built-in fractional catalog is small and not an exhaustive minimum-aberration library.",
+    "When no catalog design matches, generators are selected algorithmically; supply explicit generators for a specific standard design.",
+    "Resolution determines which effects are confounded.",
+    "Plackett-Burman designs screen main effects and can alias interactions.",
+    "D-optimal designs depend on the model and candidate space and are not guaranteed globally optimal when the search is heuristic."
+  ],
+  "keywords": [
+    "full factorial",
+    "fractional factorial",
+    "3 level",
+    "plackett burman",
+    "screening",
+    "resolution",
+    "generator",
+    "aliasing",
+    "runs",
+    "d optimal",
+    "optimal design"
+  ],
       "scripting": "from statstudio.stats import doe\nfactors = [doe.Factor(name=\"Temperature\", low=10, high=20), doe.Factor(name=\"Pressure\", low=1, high=2)]\ntable = doe.full_factorial(factors, replicates=1, centers=2)",
       "see_also": [
         "custom-doe",
@@ -8113,17 +8429,20 @@
         "full factorial design",
         "fractional factorial design",
         "3-level factorial",
-        "Plackett-Burman screening",
-        "screening design",
-        "resolution"
-      ],
-      "prerequisites": [
-        "A project table is not required; the design is generated in the Create DOE Design dialog and added as a new table.",
-        "Define at least two factors for a full factorial and at least three for a fractional factorial; 3-Level Factorial supports two to five levels and at most six factors.",
-        "Every continuous factor needs numeric Low and High values with High greater than Low, plus a unique factor name.",
-        "For Plackett-Burman Screening, Screening runs must be one of 8, 12, 16, 20, 24, 32, 44, 48, or 64 and must exceed the number of factors.",
-        "Decide the replicate count, center-point count, randomization setting, and seed before generating the table."
-      ],
+    "Plackett-Burman screening",
+    "screening design",
+    "resolution",
+    "D-optimal design",
+    "optimal design"
+  ],
+  "prerequisites": [
+    "A project table is not required; the design is generated in the Create DOE Design dialog and added as a new table.",
+    "Define at least two factors for a full factorial and at least three for a fractional factorial; 3-Level Factorial supports two to five levels and at most six factors.",
+    "Every continuous factor needs numeric Low and High values with High greater than Low, plus a unique factor name.",
+    "For Plackett-Burman Screening, Screening runs must be one of 8, 12, 16, 20, 24, 32, 44, 48, or 64 and must exceed the number of factors.",
+    "For D-Optimal, choose enough runs to estimate the intended model; the dialog supports D, A, and I criteria and a seeded search.",
+    "Decide the replicate count, center-point count, randomization setting, and seed before generating the table."
+  ],
       "field_notes": [
         {
           "field": "Design",
@@ -8153,20 +8472,29 @@
           "field": "Fractional resolution",
           "guidance": "Auto, III, IV, or V. Resolution controls which effects are confounded; Auto selects III below four factors and IV otherwise."
         },
-        {
-          "field": "Screening runs",
-          "guidance": "Allowed values are 8, 12, 16, 20, 24, 32, 44, 48, and 64, default 16. A run count must exceed the number of factors."
-        }
-      ],
-      "expected": [
-        "A new design table is named Full Factorial Design, 3-Level Factorial Design, Fractional Factorial Design, or Plackett-Burman Screening Design.",
+    {
+      "field": "Screening runs",
+      "guidance": "Allowed values are 8, 12, 16, 20, 24, 32, 44, 48, and 64, default 16. A run count must exceed the number of factors."
+    },
+    {
+      "field": "Optimal design runs",
+      "guidance": "Number of candidate runs for D-Optimal, default 12 and range 3 to 500. The run count must be large enough to estimate the model."
+    },
+    {
+      "field": "Optimality criterion",
+      "guidance": "D maximizes the determinant of the information matrix, A minimizes average prediction variance, and I minimizes integrated prediction variance."
+    }
+  ],
+  "expected": [
+    "A new design table is named Full Factorial Design, 3-Level Factorial Design, Fractional Factorial Design, Plackett-Burman Screening Design, or D-Optimal Design.",
         "The table contains Std Order, Run Order, Replicate, Point Type, and the actual low/high factor values, with Factorial, 3-Level, Center, or Screening point labels as appropriate.",
         "The table is added and opened in the project, and the status log reports the created design type and run count.",
-        "Design metadata records factors, generators and realized resolution, replicates, center points, randomization, and seed for later analysis and diagnostics."
-      ],
-      "troubleshooting": [
-        {
-          "problem": "Fractional factorial creation fails because fewer than three factors were defined.",
+    "Design metadata records factors, generators and realized resolution, replicates, center points, randomization, and seed for later analysis and diagnostics.",
+    "D-optimal metadata records the requested criterion, run count, search type, rank, and D-efficiency or A/I criteria for diagnostics."
+  ],
+  "troubleshooting": [
+    {
+      "problem": "Fractional factorial creation fails because fewer than three factors were defined.",
           "fix": "Use Full Factorial for two factors or add a third factor with a valid Low and High range."
         },
         {
@@ -8180,6 +8508,10 @@
         {
           "problem": "A multi-level factorial reports that the requested design exceeds 1000 runs.",
           "fix": "Reduce Factorial levels or the number of factors; two to five levels and at most six factors are supported."
+        },
+        {
+          "problem": "D-Optimal creation reports that the run count cannot estimate the model.",
+          "fix": "Increase Optimal design runs or reduce the number of factors and model terms."
         }
       ],
       "next_steps": [
@@ -8188,51 +8520,58 @@
         "Choose DOE > Design Diagnostics... to check D-efficiency, resolution, generators, and factor correlation.",
         "Use DOE > Fold Over Design or DOE > Replicate Design... when confounding or lack of fit requires more runs."
       ],
-      "example": "With the Manufacturing sample open, choose DOE > Full Factorial Design... and define Temperature 170-190 and Pressure 55-65 with 2 center points and seed 42. For a screening study, create a Plackett-Burman design with 16 runs for four factors."
+      "example": "With the Manufacturing sample open, choose DOE > Full Factorial Design... and define Temperature 170-190 and Pressure 55-65 with 2 center points and seed 42. For a screening study, create a Plackett-Burman design with 16 runs for four factors. For a constrained run budget, choose D-Optimal Design with 12 runs and the D criterion."
     },
     {
       "id": "response-surface-designs",
-      "title": "Response surface designs",
+      "title": "Response surface and mixture designs",
       "category": "DOE",
-      "summary": "Generate central composite and Box-Behnken designs for fitting quadratic response surfaces.",
-      "menu_path": "DOE > Central Composite Design, Box-Behnken Design",
+      "summary": "Generate central composite, Box-Behnken, and mixture designs for fitting response surfaces and blending models.",
+      "menu_path": "DOE > Central Composite Design, Box-Behnken Design, Mixture Design",
       "steps": [
-        "Choose DOE > Central Composite Design... or DOE > Box-Behnken Design... .",
+        "Choose DOE > Central Composite Design..., DOE > Box-Behnken Design..., or DOE > Mixture Design... .",
         "Confirm the Design selection in the Create DOE Design dialog.",
         "In the Factors table, enter each continuous factor's Factor, Low, High, and Units.",
         "Set Replicates (1), Center points (0), Randomize run order (checked), and Random seed (42).",
         "For Central Composite, leave CCD alpha (blank = rotatable) blank or enter a positive axial distance in coded units.",
         "Optionally enter a Table name and click OK.",
         "For a Central Composite design, inspect the Axial point rows and confirm that the coded alpha levels are physically achievable.",
-        "For a Box-Behnken design, confirm that the design uses Edge and Center point types rather than axial runs.",
-        "Use print(result.summary) or sdk.show(result) to display the result in the console or as a report."
-      ],
-      "libraries": [
-        "NumPy \u2014 design construction",
-        "SciPy \u2014 design evaluation",
-        "pandas \u2014 run table"
-      ],
-      "capabilities": [
-        "Central composite designs with configurable axial points.",
-        "Box-Behnken designs for three-level response-surface studies.",
-        "Supports center points, replication, and randomization."
-      ],
-      "limitations": [
-        "Response-surface designs assume continuous factors and a quadratic model.",
-        "Axial distance choices affect rotatability and feasibility.",
-        "Factor ranges must be physically achievable.",
-        "Design augmentation may still be needed after lack-of-fit."
-      ],
-      "keywords": [
-        "central composite",
-        "ccd",
-        "box behnken",
-        "response surface",
-        "rsm",
-        "quadratic",
-        "axial",
-        "alpha"
-      ],
+    "For a Box-Behnken design, confirm that the design uses Edge and Center point types rather than axial runs.",
+    "For a Mixture design, enter two or more component factors and set Factorial levels to the mixture grid resolution.",
+    "Confirm that the mixture component runs sum to the intended total and that the component ranges are physically achievable.",
+    "Use print(result.summary) or sdk.show(result) to display the result in the console or as a report."
+  ],
+  "libraries": [
+    "NumPy \u2014 design construction",
+    "SciPy \u2014 design evaluation",
+    "pandas \u2014 run table"
+  ],
+  "capabilities": [
+    "Central composite designs with configurable axial points.",
+    "Box-Behnken designs for three-level response-surface studies.",
+    "Simplex mixture designs for component-proportion experiments.",
+    "Supports center points, replication, and randomization."
+  ],
+  "limitations": [
+    "Response-surface designs assume continuous factors and a quadratic model.",
+    "Axial distance choices affect rotatability and feasibility.",
+    "Mixture designs model component proportions and do not include an intercept in the usual coding.",
+    "Factor ranges must be physically achievable.",
+    "Design augmentation may still be needed after lack-of-fit."
+  ],
+  "keywords": [
+    "central composite",
+    "ccd",
+    "box behnken",
+    "response surface",
+    "rsm",
+    "quadratic",
+    "axial",
+    "alpha",
+    "mixture",
+    "simplex",
+    "components"
+  ],
       "scripting": "from statstudio.stats import doe\nfactors = [doe.Factor(name=\"Temperature\", low=10, high=20), doe.Factor(name=\"Pressure\", low=1, high=2)]\ntable = doe.central_composite(factors, alpha=\"rotatable\")",
       "see_also": [
         "factorial-designs",
@@ -8242,29 +8581,36 @@
       "aliases": [
         "central composite design",
         "Box-Behnken design",
-        "response surface design",
-        "CCD",
-        "RSM design",
-        "axial points"
-      ],
-      "prerequisites": [
-        "All treatment factors must be continuous numeric factors with valid Low and High ranges and unique names.",
-        "Central Composite Design needs two to seven factors; Box-Behnken Design needs three to seven factors.",
-        "Choose whether the Central Composite axial distance should be rotatable by leaving CCD alpha blank, or enter a positive coded alpha.",
-        "Factor ranges must be physically achievable, and the design should have enough runs to fit a full quadratic model.",
-        "Decide center-point and replicate counts and keep a reproducible random seed."
-      ],
+    "response surface design",
+    "CCD",
+    "RSM design",
+    "axial points",
+    "mixture design",
+    "simplex design"
+  ],
+  "prerequisites": [
+    "All treatment factors must be continuous numeric factors with valid Low and High ranges and unique names.",
+    "Central Composite Design needs two to seven factors; Box-Behnken Design needs three to seven factors.",
+    "Choose whether the Central Composite axial distance should be rotatable by leaving CCD alpha blank, or enter a positive coded alpha.",
+    "Mixture Design needs at least two component factors and a grid resolution that produces a feasible simplex design.",
+    "Factor ranges must be physically achievable, and the design should have enough runs to fit a full quadratic model.",
+    "Decide center-point and replicate counts and keep a reproducible random seed."
+  ],
       "field_notes": [
         {
           "field": "Factors",
           "guidance": "Only continuous factors are appropriate for response-surface designs; each needs a numeric Low, numeric High, and High greater than Low."
         },
-        {
-          "field": "CCD alpha (blank = rotatable)",
-          "guidance": "Blank uses the rotatable alpha (2^k)^0.25. A numeric value is interpreted in coded units and must be positive; this field is ignored by Box-Behnken."
-        },
-        {
-          "field": "Center points",
+    {
+      "field": "CCD alpha (blank = rotatable)",
+      "guidance": "Blank uses the rotatable alpha (2^k)^0.25. A numeric value is interpreted in coded units and must be positive; this field is ignored by Box-Behnken and Mixture."
+    },
+    {
+      "field": "Factorial levels (Mixture)",
+      "guidance": "For Mixture, Factorial levels controls the simplex grid resolution; larger values add more component proportions and runs."
+    },
+    {
+      "field": "Center points",
           "guidance": "The dialog default is 0, but Central Composite and Box-Behnken generation enforce at least one center run."
         },
         {
@@ -8281,11 +8627,11 @@
         }
       ],
       "expected": [
-        "A new table named Central Composite Design or Box-Behnken Design contains Std Order, Run Order, Replicate, Point Type, and the actual factor values.",
-        "Central Composite runs are labeled Factorial, Axial, and Center; Box-Behnken runs are labeled Edge and Center.",
-        "The design table is opened in the project with metadata recording factors, center points, replicates, randomization, seed, and design notes that describe the axial distance.",
-        "The design supports a full quadratic model for use by DOE > Analyze Design and DOE > Prediction Profiler."
-      ],
+    "A new table named Central Composite Design, Box-Behnken Design, or Mixture Design contains Std Order, Run Order, Replicate, Point Type, and the actual factor values.",
+    "Central Composite runs are labeled Factorial, Axial, and Center; Box-Behnken runs are labeled Edge and Center; mixture runs contain component proportions.",
+    "The design table is opened in the project with metadata recording factors, center points, replicates, randomization, seed, and design notes that describe the axial distance or mixture grid.",
+    "The design supports a full quadratic or mixture model for use by DOE > Analyze Design and DOE > Prediction Profiler."
+  ],
       "troubleshooting": [
         {
           "problem": "Central Composite creation fails because fewer than two factors were defined.",
@@ -8302,6 +8648,10 @@
         {
           "problem": "Axial runs fall outside the allowable operating region.",
           "fix": "Narrow the factor ranges, choose a smaller axial distance, or apply linear constraints in DOE > Custom Design."
+        },
+        {
+          "problem": "Mixture creation fails or produces too few distinct blends.",
+          "fix": "Use at least two component factors and increase Factorial levels to generate a richer simplex grid."
         }
       ],
       "next_steps": [
@@ -8310,7 +8660,7 @@
         "Use DOE > Prediction Profiler... to explore the fitted surface.",
         "Run DOE > Design Diagnostics... or DOE > Add Axial Points... if the design needs augmentation."
       ],
-      "example": "Open File > Open Sample Data > Manufacturing and create a Central Composite Design for Temperature 160-200 and Pressure 50-70 with CCD alpha blank and 4 center points. Analyze Strength with DOE > Analyze Design and a Full quadratic (RSM) model."
+      "example": "Open File > Open Sample Data > Manufacturing and create a Central Composite Design for Temperature 160-200 and Pressure 50-70 with CCD alpha blank and 4 center points. Analyze Strength with DOE > Analyze Design and a Full quadratic (RSM) model. For a blending study, create a Mixture Design with components A, B, and C at Factorial levels 3."
     },
     {
       "id": "analyze-design",
@@ -12095,7 +12445,7 @@
         "ETS/STL and random-walk forecasts use residual-based interval approximations.",
         "The fractional-factorial catalog is not exhaustive or minimum-aberration.",
         "Optimal DOE may use a seeded heuristic rather than a guaranteed global optimum.",
-        "Kaplan-Meier, log-rank, cumulative incidence, and Weibull/AFT routines are hand-rolled and cross-checked against lifelines on reference datasets.",
+        "Kaplan-Meier, log-rank, cumulative incidence, and Weibull/AFT routines are hand-rolled and validated against closed-form and standard reference cases; compare with validated third-party software when available.",
         "Bayesian and XGBoost paths are optional and not part of every core test run."
       ],
       "keywords": [
@@ -12156,7 +12506,7 @@
         },
         {
           "field": "Survival routines",
-          "guidance": "Kaplan-Meier, log-rank, cumulative incidence, and Weibull/AFT are hand-rolled and cross-checked against lifelines."
+          "guidance": "Kaplan-Meier, log-rank, cumulative incidence, and Weibull/AFT are hand-rolled and validated against closed-form reference cases; compare with validated third-party software when available."
         },
         {
           "field": "Nonparametric tolerance",
@@ -12550,7 +12900,7 @@
         },
         {
           "problem": "Regenerating examples fails because Titanic source data is missing.",
-          "fix": "The generator requires validation/parity/data/titanic.csv; restore the repository file before running it."
+          "fix": "The generator prefers validation/parity/data/titanic.csv when available and falls back to examples/data/titanic.csv; restore either file before running it."
         },
         {
           "problem": "Regenerating fails on a scikit-learn import.",

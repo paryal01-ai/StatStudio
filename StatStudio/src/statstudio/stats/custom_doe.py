@@ -1323,47 +1323,6 @@ def _profiler_frame(
     return pd.DataFrame(rows)
 
 
-def _block_mean_shift(model, block_name: str | None, block_levels: Sequence[str], block_values: Sequence[str]) -> float:
-    if not block_name or len(block_levels) < 2 or not block_values:
-        return 0.0
-    values = pd.Series(list(block_values), dtype=object)
-    sizes = values.value_counts()
-    total = int(sizes.sum())
-    if total <= 0:
-        return 0.0
-    params = pd.Series(model.params)
-    contribution = pd.Series(0.0, index=sizes.index, dtype=float)
-    for level in block_levels[1:]:
-        key = f"{block_name}[{level}]"
-        if key in params.index:
-            contribution.loc[level] = float(params[key])
-    return float((contribution * sizes).sum() / total)
-
-
-def _adjust_block_intercept(model, block_name: str | None, block_levels: Sequence[str], block_values: Sequence[str]) -> float:
-    shift = _block_mean_shift(model, block_name, block_levels, block_values)
-    if shift == 0.0:
-        return 0.0
-    model._custom_raw_summary = {
-        "params": model.params.copy(),
-        "bse": model.bse.copy(),
-        "tvalues": model.tvalues.copy(),
-        "pvalues": model.pvalues.copy(),
-        "fittedvalues": np.asarray(model.fittedvalues).copy(),
-        "resid": np.asarray(model.resid).copy(),
-    }
-    model._custom_block_mean_shift = shift
-    result_params = model._results.params
-    names = list(model.model.exog_names)
-    if "Intercept" in names:
-        index = names.index("Intercept")
-        if hasattr(result_params, "loc"):
-            result_params.loc["Intercept"] += shift
-        else:
-            result_params[index] += shift
-    return shift
-
-
 def _fit_custom_model(
     table: DataTable,
     response: str,
@@ -1402,8 +1361,6 @@ def _fit_custom_model(
         raise ValueError("Not enough response rows to fit the custom design model.")
     exog = pd.DataFrame(matrix, columns=labels, index=data.index)
     model = sm.OLS(data[response], exog).fit()
-    if block_name:
-        _adjust_block_intercept(model, block_name, block_levels, block_values)
     return spec, model_terms, data, matrix, labels, model, block_name, block_levels, block_values
 
 
@@ -1418,18 +1375,14 @@ def analyze_custom_design(
         terms,
     )
     y = data[response]
-    raw = getattr(model, "_custom_raw_summary", None)
-    bse = raw["bse"] if raw else model.bse
-    tvalues = raw["tvalues"] if raw else model.tvalues
-    pvalues = raw["pvalues"] if raw else model.pvalues
     coefficients = pd.DataFrame(
         {
             "Term": [display_formula(name) for name in model.params.index],
             "Estimate": model.params.to_numpy(),
-            "Std Error": bse.to_numpy(),
-            "t": tvalues.to_numpy(),
-            "p-value": pvalues.to_numpy(),
-            "Significance": [p_stars(value) for value in pvalues.to_numpy()],
+            "Std Error": model.bse.to_numpy(),
+            "t": model.tvalues.to_numpy(),
+            "p-value": model.pvalues.to_numpy(),
+            "Significance": [p_stars(value) for value in model.pvalues.to_numpy()],
         }
     )
     effects = coefficients.loc[coefficients["Term"] != "Intercept"].copy()
@@ -1471,9 +1424,8 @@ def analyze_custom_design(
     lack_of_fit = _lack_of_fit(data, spec.factors, response, model, block_name)
     if lack_of_fit is not None:
         result.add_table("Lack of Fit", lack_of_fit)
-    raw = getattr(model, "_custom_raw_summary", None)
-    fittedvalues = raw["fittedvalues"] if raw else model.fittedvalues.to_numpy()
-    residuals = raw["resid"] if raw else model.resid.to_numpy()
+    fittedvalues = model.fittedvalues.to_numpy()
+    residuals = model.resid.to_numpy()
     prediction = pd.DataFrame({"Actual": y, "Predicted": fittedvalues, "Residual": residuals}, index=data.index)
     result.add_plot("doe_pareto", {}, title="Pareto Plot of Standardized Effects", data=effects)
     result.add_plot(

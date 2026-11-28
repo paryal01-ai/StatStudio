@@ -85,6 +85,36 @@ class TwoWayANOVADialog(BaseDialog):
         )
 
 
+class RepeatedMeasuresANOVADialog(BaseDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Repeated-Measures ANOVA", parent)
+        numeric = numeric_columns(table)
+        categorical = low_cardinality_columns(table) or categorical_columns(table) or all_columns(table)
+        self.response_combo = self.add_combo("Response", numeric, default=numeric[0] if numeric else None)
+        self.subject_combo = self.add_combo("Subject", all_columns(table), default=preferred_categorical(table))
+        self.within_factors = self.add_multi("Within-subject factors", categorical, categorical[:1])
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        within = params.pop("within", None)
+        if within:
+            self.within_factors.set_checked(within)
+        super().apply_params(params)
+
+    def compute(self) -> AnalysisResult:
+        within = list(self.within_factors.checked_items())
+        if not within:
+            raise ValueError("Choose at least one within-subject factor.")
+        return self.finish(
+            hypothesis.repeated_measures_anova(
+                self.df,
+                combo_value(self.response_combo) or "",
+                combo_value(self.subject_combo) or "",
+                within,
+            )
+        )
+
+
 class ContingencyDialog(BaseDialog):
     def __init__(self, table: DataTable, parent=None) -> None:
         super().__init__(table, "Contingency Analysis", parent)
@@ -119,7 +149,6 @@ class PostHocDialog(BaseDialog):
                 "Tukey HSD",
                 "Bonferroni",
                 "Dunnett (vs control)",
-                "Hsu MCB",
                 "Games-Howell",
                 "Tamhane T2",
                 "Fisher LSD",
@@ -141,7 +170,6 @@ class PostHocDialog(BaseDialog):
             "tukey": "Tukey HSD",
             "bonferroni": "Bonferroni",
             "dunnett": "Dunnett (vs control)",
-            "hsu": "Hsu MCB",
             "games-howell": "Games-Howell",
             "tamhane": "Tamhane T2",
             "fisher-lsd": "Fisher LSD",
@@ -169,7 +197,6 @@ class PostHocDialog(BaseDialog):
             "Tukey HSD": "tukey",
             "Bonferroni": "bonferroni",
             "Dunnett (vs control)": "dunnett",
-            "Hsu MCB": "hsu",
             "Games-Howell": "games-howell",
             "Tamhane T2": "tamhane",
             "Fisher LSD": "fisher-lsd",

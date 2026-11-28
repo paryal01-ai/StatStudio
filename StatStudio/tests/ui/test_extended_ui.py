@@ -220,6 +220,52 @@ def test_dunnett_control_combo_lists_factor_levels(app, sample_table):
     dialog.deleteLater()
 
 
+def test_new_feature_menu_entries(app):
+    window = MainWindow(Project())
+    labels = []
+
+    def collect(menu):
+        for action in menu.actions():
+            labels.append(action.text())
+            if action.menu() is not None:
+                collect(action.menu())
+
+    for menu_action in window.menuBar().actions():
+        menu = menu_action.menu()
+        if menu is not None:
+            collect(menu)
+    assert "Repeated-Measures ANOVA..." in labels
+    assert "Zero-Failure Reliability..." in labels
+    assert "D-Optimal Design..." in labels
+    assert "Mixture Design..." in labels
+    window.close()
+
+
+def test_repeated_measures_dialog_computes(app):
+    import pandas as pd
+
+    from statstudio.core.table import DataTable
+    from statstudio.ui.dialogs.extended_dialogs import RepeatedMeasuresANOVADialog
+
+    rng = np.random.default_rng(4)
+    condition_effect = np.tile([0.0, 1.0], 12)
+    subject_effect = np.repeat(np.arange(12, dtype=float) * 0.1, 2)
+    frame = pd.DataFrame(
+        {
+            "subject": np.repeat(np.arange(12), 2),
+            "condition": np.tile(["pre", "post"], 12),
+            "value": condition_effect + subject_effect + rng.normal(0, 0.1, 24),
+        }
+    )
+    dialog = RepeatedMeasuresANOVADialog(DataTable(frame, "Repeated"))
+    dialog.response_combo.setCurrentText("value")
+    dialog.subject_combo.setCurrentText("subject")
+    dialog.within_factors.set_checked(["condition"])
+    result = dialog.compute()
+    assert result.analysis_type == "repeated_measures_anova"
+    dialog.deleteLater()
+
+
 def test_scripts_autosave_on_switch(app, sample_table):
     project = Project(tables=[sample_table])
     project.scripts.update({"first": "a = 1", "second": "b = 2"})

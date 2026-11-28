@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from statstudio.stats import correlation, descriptive, distributions, hypothesis, multivariate, power, quality, regression, survival, timeseries
 
@@ -10,6 +11,14 @@ def test_descriptive(sample_frame):
     assert result.tables
     assert result.plots
     assert "Summary" in result.tables[0].title
+
+
+def test_grouped_summary(sample_frame):
+    result = descriptive.grouped_summary(sample_frame, "x", "group")
+    table = result.tables[0].frame
+    assert result.analysis_type == "grouped_summary"
+    assert set(table.columns) == {"group", "N", "Mean", "Std Dev", "Min", "Median", "Max"}
+    assert table["N"].sum() == sample_frame["x"].notna().sum()
 
 
 def test_frequency(sample_frame):
@@ -40,6 +49,14 @@ def test_correlation(sample_frame):
     result = correlation.correlation_matrix(sample_frame, ["x", "y", "z"], "spearman")
     assert len(result.tables[0].frame) == 3
     assert result.plots
+
+
+def test_covariance_matrix(sample_frame):
+    result = correlation.covariance_matrix(sample_frame, ["x", "y"])
+    table = result.tables[0].frame
+    assert result.analysis_type == "covariance"
+    assert table.shape == (2, 3)
+    assert table.loc[table["Variable"] == "x", "x"].iloc[0] == pytest.approx(sample_frame["x"].var())
 
 
 def test_regression(sample_frame):

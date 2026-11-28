@@ -178,7 +178,7 @@ def test_custom_analysis_lack_of_fit_and_tools():
     assert simulated.tables
 
 
-def test_custom_block_intercept_uses_block_average():
+def test_custom_block_intercept_matches_reported_inference():
     table = custom_doe.build_custom_design(_spec(block_size=4))
     rng = np.random.default_rng(23)
     offsets = {"Block 1": -3.0, "Block 2": 1.0, "Block 3": 4.0, "Block 4": -2.0}
@@ -191,15 +191,10 @@ def test_custom_block_intercept_uses_block_average():
     )
     result = custom_doe.analyze_custom_design(table, "Strength")
     model = result.models["custom_design_model"]
-    raw = model._custom_raw_summary["params"]
-    sizes = table.data["Block"].value_counts()
-    shift = sum(
-        float(raw.get(f"Block[{level}]", 0.0)) * int(sizes[level])
-        for level in sizes.index
-    ) / len(table)
-    assert model.params["Intercept"] == pytest.approx(float(raw["Intercept"]) + shift)
-    assert result.tables[0].frame.set_index("Term").loc["Intercept", "Estimate"] == pytest.approx(
-        float(raw["Intercept"]) + shift
-    )
+    coefficients = result.tables[0].frame.set_index("Term")
+    intercept = coefficients.loc["Intercept"]
+    assert intercept["Estimate"] == pytest.approx(float(model.params["Intercept"]))
+    assert intercept["t"] == pytest.approx(float(model.tvalues["Intercept"]))
+    assert intercept["p-value"] == pytest.approx(float(model.pvalues["Intercept"]))
     prediction = next(plot for plot in result.plots if plot.kind == "actual_predicted")
-    assert np.allclose(prediction.data["Predicted"], model._custom_raw_summary["fittedvalues"])
+    assert np.allclose(prediction.data["Predicted"], model.fittedvalues)

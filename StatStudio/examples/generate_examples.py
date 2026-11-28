@@ -61,10 +61,11 @@ def _sklearn_table(loader, name: str, target: str, labels: list[str] | None = No
 
 
 def _titanic_table() -> DataTable:
-    if not TITANIC_SOURCE.exists():
-        raise FileNotFoundError(f"Titanic source data not found: {TITANIC_SOURCE}")
+    source = TITANIC_SOURCE if TITANIC_SOURCE.exists() else DATA_DIR / "titanic.csv"
+    if not source.exists():
+        raise FileNotFoundError(f"Titanic source data not found: {source}")
     columns = ["Survived", "Pclass", "Sex", "Age", "SibSp", "Parch", "Fare", "Embarked"]
-    frame = pd.read_csv(TITANIC_SOURCE).loc[:, columns].copy()
+    frame = pd.read_csv(source).loc[:, columns].copy()
     frame["Age"] = frame["Age"].fillna(frame["Age"].median())
     frame["Embarked"] = frame["Embarked"].fillna("Unknown")
     table = DataTable(frame, "Titanic")

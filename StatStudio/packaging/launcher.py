@@ -40,6 +40,6 @@ def _configure_fontconfig() -> None:
 
 _configure_fontconfig()
 
-from statstudio.app import main
+from statstudio.app import main  # noqa: E402
 
 main()

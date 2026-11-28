@@ -57,6 +57,7 @@ def test_analyze_design(factors):
     assert result.tables
     assert any(plot.kind == "doe_pareto" for plot in result.plots)
     assert any(plot.kind == "doe_contour" for plot in result.plots)
+    assert any(plot.kind == "doe_surface" for plot in result.plots)
     assert any("Predicted Response" in table.frame.columns for table in result.tables)
     predicted, _ = doe.predict_response(table, "Response", 2, {"Temp": 150, "Time": 20, "Conc": 3})
     assert predicted > 0

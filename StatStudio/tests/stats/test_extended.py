@@ -151,6 +151,21 @@ def test_predictive_classification_labels(sample_frame):
     result = predictive.random_forest(frame, "label", ["x", "z"], criterion="classification", trees=25, validation=20)
     prediction = [table for table in result.tables if table.title == "Predictions"][0].frame
     assert set(prediction["Predicted"].unique()) <= {"high", "low"}
+    assert any(plot.kind == "roc" for plot in result.plots)
+
+
+def test_predictive_label_map_includes_all_training_classes():
+    frame = pd.DataFrame(
+        {
+            "x": np.arange(12, dtype=float),
+            "label": ["a"] * 4 + ["b"] * 4 + ["c"] * 4,
+        }
+    )
+    _, _, _, classification, _, label_map = predictive._prepare(
+        frame, "label", ["x"], criterion="classification"
+    )
+    assert classification is True
+    assert label_map == {0: "a", 1: "b", 2: "c"}
 
 
 def test_regression_diagnostics(sample_frame):

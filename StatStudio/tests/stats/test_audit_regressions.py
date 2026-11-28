@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from statstudio.core import transform
 from statstudio.core.project import JournalEntry, Project
@@ -169,6 +170,35 @@ def test_cumulative_script_seeds_tables_without_creation_events(sample_table):
     assert f"_tables = {{name: sdk.dataset(name).copy() for name in [{sample_table.name!r}]}}" in script
 
 
+def test_tamhane_adjusts_all_pairwise_comparisons():
+    frame = _three_groups()
+    result = hypothesis.posthoc_test(frame, "value", "group", "tamhane")
+    table = result.tables[0].frame
+    raw = table["p-value"].to_numpy(dtype=float)
+    adjusted = table["Adjusted p"].to_numpy(dtype=float)
+    pairs = len(table)
+    assert pairs == 3
+    np.testing.assert_allclose(adjusted, 1 - (1 - raw) ** pairs)
+
+
+def test_mood_median_uses_uncorrected_pearson_statistic():
+    import pytest
+    from scipy import stats
+
+    frame = pd.DataFrame(
+        {
+            "value": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20],
+            "group": ["a"] * 6 + ["b"] * 6,
+        }
+    )
+    result = hypothesis.mood_median_test(frame, "value", "group")
+    grand = float(np.median(frame["value"]))
+    above = [int((frame.loc[frame["group"] == level, "value"] > grand).sum()) for level in ["a", "b"]]
+    below = [int((frame.loc[frame["group"] == level, "value"] < grand).sum()) for level in ["a", "b"]]
+    expected_statistic, _, _, _ = stats.chi2_contingency(np.array([above, below]).T, correction=False)
+    assert result.tables[1].frame["Chi-Square"].iloc[0] == pytest.approx(expected_statistic)
+
+
 def test_tolerance_factor_uses_lower_chi_square_quantile():
     from statstudio.stats import tolerance
 
@@ -221,6 +251,13 @@ def test_overall_desirability_aligns_importance_with_nan():
 
     score = overall_desirability([0.9, float("nan"), 0.1], [1.0, 99.0, 1.0])
     assert np.isfinite(score)
+
+
+def test_overall_desirability_ignores_zero_importance_responses():
+    from statstudio.stats.desirability import overall_desirability
+
+    score = overall_desirability([0.8, 0.0], [1.0, 0.0])
+    assert score == pytest.approx(0.8)
 
 
 def test_set_cells_preserves_integer_dtype_for_integers():
@@ -305,12 +342,20 @@ def test_fisher_ci_only_for_pearson():
     assert "Fisher 95% CI Low" in [table.title for table in pearson.tables]
 
 
-def test_tolerance_one_sided_factor_is_smaller():
+def test_tolerance_one_sided_factor_matches_noncentral_t_reference():
+    import math
+
+    from scipy import stats
+
     from statstudio.stats import tolerance
 
     frame = pd.DataFrame({"value": np.linspace(0, 10, 30)})
     two_sided = tolerance.tolerance_interval(frame, "value", sided="two-sided").tables[0].frame["K Factor"].iloc[0]
     one_sided = tolerance.tolerance_interval(frame, "value", sided="lower").tables[0].frame["K Factor"].iloc[0]
+    n = len(frame)
+    delta = stats.norm.ppf(0.95) * math.sqrt(n)
+    expected = stats.nct.ppf(0.95, n - 1, delta) / math.sqrt(n)
+    assert one_sided == pytest.approx(expected)
     assert one_sided < two_sided
 
 

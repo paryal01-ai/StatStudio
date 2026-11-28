@@ -58,9 +58,9 @@ For a development checkout, see [Run from source](#run-from-source).
   comparisons, Mann-Whitney, Wilcoxon signed-rank, one-sample Wilcoxon, sign
   test, Mood's median test, Friedman test, runs test, equivalence tests,
   contingency/chi-square/Fisher tests, and proportion tests
-- Simple, multiple, robust, polynomial, stepwise, logistic, GLM, mixed, and GEE
-  regression with diagnostics, prediction profilers, and multi-response
-  optimization
+- Simple, multiple, robust-standard-error (HC3), polynomial, stepwise, logistic,
+  GLM, mixed, and GEE regression with diagnostics, prediction profilers, and
+  multi-response optimization
 - PCA, factor analysis, k-means and hierarchical clustering, discriminant
   analysis (LDA/QDA), canonical correlation, and MANOVA
 - Predictive modeling with CART, Random Forest, Neural Network, SVM, Naive
@@ -213,8 +213,9 @@ and are never written to project files.
   optimal DOE uses a heuristic beyond 200,000 candidate combinations; SPC
   subgroup methods reject sizes outside 2-25; nonparametric tolerance intervals
   report the widest available interval when the requested confidence cannot be
-  achieved; survival routines are hand-rolled and cross-checked against
-  `lifelines`.
+  achieved; survival routines are hand-rolled and validated against closed-form
+  and standard reference cases, and should be compared with validated
+  third-party software when available.
 - Missing data: most analyses use listwise deletion rather than multiple
   imputation. Statistical significance does not establish practical importance
   or causality.

@@ -45,6 +45,8 @@ def export_table(
     path = Path(path)
     suffix = path.suffix.lower()
     frame = table.visible_df(include_excluded=include_excluded)
+    visible_columns = [column for column in table.columns if column not in table.hidden_columns]
+    frame = frame.loc[:, visible_columns]
     if suffix in {".csv", ".tsv", ".txt"}:
         separator = "\t" if suffix == ".tsv" else ","
 

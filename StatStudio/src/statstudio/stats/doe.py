@@ -483,6 +483,14 @@ def fit_design_model(table: DataTable, response: str, order: int = 2):
     return model, factors, frame
 
 
+def _effect_value(name: str, value: float) -> float:
+    if name == "Intercept":
+        return np.nan
+    if name.startswith("I(") and "**2" in name.replace(" ", ""):
+        return float(value)
+    return float(2 * value)
+
+
 def analyze_design(
     table: DataTable,
     response: str,
@@ -507,7 +515,7 @@ def analyze_design(
             "Std Error": model.bse.values,
             "t": model.tvalues.values,
             "p-value": model.pvalues.values,
-            "Effect": [2 * value if name != "Intercept" else np.nan for name, value in model.params.items()],
+            "Effect": [_effect_value(name, value) for name, value in model.params.items()],
             "Significance": [p_stars(p) for p in model.pvalues.values],
         }
     )
@@ -562,7 +570,9 @@ def analyze_design(
         result.add_plot("interaction", {"factor1": "Factor 1", "level1": "Level 1", "factor2": "Factor 2", "level2": "Level 2", "response": "Predicted"}, title="Interaction Plots", data=interactions)
     if len(factors) >= 2:
         contour = _contour_frame(model, factors)
-        result.add_plot("doe_contour", {"x": "Factor 1", "y": "Factor 2", "z": "Predicted", "x_label": factors[0].name, "y_label": factors[1].name}, title="Response Contour", data=contour)
+        surface_params = {"x": "Factor 1", "y": "Factor 2", "z": "Predicted", "x_label": factors[0].name, "y_label": factors[1].name}
+        result.add_plot("doe_contour", surface_params, title="Response Contour", data=contour)
+        result.add_plot("doe_surface", surface_params, title="Response Surface", data=contour)
     profiler = _profiler_frame(model, factors, response)
     result.add_table("Prediction Profiler", profiler)
     result.add_plot("profiler", {"factor": "Factor", "level": "Level", "predicted": "Predicted", "x_label": "Actual Level"}, title="Prediction Profiler", data=profiler)
@@ -605,6 +615,26 @@ def _alias_table(model) -> pd.DataFrame:
             value = correlation.loc[first, second]
             if pd.notna(value) and value >= 0.999:
                 rows.append({"Term 1": display_formula(first), "Term 2": display_formula(second), "Absolute correlation": float(value)})
+    try:
+        values = exog.to_numpy(dtype=float)
+        _, singular, vectors = np.linalg.svd(values, full_matrices=True)
+        tolerance = max(values.shape) * np.finfo(float).eps * (singular[0] if singular.size else 1.0)
+        for vector in vectors:
+            norm = float(np.linalg.norm(vector))
+            if norm == 0 or float(np.linalg.norm(values @ vector)) > tolerance * norm:
+                continue
+            coefficients = np.asarray(vector) / float(np.max(np.abs(vector)))
+            terms = [
+                (float(coefficient), display_formula(name))
+                for coefficient, name in zip(coefficients, columns)
+                if abs(coefficient) > 1e-8
+            ]
+            if len(terms) < 2:
+                continue
+            expression = " ".join(f"{coefficient:+.4g}*{name}" for coefficient, name in terms)
+            rows.append({"Term 1": expression, "Term 2": "Exact dependency", "Absolute correlation": 1.0})
+    except Exception:
+        pass
     return pd.DataFrame(rows)
 
 

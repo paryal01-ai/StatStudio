@@ -346,12 +346,14 @@ def _forecast_intervals(
     n = max(2, len(series))
     sd = float(np.nanstd(np.asarray(series, dtype=float), ddof=1))
     if method == "mean":
-        half = z_value * sd * np.sqrt(1 + 1 / n)
+        t_value = float(stats.t.ppf(1 - (1 - (level or 95) / 100) / 2, n - 1))
+        half = t_value * sd * np.sqrt(1 + 1 / n)
         half = np.full(horizon, half)
     elif method == "drift":
         differences = series.diff().dropna()
         sd = float(differences.std(ddof=1))
-        half = z_value * sd * np.sqrt(steps * (1 + steps / n))
+        drift_n = max(1, n - 1)
+        half = z_value * sd * np.sqrt(steps * (1 + steps / drift_n))
     elif method == "snaive":
         period_value = max(1, int(period or 1))
         residuals = (series - series.shift(period_value)).dropna()
@@ -561,7 +563,7 @@ def forecast(
     summary = f"{label} forecast for {horizon} periods."
     if backtest and backtest > 0:
         try:
-            error_rows = _backtest(series, method, horizon, period, order, seasonal_order, int(backtest), pulse, step, manual_term)
+            error_rows = _backtest(series, requested_method, horizon, period, order, seasonal_order, int(backtest), pulse, step, manual_term)
             if error_rows:
                 result.add_table("Backtest", pd.DataFrame(error_rows))
                 summary += f" Rolling backtest over {len(error_rows)} windows; RMSE = {pd.DataFrame(error_rows)['RMSE'].mean():.4g}."
@@ -615,8 +617,37 @@ def _backtest(
             continue
         try:
             if method in {"auto", "ets"}:
-                model = ExponentialSmoothing(train, trend="add", seasonal="add" if period and len(train) >= 2 * period else None, seasonal_periods=period if period else None, initialization_method="estimated").fit()
-                predicted = np.asarray(model.forecast(len(test)))
+                ets_prediction = None
+                ets_aic = np.inf
+                try:
+                    model = ExponentialSmoothing(train, trend="add", seasonal="add" if period and len(train) >= 2 * period else None, seasonal_periods=period if period else None, initialization_method="estimated").fit()
+                    ets_prediction = np.asarray(model.forecast(len(test)))
+                    ets_aic = float(model.aic)
+                except Exception:
+                    if method == "ets":
+                        continue
+                if method == "ets":
+                    predicted = ets_prediction
+                else:
+                    arima_prediction = None
+                    arima_aic = np.inf
+                    try:
+                        train_exog = exog[:cutoff] if exog is not None else None
+                        test_exog = exog[cutoff:cutoff + len(test)] if exog is not None else None
+                        model = SARIMAX(
+                            train,
+                            order=order,
+                            seasonal_order=seasonal_order or (0, 0, 0, 0),
+                            exog=train_exog,
+                            trend=manual_term if manual_term in {"c", "t", "ct"} else "n",
+                        ).fit(disp=False)
+                        arima_prediction = np.asarray(model.forecast(len(test), exog=test_exog))
+                        arima_aic = float(model.aic)
+                    except Exception:
+                        pass
+                    if ets_prediction is None and arima_prediction is None:
+                        continue
+                    predicted = ets_prediction if ets_aic <= arima_aic else arima_prediction
             elif method in {"mean", "drift", "naive", "snaive"}:
                 predicted = _naive_forecast(train, method, len(test), period)
             else:

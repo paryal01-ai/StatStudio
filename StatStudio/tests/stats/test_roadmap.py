@@ -1,3 +1,8 @@
+import math
+
+import numpy as np
+import pytest
+
 from statstudio.core import transform
 from statstudio.core.project import Project, ReportRecord
 from statstudio.core.table import DataTable
@@ -58,9 +63,11 @@ def test_distribution_identification_and_gage_tolerance(sample_frame):
 
 
 def test_hypothesis_extensions(sample_frame):
-    for method in ["hsu", "games-howell", "tamhane", "fisher-lsd", "newman-keuls", "steel-dwass", "dunn"]:
+    for method in ["games-howell", "tamhane", "fisher-lsd", "newman-keuls", "steel-dwass", "dunn"]:
         result = hypothesis.posthoc_test(sample_frame, "y", "group", method)
         assert result.tables
+    with pytest.raises(ValueError, match="Hsu MCB"):
+        hypothesis.posthoc_test(sample_frame, "y", "group", "hsu")
     assert hypothesis.sign_test(sample_frame, "x").tables
     assert hypothesis.one_sample_wilcoxon(sample_frame, "x").tables
     assert hypothesis.mood_median_test(sample_frame, "y", "group").tables
@@ -68,6 +75,18 @@ def test_hypothesis_extensions(sample_frame):
     assert hypothesis.runs_test(sample_frame, "x").tables
     assert hypothesis.equivalence_test(sample_frame, "y", "flag", 5).tables
     assert len(hypothesis.normality_test(sample_frame, "x").tables[0].frame) >= 2
+
+
+def test_glm_exponentiation_matches_link_function(sample_frame):
+    binary = sample_frame.assign(c=(sample_frame["x"] > sample_frame["x"].median()).astype(int))
+    logit = regression.glm_regression(binary, "c", ["y"], "binomial", link="logit")
+    assert "Odds Ratio" in logit.tables[0].frame.columns
+    probit = regression.glm_regression(binary, "c", ["y"], "binomial", link="probit")
+    assert "Odds Ratio" not in probit.tables[0].frame.columns
+    assert "Risk Ratio" not in probit.tables[0].frame.columns
+    counts = sample_frame.assign(c=np.arange(len(sample_frame)) % 5)
+    poisson = regression.glm_regression(counts, "c", ["y"], "poisson", link="log")
+    assert "Rate Ratio" in poisson.tables[0].frame.columns
 
 
 def test_power_extensions():
@@ -103,6 +122,36 @@ def test_survival_extensions(sample_frame):
     assert survival.reliability_zero_failures(100, 5).tables
 
 
+def test_zero_failure_reliability_uses_alpha_tail():
+    confidence = 0.95
+    units = 5
+    test_time = 100.0
+    shape = 1.0
+    result = survival.reliability_zero_failures(test_time, units=units, confidence=confidence, shape=shape)
+    row = result.tables[0].frame.iloc[0]
+    expected_reliability = (1 - confidence) ** (1 / units)
+    expected_failure_probability = 1 - expected_reliability
+    expected_scale = test_time / ((-math.log(1 - confidence) / units) ** (1 / shape))
+    expected_hazard = shape * (-math.log(1 - confidence) / units) / test_time
+    expected_mtbf = expected_scale * math.gamma(1 + 1 / shape)
+    assert row["Reliability at Test Time"] == pytest.approx(expected_reliability)
+    assert row["Failure Probability Upper Bound"] == pytest.approx(expected_failure_probability)
+    assert row["Weibull Scale Lower Bound"] == pytest.approx(expected_scale)
+    assert row["MTBF Lower Bound"] == pytest.approx(expected_mtbf)
+    assert row["Failure Rate Upper Bound"] == pytest.approx(expected_hazard)
+    assert row["Mean Failure Rate Upper Bound"] == pytest.approx(1 / expected_mtbf)
+
+    shape = 2.0
+    result = survival.reliability_zero_failures(test_time, units=units, confidence=confidence, shape=shape)
+    row = result.tables[0].frame.iloc[0]
+    expected_scale = test_time / ((-math.log(1 - confidence) / units) ** (1 / shape))
+    expected_mtbf = expected_scale * math.gamma(1 + 1 / shape)
+    expected_hazard = shape * (-math.log(1 - confidence) / units) / test_time
+    assert row["Failure Rate Upper Bound"] == pytest.approx(expected_hazard)
+    assert row["Mean Failure Rate Upper Bound"] == pytest.approx(1 / expected_mtbf)
+    assert row["Failure Rate Upper Bound"] != pytest.approx(1 / expected_mtbf)
+
+
 def test_optimal_mixture_profiler_and_simulation(sample_frame):
     factors = [doe.Factor("A", 0, 1), doe.Factor("B", 0, 1)]
     design = optimal_doe.optimal_design(factors, 8, seed=1)
@@ -131,6 +180,18 @@ def test_report_params_round_trip(tmp_path):
     project.add_report(record)
     loaded = Project.load(project.save(tmp_path / "params.sst"))
     assert loaded.reports[0].params == record.params
+
+
+def test_doe_quadratic_effect_and_alias_detection():
+    from types import SimpleNamespace
+
+    assert doe._effect_value('Q("A")', 1.5) == pytest.approx(3.0)
+    assert doe._effect_value('I(Q("A") ** 2)', 1.5) == pytest.approx(1.5)
+    model = SimpleNamespace(
+        model=SimpleNamespace(exog=np.array([[1.0, 1.0], [1.0, 1.0], [1.0, 1.0]]), exog_names=["Intercept", "A"])
+    )
+    aliases = doe._alias_table(model)
+    assert "Exact dependency" in aliases["Term 2"].tolist()
 
 
 def test_design_modifications(sample_frame):

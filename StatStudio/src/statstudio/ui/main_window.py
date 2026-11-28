@@ -119,6 +119,7 @@ from statstudio.ui.dialogs.lazy import (
     RegressionMultiResponseDialog,
     RegressionProfilerDialog,
     ReliabilityDialog,
+    RepeatedMeasuresANOVADialog,
     RenameTableDialog,
     ReportComposerDialog,
     RunsTestDialog,
@@ -504,6 +505,7 @@ class MainWindow(QMainWindow):
         self._add_action(parametric_menu, "t Test...", lambda: self._open_stats(TTestDialog))
         self._add_action(parametric_menu, "ANOVA / Kruskal-Wallis...", lambda: self._open_stats(ANOVADialog))
         self._add_action(parametric_menu, "Two-Way ANOVA...", lambda: self._open_stats(TwoWayANOVADialog))
+        self._add_action(parametric_menu, "Repeated-Measures ANOVA...", lambda: self._open_stats(RepeatedMeasuresANOVADialog))
         self._add_action(parametric_menu, "Post-Hoc Comparisons...", lambda: self._open_stats(PostHocDialog))
         nonparametric_menu = compare_menu.addMenu("Nonparametric")
         self._add_action(nonparametric_menu, "Mann-Whitney Test...", lambda: self._open_stats(MannWhitneyDialog))
@@ -548,6 +550,7 @@ class MainWindow(QMainWindow):
         self._add_action(reliability_menu, "Survival...", lambda: self._open_stats(SurvivalDialog))
         self._add_action(reliability_menu, "Competing Risks...", lambda: self._open_stats(CompetingRiskDialog))
         self._add_action(reliability_menu, "Reliability / Weibull...", lambda: self._open_stats(ReliabilityDialog))
+        self._add_action(reliability_menu, "Zero-Failure Reliability...", lambda: self._open_stats(ZeroFailureReliabilityDialog))
 
         quality_menu = analyze_menu.addMenu("Quality && SPC")
         self._add_action(quality_menu, "Quality / SPC...", lambda: self._open_stats(QualityDialog))
@@ -562,6 +565,8 @@ class MainWindow(QMainWindow):
         self._add_action(doe_menu, "Plackett-Burman Screening...", lambda: self._create_doe("Plackett-Burman Screening"))
         self._add_action(doe_menu, "Central Composite Design...", lambda: self._create_doe("Central Composite"))
         self._add_action(doe_menu, "Box-Behnken Design...", lambda: self._create_doe("Box-Behnken"))
+        self._add_action(doe_menu, "D-Optimal Design...", lambda: self._create_doe("D-Optimal"))
+        self._add_action(doe_menu, "Mixture Design...", lambda: self._create_doe("Mixture"))
         doe_menu.addSeparator()
         self._add_action(doe_menu, "Analyze Design...", lambda: self._open_stats(DOEAnalysisDialog))
         self._add_action(doe_menu, "Design Diagnostics...", self._design_diagnostics)
@@ -1407,6 +1412,7 @@ class MainWindow(QMainWindow):
             "anova": ANOVADialog,
             "kruskal": ANOVADialog,
             "two_way_anova": TwoWayANOVADialog,
+            "repeated_measures_anova": RepeatedMeasuresANOVADialog,
             "posthoc": PostHocDialog,
             "fit_y_by_x": FitYByXDialog,
             "contingency": ContingencyDialog,

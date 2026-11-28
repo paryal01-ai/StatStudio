@@ -540,11 +540,13 @@ def reliability_zero_failures(
     if shape <= 0:
         raise ValueError("Shape must be positive.")
     total_time = float(test_time) * int(units)
-    failure_probability = 1 - confidence ** (1 / int(units))
-    reliability_at_test = float(confidence ** (1 / int(units)))
-    scale_lower = test_time / ((-math.log(confidence) / int(units)) ** (1 / shape))
+    alpha = 1.0 - confidence
+    reliability_at_test = float(alpha ** (1 / int(units)))
+    failure_probability = 1.0 - reliability_at_test
+    scale_lower = test_time / ((-math.log(alpha) / int(units)) ** (1 / shape))
     mtbf_lower = scale_lower * math.gamma(1 + 1 / shape)
-    failure_rate_upper = 1 / mtbf_lower if mtbf_lower else np.inf
+    mean_failure_rate_upper = 1 / mtbf_lower if mtbf_lower else np.inf
+    failure_rate_upper = shape * (-math.log(alpha) / int(units)) / float(test_time)
     result = AnalysisResult(
         title="Reliability with Zero Failures",
         analysis_type="reliability_zero_failures",
@@ -560,6 +562,7 @@ def reliability_zero_failures(
             "Weibull Shape": shape,
             "Failure Probability Upper Bound": failure_probability,
             "Failure Rate Upper Bound": failure_rate_upper,
+            "Mean Failure Rate Upper Bound": mean_failure_rate_upper,
             "Weibull Scale Lower Bound": scale_lower,
             "MTBF Lower Bound": mtbf_lower,
             "Reliability at Test Time": reliability_at_test,

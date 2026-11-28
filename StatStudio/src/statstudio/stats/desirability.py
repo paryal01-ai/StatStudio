@@ -54,9 +54,13 @@ def overall_desirability(scores: Sequence[float], importance: Sequence[float] | 
     finite = np.isfinite(raw_values)
     values = raw_values[finite]
     weights = raw_weights[finite]
-    if len(values) == 0 or np.any(values <= 0):
+    positive = weights > 0
+    values = values[positive]
+    weights = weights[positive]
+    if len(values) == 0:
+        return float("nan")
+    if np.any(values <= 0):
         return 0.0
-    weights = np.where(weights > 0, weights, 1.0)
     return float(np.exp(np.sum(weights * np.log(values)) / np.sum(weights)))
 
 

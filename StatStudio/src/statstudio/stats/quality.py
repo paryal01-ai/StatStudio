@@ -530,10 +530,16 @@ def spc_chart(
         defectives = values_series
         if sizes is None:
             if sample_size is None:
-                sample_size = int(values_series.max()) if chart == "np" else None
-            if sample_size is None:
                 raise ValueError("Attribute charts require a sample size or sample-size column.")
             sizes = pd.Series(float(sample_size), index=defectives.index)
+        defect_values = defectives.to_numpy(dtype=float)
+        size_values = sizes.to_numpy(dtype=float)
+        if not np.isfinite(defect_values).all() or not np.isfinite(size_values).all():
+            raise ValueError("Defect counts and sample sizes must be finite numbers.")
+        if (defect_values < 0).any() or (defect_values > size_values).any():
+            raise ValueError("Defect counts must be non-negative and cannot exceed the sample size.")
+        if not np.allclose(defect_values, np.round(defect_values)):
+            raise ValueError("Defect counts must be whole numbers.")
         pbar = float(defectives.sum() / sizes.sum())
         fractions = defectives / sizes
         if chart == "p":
@@ -697,31 +703,38 @@ def capability(
     std_overall = float(work_values.std(ddof=1))
     method = sigma_method.lower()
     std_within = std_overall
-    if historical_sigma is not None and historical_sigma > 0:
-        std_within = float(historical_sigma)
+    analysis_frame = pd.DataFrame({column: work_values})
+    if subgroup and subgroup in df.columns:
+        analysis_frame[subgroup] = df[subgroup].reindex(work_values.index)
+        analysis_frame = analysis_frame.dropna(subset=[subgroup])
+    if historical_sigma is not None:
+        if transformed_lambda is not None:
+            raise ValueError("Historical sigma is not supported with Box-Cox capability.")
+        historical_sigma = float(historical_sigma)
+        if not np.isfinite(historical_sigma) or historical_sigma <= 0:
+            raise ValueError("Historical sigma must be a positive finite value.")
+        std_within = historical_sigma
     elif method in {"rbar", "range", "sbar", "pooled"} and subgroup and subgroup in df.columns:
-        frame = df.loc[:, [column, subgroup]].copy()
-        frame[column] = pd.to_numeric(frame[column], errors="coerce")
-        frame = frame.dropna()
-        groups = frame.groupby(subgroup, sort=False)[column]
+        groups = analysis_frame.groupby(subgroup, sort=False)[column]
         sizes = groups.count()
-        n = max(2, min(int(sizes.median()), 25))
+        if (sizes < 2).any() or (sizes > 25).any():
+            raise ValueError("Capability subgroups require sizes between 2 and 25.")
         if method == "pooled":
             variances = groups.var(ddof=1)
             weights = (sizes - 1).clip(lower=0)
             pooled_var = float((variances * weights).sum() / weights.sum()) if weights.sum() else std_overall**2
             std_within = math.sqrt(max(pooled_var, 0.0))
         elif method == "sbar":
-            spread = groups.std(ddof=1).dropna()
-            std_within = float(spread.mean() / _C4[n]) if len(spread) else std_overall
+            spread = groups.std(ddof=1)
+            std_within = float((spread / sizes.map(_C4)).dropna().mean()) if len(spread) else std_overall
         else:
             spread = groups.max() - groups.min()
-            std_within = float(spread.mean() / _D2[n]) if len(spread) else std_overall
+            std_within = float((spread / sizes.map(_D2)).dropna().mean()) if len(spread) else std_overall
     elif method in {"median_mr", "median_moving_range"}:
-        moving = raw_values.diff().abs().dropna()
+        moving = work_values.diff().abs().dropna()
         std_within = float(moving.median() / 0.954) if len(moving) else std_overall
     elif method != "overall":
-        moving = raw_values.diff().abs().dropna()
+        moving = work_values.diff().abs().dropna()
         std_within = float(moving.mean() / _D2[2]) if len(moving) else std_overall
 
     def ratio(numerator, denominator):

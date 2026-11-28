@@ -15,7 +15,7 @@ def _normal_factor(n: int, coverage: float, confidence: float, sided: str) -> fl
     if sided != "two-sided":
         z_value = stats.norm.ppf(coverage)
         delta = z_value * math.sqrt(n)
-        return float(stats.nct.ppf(1 - confidence, n - 1, delta) / math.sqrt(n))
+        return float(stats.nct.ppf(confidence, n - 1, delta) / math.sqrt(n))
     z_value = stats.norm.ppf((1 + coverage) / 2)
     chi_value = stats.chi2.ppf(1 - confidence, n - 1)
     if chi_value <= 0:

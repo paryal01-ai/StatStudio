@@ -62,6 +62,7 @@ _MODULES: dict[str, str] = {
     "RegressionMultiResponseDialog": "stats_dialogs",
     "RegressionProfilerDialog": "stats_dialogs",
     "ReliabilityDialog": "extended_dialogs",
+    "RepeatedMeasuresANOVADialog": "extended_dialogs",
     "RenameTableDialog": "table_dialogs",
     "ReportComposerDialog": "report_composer",
     "RunsTestDialog": "advanced_dialogs",
@@ -160,6 +161,7 @@ RegressionDialog = LazyDialog("RegressionDialog")
 RegressionMultiResponseDialog = LazyDialog("RegressionMultiResponseDialog")
 RegressionProfilerDialog = LazyDialog("RegressionProfilerDialog")
 ReliabilityDialog = LazyDialog("ReliabilityDialog")
+RepeatedMeasuresANOVADialog = LazyDialog("RepeatedMeasuresANOVADialog")
 RenameTableDialog = LazyDialog("RenameTableDialog")
 ReportComposerDialog = LazyDialog("ReportComposerDialog")
 RunsTestDialog = LazyDialog("RunsTestDialog")

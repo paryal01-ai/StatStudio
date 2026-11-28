@@ -782,7 +782,8 @@ def repeated_measures_anova(
         raise ValueError(f"Repeated-measures ANOVA is unavailable: {exc}") from exc
     if not within:
         raise ValueError("Choose at least one within-subject factor.")
-    frame = df[[response, subject] + within].dropna()
+    columns = list(dict.fromkeys([response, subject] + within))
+    frame = df[columns].dropna()
     frame[response] = pd.to_numeric(frame[response], errors="coerce")
     frame = frame.dropna()
     try:
@@ -902,17 +903,13 @@ def posthoc_test(
         baseline = control if control is not None else levels[0]
         others = [level for level in levels if level != baseline]
         control_values = groups[baseline]
-        adjusted = False
         try:
             outcome = stats.dunnett(*[groups[level] for level in others], control=control_values)
             pvalues = np.asarray(outcome.pvalue)
             statistics = np.asarray(outcome.statistic)
-            adjusted = True
-        except Exception:
-            pvalues = np.array([stats.ttest_ind(control_values, groups[level], equal_var=equal_var).pvalue for level in others])
-            statistics = np.array([stats.ttest_ind(control_values, groups[level], equal_var=equal_var).statistic for level in others])
-        m = len(others)
-        adjusted_p = pvalues if adjusted else 1 - (1 - pvalues) ** m
+        except Exception as exc:
+            raise ValueError(f"Dunnett comparisons are unavailable for these data: {exc}") from exc
+        adjusted_p = pvalues
         for index, level in enumerate(others):
             mean_diff = float(groups[level].mean() - control_values.mean())
             rows.append({
@@ -926,22 +923,7 @@ def posthoc_test(
             })
         label = f"Dunnett comparisons versus {baseline}"
     elif method in {"hsu", "mcb"}:
-        best = max(levels, key=lambda level: float(groups[level].mean()))
-        for level in levels:
-            if level == best:
-                continue
-            first, second = groups[level], groups[best]
-            statistic, pvalue = stats.ttest_ind(first, second, equal_var=equal_var)
-            rows.append({
-                "Best Group": str(best),
-                "Group": str(level),
-                "Mean Difference": float(first.mean() - second.mean()),
-                "Statistic": float(statistic),
-                "p-value": float(pvalue),
-                "Adjusted p": float(min(1.0, pvalue * max(1, len(levels) - 1))),
-                "Significant": bool(pvalue * max(1, len(levels) - 1) < alpha),
-            })
-        label = f"Hsu MCB versus best group {best}"
+        raise ValueError("Hsu MCB is not implemented. Choose Tukey HSD or another supported post-hoc method.")
     elif method in {"games-howell", "tamhane", "fisher-lsd", "bonferroni", "bonf"}:
         pairs = list(combinations(levels, 2))
         raw_p: list[float] = []
@@ -969,7 +951,7 @@ def posthoc_test(
                     p_adjusted = float(stats.studentized_range.sf(q_value, len(levels), df_value)) if np.isfinite(q_value) else np.nan
                 else:
                     raw = float(2 * stats.t.sf(abs(statistic), df_value)) if np.isfinite(df_value) else np.nan
-                    p_adjusted = float(1 - (1 - raw) ** max(1, len(levels) - 1)) if np.isfinite(raw) else np.nan
+                    p_adjusted = float(1 - (1 - raw) ** max(1, len(pairs))) if np.isfinite(raw) else np.nan
                 row["df"] = df_value
                 row["Adjusted p"] = p_adjusted
                 row["Significant"] = bool(p_adjusted < alpha)
@@ -1222,7 +1204,7 @@ def mood_median_test(df: pd.DataFrame, response: str, factor: str) -> AnalysisRe
     above = np.array([np.sum(group > grand_median) for group in groups])
     below = np.array([np.sum(group < grand_median) for group in groups])
     table = pd.DataFrame({"Above": above, "Below": below})
-    statistic, pvalue, dof, _ = stats.chi2_contingency(table.to_numpy())
+    statistic, pvalue, dof, _ = stats.chi2_contingency(table.to_numpy(), correction=False)
     result = AnalysisResult(title=f"Mood's Median Test: {response} by {factor}", analysis_type="mood_median", params={"response": response, "factor": factor})
     result.add_table("Counts", table.reset_index().rename(columns={"index": factor}))
     result.add_table("Test", pd.DataFrame([{"Grand Median": grand_median, "Chi-Square": statistic, "df": dof, "p-value": pvalue, "Significance": p_stars(pvalue)}]))

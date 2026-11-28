@@ -2,8 +2,8 @@
 
 This directory contains runnable datasets, projects, and Python scripts. Open a
 project from **File > Open Project**, open a table with **File > Open Table**, or
-run a script from the **Scripts** panel. The same examples are linked from
-**Help > Examples...**.
+run a script from the **Scripts** panel. The example files are stored here in the
+source checkout and are not exposed through a Help menu command.
 
 ## Datasets
 
@@ -61,4 +61,5 @@ PYTHONPATH=src python examples/generate_examples.py
 ```
 
 The generator uses fixed seeds and does not download data. Titanic is derived
-from `validation/parity/data/titanic.csv`; see `NOTICE.md`.
+from `validation/parity/data/titanic.csv` when that file is present, or from the
+checked-in `examples/data/titanic.csv` on a clean checkout; see `NOTICE.md`.

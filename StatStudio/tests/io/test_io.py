@@ -16,6 +16,16 @@ def test_csv_roundtrip(tmp_path, sample_table):
     assert imported.columns == sample_table.columns
 
 
+def test_export_omits_hidden_columns_and_keeps_excluded_rows(tmp_path, sample_table):
+    sample_table.hidden_columns.add("z")
+    sample_table.excluded_rows.add(sample_table.data.index[0])
+    path = tmp_path / "visible.csv"
+    export_table(sample_table, path)
+    imported = read_file(path)
+    assert "z" not in imported.columns
+    assert len(imported) == len(sample_table.data)
+
+
 def test_excel_roundtrip(tmp_path, sample_table):
     path = tmp_path / "data.xlsx"
     export_table(sample_table, path)
@@ -28,6 +38,14 @@ def test_parquet_roundtrip(tmp_path, sample_table):
     export_table(sample_table, path)
     imported = read_file(path)
     assert imported.data.shape == sample_table.data.shape
+
+
+def test_json_roundtrip(tmp_path, sample_table):
+    path = tmp_path / "data.json"
+    export_table(sample_table, path)
+    imported = read_file(path)
+    assert imported.data.shape == sample_table.data.shape
+    assert imported.columns == sample_table.columns
 
 
 def test_stata_import(tmp_path):
