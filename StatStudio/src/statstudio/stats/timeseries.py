@@ -130,9 +130,11 @@ def decomposition(df: pd.DataFrame, column: str, period: int, model: str = "addi
     trend = np.full(count, np.nan)
     trend[pad:pad + len(trend_values)] = trend_values
 
+    if model not in {"additive", "multiplicative"}:
+        raise ValueError("Decomposition model must be additive or multiplicative.")
     if model == "multiplicative":
-        if np.nanmin(trend) <= 0:
-            raise ValueError("Multiplicative decomposition requires a positive trend.")
+        if np.any(values <= 0) or np.nanmin(trend) <= 0:
+            raise ValueError("Multiplicative decomposition requires positive observations and trend.")
         detrended = values / trend
     else:
         detrended = values - trend
@@ -363,7 +365,6 @@ def _forecast_intervals(
         differences = series.diff().dropna()
         sd = float(differences.std(ddof=1))
         half = z_value * sd * np.sqrt(steps)
-    half = np.nan_to_num(half, nan=0.0, posinf=0.0, neginf=0.0)
     return mean - half, mean + half
 
 
@@ -382,6 +383,31 @@ def _naive_forecast(series: pd.Series, method: str, horizon: int, period: int | 
     else:
         forecast = np.repeat(values[-1], horizon)
     return forecast
+
+
+def _stl_forecast_values(
+    series: pd.Series,
+    horizon: int,
+    period: int | None,
+    stl_window: int | None = None,
+    robust: bool = False,
+) -> tuple[np.ndarray, object]:
+    from statsmodels.tsa.seasonal import STL
+
+    if stl_window is not None:
+        stl_window = int(stl_window)
+        if stl_window < 3 or stl_window % 2 == 0:
+            raise ValueError("STL seasonal window must be an odd integer of at least 3.")
+    period_value = period or max(2, len(series) // 4)
+    outcome = STL(series, period=period_value, seasonal=stl_window, robust=robust).fit()
+    trend = outcome.trend
+    seasonal = outcome.seasonal
+    slope = (trend.iloc[-1] - trend.iloc[0]) / max(1, len(trend) - 1)
+    values = [
+        trend.iloc[-1] + slope * (i + 1) + seasonal.iloc[-(period_value - (i % period_value))]
+        for i in range(horizon)
+    ]
+    return np.asarray(values, dtype=float), outcome
 
 
 def forecast(
@@ -405,6 +431,12 @@ def forecast(
     series = _series(df, column)
     if len(series) < 8:
         raise ValueError("At least eight observations are recommended for forecasting.")
+    if horizon < 1:
+        raise ValueError("Forecast horizon must be at least one period.")
+    if level is not None and not 0 < float(level) < 100:
+        raise ValueError("Forecast confidence level must be between 0 and 100.")
+    if stl_window is not None and (int(stl_window) < 3 or int(stl_window) % 2 == 0):
+        raise ValueError("STL seasonal window must be an odd integer of at least 3.")
     method = method.lower()
     requested_method = method
     label = method
@@ -494,17 +526,8 @@ def forecast(
         label = method.title()
     elif method == "stl":
         try:
-            from statsmodels.tsa.seasonal import STL
-
-            period_value = period or max(2, len(series) // 4)
-            outcome = STL(series, period=period_value, robust=robust).fit()
-            trend = outcome.trend
-            seasonal = outcome.seasonal
-            slope = (trend.iloc[-1] - trend.iloc[0]) / max(1, len(trend) - 1)
             future_index = _future_index(series, horizon)
-            mean_values = []
-            for i in range(horizon):
-                mean_values.append(trend.iloc[-1] + slope * (i + 1) + seasonal.iloc[-(period_value - (i % period_value))])
+            mean_values, outcome = _stl_forecast_values(series, horizon, period, stl_window, robust)
             mean = pd.Series(mean_values, index=future_index)
             residual_sd = float(np.std(outcome.resid, ddof=1))
             z_value = float(stats.norm.ppf(1 - (1 - (level or 95) / 100) / 2))
@@ -554,6 +577,7 @@ def forecast(
             "backtest": backtest,
             "pulse": list(pulse or []),
             "step": list(step or []),
+            "stl_window": stl_window,
             "robust": bool(robust),
         },
     )
@@ -563,7 +587,7 @@ def forecast(
     summary = f"{label} forecast for {horizon} periods."
     if backtest and backtest > 0:
         try:
-            error_rows = _backtest(series, requested_method, horizon, period, order, seasonal_order, int(backtest), pulse, step, manual_term)
+            error_rows = _backtest(series, requested_method, horizon, period, order, seasonal_order, int(backtest), pulse, step, manual_term, stl_window, robust)
             if error_rows:
                 result.add_table("Backtest", pd.DataFrame(error_rows))
                 summary += f" Rolling backtest over {len(error_rows)} windows; RMSE = {pd.DataFrame(error_rows)['RMSE'].mean():.4g}."
@@ -586,6 +610,8 @@ def _backtest(
     pulse: list[int] | None = None,
     step: list[int] | None = None,
     manual_term: str = "none",
+    stl_window: int | None = None,
+    robust: bool = False,
 ) -> list[dict[str, float]]:
     from statsmodels.tsa.statespace.sarimax import SARIMAX
 
@@ -650,6 +676,8 @@ def _backtest(
                     predicted = ets_prediction if ets_aic <= arima_aic else arima_prediction
             elif method in {"mean", "drift", "naive", "snaive"}:
                 predicted = _naive_forecast(train, method, len(test), period)
+            elif method == "stl":
+                predicted, _ = _stl_forecast_values(train, len(test), period, stl_window, robust)
             else:
                 train_exog = exog[:cutoff] if exog is not None else None
                 test_exog = exog[cutoff:cutoff + len(test)] if exog is not None else None

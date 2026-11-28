@@ -80,7 +80,7 @@ def _convert_date_columns(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _read_csv(path: Path, options: CSVOptions) -> pd.DataFrame:
-    encodings = [options.encoding] if options.encoding else ["utf-8", "utf-8-sig", "latin-1"]
+    encodings = [options.encoding] if options.encoding else ["utf-8-sig", "utf-8", "latin-1"]
     last_error: Exception | None = None
     for encoding in encodings:
         if encoding is None:
@@ -134,6 +134,7 @@ def read_file(path: str | Path, options: CSVOptions | None = None, sheet_name: s
             if candidate in frame.columns and pd.api.types.is_integer_dtype(frame[candidate]):
                 if frame[candidate].tolist() == list(range(len(frame))):
                     frame = frame.drop(columns=[candidate])
+                    break
     elif suffix == ".sav":
         try:
             frame = pd.read_spss(path)

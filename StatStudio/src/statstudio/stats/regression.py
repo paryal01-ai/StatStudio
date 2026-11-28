@@ -735,13 +735,16 @@ def mixed_model(
         analysis_type="mixed_model",
         params={"response": response, "predictors": list(predictors), "group": group, "random_slope": random_slope, "formula": formula},
     )
+    fixed_names = list(getattr(fit, "fe_params", pd.Series(dtype=float)).index)
+    if not fixed_names:
+        fixed_names = list(fit.params.index)
     coef = pd.DataFrame(
         {
-            "Term": [display_formula(name) for name in fit.params.index],
-            "Estimate": fit.params.values,
-            "Std Error": fit.bse.values,
-            "z": fit.tvalues.values,
-            "p-value": fit.pvalues.values,
+            "Term": [display_formula(name) for name in fixed_names],
+            "Estimate": fit.params.reindex(fixed_names).values,
+            "Std Error": fit.bse.reindex(fixed_names).values,
+            "z": fit.tvalues.reindex(fixed_names).values,
+            "p-value": fit.pvalues.reindex(fixed_names).values,
         }
     )
     coef["Significance"] = coef["p-value"].map(p_stars)
@@ -805,8 +808,14 @@ def _add_mixed_extras(result: AnalysisResult, fit, model, frame: pd.DataFrame, r
             blup_rows.append(row)
         if blup_rows:
             result.add_table("Random Effects BLUPs", pd.DataFrame(blup_rows))
-        weights = np.ones(cov_re.shape[0])
-        random_variance = float(weights @ cov_re @ weights)
+        exog_re = getattr(model, "exog_re", None)
+        if exog_re is not None and np.asarray(exog_re).shape[1] == cov_re.shape[0]:
+            random_design = np.asarray(exog_re, dtype=float)
+            random_variances = np.einsum("ij,jk,ik->i", random_design, cov_re, random_design)
+            random_variance = float(np.nanmean(random_variances))
+        else:
+            weights = np.ones(cov_re.shape[0])
+            random_variance = float(weights @ cov_re @ weights)
         fixed = np.asarray(model.exog @ fit.fe_params, dtype=float)
         var_fixed = float(np.var(fixed, ddof=1)) if fixed.size > 1 else 0.0
         total_variance = var_fixed + random_variance + float(fit.scale)
@@ -1267,7 +1276,7 @@ def _normalize_goals(
         weight = _goal_value(raw.get("weight"))
         importance = _goal_value(raw.get("importance"))
         weight = 1.0 if weight is None else max(weight, 1e-9)
-        importance = 1.0 if importance is None else max(importance, 1e-9)
+        importance = 1.0 if importance is None else max(importance, 0.0)
         if goal == "none":
             normalized[response] = {
                 "goal": goal,

@@ -924,7 +924,32 @@ def posthoc_test(
         label = f"Dunnett comparisons versus {baseline}"
     elif method in {"hsu", "mcb"}:
         raise ValueError("Hsu MCB is not implemented. Choose Tukey HSD or another supported post-hoc method.")
-    elif method in {"games-howell", "tamhane", "fisher-lsd", "bonferroni", "bonf"}:
+    elif method == "fisher-lsd":
+        pairs = list(combinations(levels, 2))
+        total = sum(len(values) for values in groups.values())
+        within_df = total - len(levels)
+        within_ss = float(sum(np.sum((values - values.mean()) ** 2) for values in groups.values()))
+        mse = within_ss / within_df if within_df > 0 else np.nan
+        for first_level, second_level in pairs:
+            first, second = groups[first_level], groups[second_level]
+            n1, n2 = len(first), len(second)
+            diff = float(first.mean() - second.mean())
+            se = math.sqrt(mse * (1 / n1 + 1 / n2)) if np.isfinite(mse) and mse > 0 else np.nan
+            statistic = diff / se if se and np.isfinite(se) else np.nan
+            pvalue = float(2 * stats.t.sf(abs(statistic), within_df)) if np.isfinite(statistic) else np.nan
+            rows.append({
+                "Group 1": str(first_level),
+                "Group 2": str(second_level),
+                "Mean Difference": diff,
+                "Std Error": se,
+                "Statistic": statistic,
+                "df": within_df,
+                "p-value": pvalue,
+                "Adjusted p": pvalue,
+                "Significant": bool(np.isfinite(pvalue) and pvalue < alpha),
+            })
+        label = "Fisher LSD"
+    elif method in {"games-howell", "tamhane", "bonferroni", "bonf"}:
         pairs = list(combinations(levels, 2))
         raw_p: list[float] = []
         metadata: list[dict[str, object]] = []

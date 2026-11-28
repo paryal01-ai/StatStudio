@@ -45,6 +45,7 @@ from statstudio.core.transform import (
     duplicate_rows,
     find_replace,
     move_column,
+    paste_frame,
     standardize_columns,
     transpose_table,
     unhide_all_columns,
@@ -1033,6 +1034,10 @@ class MainWindow(QMainWindow):
             "hidden": sorted(str(row) for row in table.hidden_rows),
             "modeling": {name: spec.modeling_type for name, spec in table.specs.items()},
             "types": {name: spec.data_type for name, spec in table.specs.items()},
+            "missing": {
+                name: [repr(value) for value in spec.missing_values]
+                for name, spec in table.specs.items()
+            },
         }
         digest = hashlib.sha1(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
         if cache is not None:
@@ -1584,6 +1589,7 @@ class MainWindow(QMainWindow):
         namespace: dict = {
             "table": table,
             "stats": stats_package,
+            "plots": __import__("statstudio.plots", fromlist=["build_figure", "save_figure"]),
             "pd": pd,
             "np": np,
         }
@@ -2383,6 +2389,7 @@ class MainWindow(QMainWindow):
         for table in list(self.project.tables):
             if table in self._table_documents:
                 self._refresh_table(table)
+        self._hash_cache.clear()
         self._mark_project_dirty()
         self._refresh_project_tree()
 
@@ -2416,6 +2423,7 @@ class MainWindow(QMainWindow):
 
     def _restore_table(self, table: DataTable, snapshot: DataTable) -> None:
         restore_table(table, snapshot)
+        self._hash_cache.clear()
         self._refresh_table(table)
 
     def _mutate_table(
@@ -2462,6 +2470,7 @@ class MainWindow(QMainWindow):
             self._restore_table(table, after)
 
         self.command_stack.record(label, undo, redo)
+        self._hash_cache.clear()
         self._mark_project_dirty()
         self._refresh_table(table)
         self._update_undo_actions()
@@ -2558,7 +2567,7 @@ class MainWindow(QMainWindow):
             table.recompute_formulas()
             table.modified = True
 
-        if self._mutate_table(table, "Column Manager", apply):
+        if self._mutate_table(table, "Column Manager", apply, operation="column_manager", journal_params={"changes": changes}):
             if lost["count"]:
                 self._log(f"Updated column definitions for {table.name}; {lost['count']} value(s) became missing")
             else:
@@ -2895,14 +2904,16 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         try:
-            result, lam = boxcox_column(table, column)
+            minimum = float(pd.to_numeric(table._source_frame()[column], errors="coerce").min())
+            shift = abs(minimum) + 1.0 if minimum <= 0 else 0.0
+            result, lam = boxcox_column(table, column, shift=shift)
         except Exception as exc:
             QMessageBox.critical(self, "Box-Cox Transform", str(exc))
             return
         self._add_table(
             result,
             operation="boxcox",
-            journal_params={"column": column, "shift": float(table.data[column].min()) if len(table) else None},
+            journal_params={"column": column, "shift": shift},
             source_tables=[table.name],
         )
         self._log(f"Box-Cox transform for {column}: lambda = {lam:.6g}")
@@ -3368,65 +3379,21 @@ class MainWindow(QMainWindow):
         start_col = index.column() if index.isValid() else 0
 
         def apply() -> None:
-            existing = list(table.columns)
-            row_count = start_row + len(frame)
-            table.ensure_rows(row_count)
-            row_count = len(table.data)
-            headers: list[str] = []
-            used_names = set(existing)
-            next_column = len(existing) + 1
-            for offset in range(len(frame.columns)):
-                position = start_col + offset
-                if use_names:
-                    name = str(frame.columns[offset]).strip() or f"Column {position + 1}"
-                elif position < len(existing):
-                    name = existing[position]
-                else:
-                    while f"Column {next_column}" in used_names:
-                        next_column += 1
-                    name = f"Column {next_column}"
-                    next_column += 1
-                used_names.add(name)
-                headers.append(name)
-            if use_names:
-                outside = {name for position, name in enumerate(headers) if start_col + position >= len(existing)}
-                for name in outside:
-                    if name in existing:
-                        raise ValueError(f"Column {name!r} already exists outside the paste range.")
-                for position, name in enumerate(headers):
-                    target = start_col + position
-                    if target < len(existing) and existing[target] != name:
-                        table.rename_column(existing[target], name)
-            for offset, name in enumerate(headers):
-                position = start_col + offset
-                values = [np.nan] * row_count
-                original = None
-                if position < len(table.columns):
-                    original = table.data[table.columns[position]].tolist()
-                    values = list(original)
-                for row in range(len(frame)):
-                    value = frame.iat[row, offset]
-                    values[start_row + row] = None if pd.isna(value) else value
-                series = pd.Series(values, index=table.data.index)
-                if position >= len(table.columns):
-                    numeric = pd.to_numeric(series, errors="coerce")
-                    if numeric.notna().sum() == series.notna().sum():
-                        series = numeric
-                elif pd.api.types.is_numeric_dtype(table.data[table.columns[position]].dtype):
-                    series = pd.to_numeric(series, errors="coerce")
-                if use_names or position >= len(table.columns):
-                    if position < len(table.columns):
-                        table.replace_column(table.columns[position], series)
-                    else:
-                        table.insert_column(name, series, position=position)
-                else:
-                    updates = []
-                    for row in range(len(frame)):
-                        value = frame.iat[row, offset]
-                        updates.append((table.data.index[start_row + row], name, "" if pd.isna(value) else value))
-                    table.set_cells(updates)
+            paste_frame(table, frame, start_row, start_col, use_names)
 
-        if self._mutate_table(table, "Paste data", apply):
+        if self._mutate_table(
+            table,
+            "Paste data",
+            apply,
+            operation="paste",
+            journal_params={
+                "records": frame.to_dict(orient="records"),
+                "columns": [str(column) for column in frame.columns],
+                "start_row": start_row,
+                "start_col": start_col,
+                "use_names": use_names,
+            },
+        ):
             self._log(f"Pasted {len(frame)} row(s) into {table.name}")
 
     def _find_replace(self) -> None:
@@ -3737,6 +3704,7 @@ class MainWindow(QMainWindow):
             apply(new)
 
         self.command_stack.record(f"Edit {column}", undo, redo)
+        self._hash_cache.clear()
         self._mark_project_dirty()
         self._refresh_plot_page(table)
         self._update_undo_actions()
@@ -3764,7 +3732,13 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Assign Blocks", str(exc))
             return
-        self._add_table(blocked)
+        self._add_table(
+            blocked,
+            operation="assign_blocks",
+            journal_params={"count": count},
+            source_tables=[table.name],
+            journal_title=f"Assign {count} blocks to {table.name}",
+        )
 
     def _fold_over_design(self) -> None:
         table = self._require_table()

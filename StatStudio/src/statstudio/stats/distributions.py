@@ -30,7 +30,7 @@ DISTRIBUTIONS = {
 }
 
 SCIPY_ALIASES = {"loglogistic": "fisk"}
-POSITIVE = {"lognorm", "gamma", "weibull_min", "loglogistic", "loggamma", "invgauss", "genpareto", "rayleigh", "johnsonsb"}
+POSITIVE = {"lognorm", "gamma", "weibull_min", "loglogistic", "invgauss", "genpareto", "rayleigh", "johnsonsb"}
 UNIT_INTERVAL = {"beta", "johnsonsb"}
 
 

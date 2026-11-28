@@ -803,7 +803,7 @@
         "Open File > Open Sample Data > Manufacturing.",
         "Choose Tools > Python Console.",
         "Run table = sdk.dataset(\"Manufacturing\") and print(table.analysis_df().head()).",
-        "Run result = stats.hypothesis.two_sample_t_test(table.analysis_df(), \"Strength\", \"Machine\"), print(result.summary), and then sdk.show(result).",
+        "Run result = stats.hypothesis.two_sample_t_test(table.analysis_df(), \"Strength\", \"Machine\") and print(result.summary). Use sdk.show(result) only in the desktop console.",
         "Open Tools > Scripts, click New, name the script compare_groups.py, and paste the same code.",
         "Click Save, then Run; review the Console output and confirm that table changes are reconciled.",
         "Use Copy Python in an analysis report to get a reproducible starting point.",
@@ -812,7 +812,7 @@
       "field_notes": [
         {
           "field": "sdk.dataset(name)",
-          "guidance": "Returns a copy of a project table. Use table.analysis_df() for the analysis frame with exclusions applied."
+          "guidance": "Returns the live project table by exact name. Use table.analysis_df() for the analysis frame with exclusions applied."
         },
         {
           "field": "stats namespace",
@@ -908,7 +908,7 @@
         "Choose Analysis: Kaplan-Meier, Log-rank, or Cox Regression.",
         "For Log-rank, choose the Group column; for Cox, check the predictor columns.",
         "Click OK and review the survival table, median survival, group test, and survival curve.",
-        "Check the proportional-hazards and concordance output for Cox models, then save the report."
+        "Check the proportional-hazards output for Cox models, then save the report."
       ],
       "field_notes": [
         {
@@ -935,7 +935,7 @@
       "expected": [
         "Kaplan-Meier produces a survival table with time, at-risk count, events, survival, and confidence limits.",
         "Log-rank produces a group comparison with chi-square, df, and p-value.",
-        "Cox regression produces coefficients, hazard ratios, confidence intervals, p-values, concordance, and proportional-hazards diagnostics.",
+        "Cox regression produces coefficients, hazard ratios, confidence intervals, p-values, and proportional-hazards diagnostics.",
         "Survival curves and at-risk tables appear in the report."
       ],
       "troubleshooting": [
@@ -976,7 +976,7 @@
       "limitations": [
         "Survival routines are hand-rolled and should be cross-checked against a validated package for publication-critical work."
       ],
-      "scripting": "result = stats.survival.kaplan_meier(table.analysis_df(), \"Time\", \"Event\")\nprint(result.summary)",
+      "scripting": "result = stats.survival.kaplan_meier(sdk.dataset(\"Survival\").analysis_df(), \"Time\", \"Event\", \"Group\")\nprint(result.summary)",
       "see_also": [
         "survival",
         "competing-risks",
@@ -2143,7 +2143,7 @@
         "date",
         "function"
       ],
-      "scripting": "t = sdk.dataset(\"Manufacturing\")\nt[\"LogTime\"] = np.log(t.data[\"Time\"])\nprint(t.data.head())",
+      "scripting": "t = sdk.dataset(\"Manufacturing\")\nt.add_column(\"LogTemperature\", np.log(t.analysis_df()[\"Temperature\"]))\nprint(t.data.head())",
       "see_also": [
         "formula-reference",
         "table-editing"
@@ -4021,7 +4021,7 @@
         "weight",
         "frequency"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.descriptive.describe(df, [\"Time\", \"Temperature\"], group=\"Line\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.descriptive.describe(df, [\"Strength\", \"Temperature\"], group=\"Machine\")",
       "see_also": [
         "frequency",
         "grouped-summary",
@@ -4120,7 +4120,7 @@
         "category",
         "tabulate"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.descriptive.frequency_table(df, \"Line\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.descriptive.frequency_table(df, \"Machine\")",
       "see_also": [
         "descriptive-statistics",
         "contingency"
@@ -4218,7 +4218,7 @@
         "sum by group",
         "summary"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.descriptive.grouped_summary(df, \"Time\", \"Line\", \"mean\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.descriptive.grouped_summary(df, \"Strength\", \"Machine\", \"mean\")",
       "see_also": [
         "descriptive-statistics",
         "anova"
@@ -4317,7 +4317,7 @@
         "parameters",
         "goodness of fit"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.distributions.fit_distribution(df, \"Time\", \"normal\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.distributions.fit_distribution(df, \"Strength\", \"normal\")",
       "see_also": [
         "distribution-identification",
         "normality",
@@ -4427,7 +4427,7 @@
         "candidate distributions",
         "fit ranking"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.distributions.distribution_id(df, \"Time\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.distributions.distribution_id(df, \"Strength\")",
       "see_also": [
         "distribution-fit",
         "distribution-summary",
@@ -4530,7 +4530,7 @@
         "kurtosis",
         "tails"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.distributions.distribution_summary(df, [\"Time\", \"Temperature\"])",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.distributions.distribution_summary(df, [\"Strength\", \"Temperature\"])",
       "see_also": [
         "distribution-fit",
         "descriptive-statistics"
@@ -4634,7 +4634,7 @@
         "population interval",
         "specification"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.tolerance.tolerance_interval(df, \"Time\", coverage=0.95, confidence=0.95)",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.tolerance.tolerance_interval(df, \"Strength\", coverage=0.95, confidence=0.95)",
       "see_also": [
         "normality",
         "quality-spc",
@@ -4746,7 +4746,7 @@
         "gaussian",
         "p value"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.normality_test(df, \"Time\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.normality_test(df, \"Strength\")",
       "see_also": [
         "distribution-fit",
         "regression",
@@ -4854,7 +4854,7 @@
         "heatmap",
         "association"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.correlation.correlation_matrix(df, [\"Time\", \"Temperature\"], method=\"pearson\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.correlation.correlation_matrix(df, [\"Strength\", \"Temperature\"], method=\"pearson\")",
       "see_also": [
         "regression",
         "multivariate",
@@ -4952,7 +4952,7 @@
       "capabilities": [
         "One-sample, independent two-sample, and paired t tests.",
         "Equal-variance and Welch-style options where offered.",
-        "Reports estimates, confidence intervals, test statistics, and p-values."
+        "Reports estimates, test statistics, and p-values."
       ],
       "limitations": [
         "Observations should be independent and reasonably modeled by the chosen distribution.",
@@ -4968,7 +4968,7 @@
         "welch",
         "hypothesized mean"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.two_sample_t_test(df, \"Time\", \"Line\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.two_sample_t_test(df, \"Strength\", \"Machine\")",
       "see_also": [
         "anova",
         "nonparametric-tests",
@@ -5096,7 +5096,7 @@
         "tukey",
         "grouping letters"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.anova_oneway(df, \"Time\", \"Line\", tukey_letters=True, alpha=0.05)",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.anova_oneway(df, \"Strength\", \"Machine\", tukey_letters=True, alpha=0.05)",
       "see_also": [
         "posthoc",
         "two-way-anova",
@@ -5216,7 +5216,7 @@
         "subject",
         "anova"
       ],
-      "scripting": "df = sdk.dataset(\"Study\").analysis_df()\nresult = stats.hypothesis.repeated_measures_anova(df, \"Score\", \"Subject\", [\"Condition\"])",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.repeated_measures_anova(df, \"Pressure\", \"Batch\", [\"Machine\"])",
       "see_also": [
         "anova",
         "two-way-anova",
@@ -5314,7 +5314,7 @@
         "factors",
         "main effects"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.two_way_anova(df, \"Time\", \"Line\", \"Shift\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.two_way_anova(df, \"Strength\", \"Machine\", \"Operator\")",
       "see_also": [
         "anova",
         "posthoc",
@@ -5430,7 +5430,7 @@
         "pairwise",
         "multiple comparisons"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.posthoc_test(df, \"Time\", \"Line\", method=\"tukey\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.posthoc_test(df, \"Strength\", \"Machine\", method=\"tukey\")",
       "see_also": [
         "anova",
         "two-way-anova"
@@ -5544,7 +5544,7 @@
         "multiple linear regression",
         "regression submenu"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.regression.linear_regression(df, \"Time\", [\"Temperature\", \"Pressure\"])",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.regression.linear_regression(df, \"Strength\", [\"Temperature\", \"Pressure\"])",
       "see_also": [
         "fit-y-by-x",
         "regression"
@@ -5665,7 +5665,7 @@
         "bivariate",
         "response predictor"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.fit_y_by_x(df, \"Time\", \"Temperature\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.fit_y_by_x(df, \"Strength\", \"Temperature\")",
       "see_also": [
         "linear-regression",
         "regression",
@@ -5776,7 +5776,7 @@
         "nonparametric",
         "rank"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.mann_whitney_test(df, \"Time\", \"Line\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.mann_whitney_test(df, \"Strength\", \"Machine\")",
       "see_also": [
         "t-test",
         "anova",
@@ -5901,7 +5901,7 @@
         "bioequivalence",
         "noninferiority"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.equivalence_test(df, \"Time\", \"Line\", margin=0.5)",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.equivalence_test(df, \"Strength\", \"Machine\", margin=0.5)",
       "see_also": [
         "t-test",
         "power-sample-size"
@@ -6010,7 +6010,7 @@
         "chi square",
         "two categories"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.contingency_table(df, \"Line\", \"Shift\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.contingency_table(df, \"Machine\", \"Operator\")",
       "see_also": [
         "chi-square",
         "proportion",
@@ -6126,7 +6126,7 @@
         "goodness of fit",
         "categorical"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.chi_square_test(df, \"Line\", \"Shift\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.chi_square_test(df, \"Machine\", \"Operator\")",
       "see_also": [
         "contingency",
         "proportion"
@@ -6216,7 +6216,7 @@
         "NumPy \u2014 counts"
       ],
       "capabilities": [
-        "One-sample proportion tests with confidence intervals.",
+        "One-sample proportion tests.",
         "Useful for defect rates, pass rates, and survey proportions."
       ],
       "limitations": [
@@ -6232,7 +6232,7 @@
         "defect rate",
         "pass rate"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.proportion_test(df, \"Passed\", success=\"yes\", p0=0.95)",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.hypothesis.proportion_test(df, \"Machine\", success=\"M1\", null_proportion=1/3)",
       "see_also": [
         "contingency",
         "quality-spc",
@@ -6367,7 +6367,7 @@
         "hc3",
         "odds ratio"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.regression.linear_regression(df, \"Time\", [\"Temperature\", \"Pressure\"])",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.regression.linear_regression(df, \"Strength\", [\"Temperature\", \"Pressure\"])",
       "see_also": [
         "linear-regression",
         "fit-y-by-x",
@@ -6508,7 +6508,7 @@
         "roc",
         "confusion"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.predictive.random_forest(df, \"Passed\", [\"Temperature\", \"Pressure\"])",
+      "scripting": "df = sdk.dataset(\"Predictive\").analysis_df()\nresult = stats.predictive.random_forest(df, \"Churn\", [\"Age\", \"Income\", \"Tenure\"])",
       "see_also": [
         "regression",
         "multivariate",
@@ -6649,7 +6649,7 @@
         "biplot",
         "scree"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.multivariate.pca(df, [\"Temperature\", \"Pressure\", \"Time\"], n_components=2)",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.multivariate.pca(df, [\"Temperature\", \"Pressure\", \"Speed\"], n_components=2)",
       "see_also": [
         "correlation",
         "predictive-modeling",
@@ -6938,7 +6938,7 @@
         "decomposition",
         "seasonal"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.timeseries.time_series_summary(df, \"Time\")",
+      "scripting": "df = sdk.dataset(\"Time Series\").analysis_df()\nresult = stats.timeseries.time_series_summary(df, \"Sales\", period=7)",
       "see_also": [
         "forecast",
         "stl",
@@ -7067,7 +7067,7 @@
         "seasonal naive",
         "horizon"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.timeseries.forecast(df, \"Time\", horizon=12)",
+      "scripting": "df = sdk.dataset(\"Time Series\").analysis_df()\nresult = stats.timeseries.forecast(df, \"Sales\", period=7, horizon=14)",
       "see_also": [
         "time-series",
         "statistical-limitations"
@@ -7192,7 +7192,7 @@
         "remainder",
         "seasonal period"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.timeseries.stl_decomposition(df, \"Time\", period=12)",
+      "scripting": "df = sdk.dataset(\"Time Series\").analysis_df()\nresult = stats.timeseries.stl_decomposition(df, \"Sales\", period=7)",
       "see_also": [
         "time-series",
         "forecast"
@@ -7303,7 +7303,7 @@
         "censor",
         "time to event"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.survival.kaplan_meier(df, \"Time\", \"Event\")",
+      "scripting": "df = sdk.dataset(\"Survival\").analysis_df()\nresult = stats.survival.kaplan_meier(df, \"Time\", \"Event\", \"Group\")",
       "see_also": [
         "competing-risks",
         "reliability",
@@ -7427,7 +7427,7 @@
         "event type",
         "censor"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.survival.cumulative_incidence(df, \"Time\", \"EventType\")",
+      "scripting": "df = sdk.dataset(\"Survival\").analysis_df()\nresult = stats.survival.cumulative_incidence(df, \"Time\", \"Event\", event_value=1)",
       "see_also": [
         "survival",
         "statistical-limitations"
@@ -7540,7 +7540,7 @@
         "probability plot",
         "life data"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.survival.weibull_aft(df, \"Time\", \"Event\")",
+      "scripting": "df = sdk.dataset(\"Survival\").analysis_df()\nresult = stats.survival.weibull_aft(df, \"Time\", \"Event\", [\"Group\"])",
       "see_also": [
         "survival",
         "zero-failure-reliability",
@@ -7779,7 +7779,7 @@
         "individuals",
         "moving range"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.quality.capability(df, \"Time\", lsl=0, usl=20)",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.quality.capability(df, \"Strength\", lsl=30, usl=55)",
       "see_also": [
         "measurement-systems",
         "process-screening",
@@ -7918,7 +7918,7 @@
         "operator",
         "part"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.quality.gage_rr(df, \"Measurement\", \"Part\", \"Operator\", design=\"crossed\")",
+      "scripting": "df = sdk.dataset(\"Gage R&R\").analysis_df()\nresult = stats.quality.gage_rr(df, \"Measurement\", \"Part\", \"Operator\", design=\"crossed\")",
       "see_also": [
         "quality-spc",
         "statistical-limitations"
@@ -8009,7 +8009,7 @@
       "id": "process-screening",
       "title": "Process screening",
       "category": "Analyze",
-      "summary": "Screen many measurement columns for stability and capability using shared or column-specific specification limits.",
+      "summary": "Screen many measurement columns for stability and capability using common specification limits.",
       "menu_path": "Analyze > Quality and SPC > Process Screening",
       "steps": [
         "Select the data table.",
@@ -8043,7 +8043,7 @@
         "stability",
         "specification"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.quality.process_screening(df, [\"Time\", \"Temperature\"])",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.quality.process_screening(df, [\"Temperature\", \"Pressure\"])",
       "see_also": [
         "quality-spc",
         "distribution-fit"
@@ -8151,7 +8151,7 @@
         "equivalence",
         "variance"
       ],
-      "scripting": "result = stats.power.power_t_test(effect_size=0.5, alpha=0.05, power=0.8)",
+      "scripting": "result = stats.power.sample_size_t_test(effect_size=0.5, alpha=0.05, power=0.8)",
       "see_also": [
         "t-test",
         "anova",
@@ -8572,7 +8572,7 @@
     "simplex",
     "components"
   ],
-      "scripting": "from statstudio.stats import doe\nfactors = [doe.Factor(name=\"Temperature\", low=10, high=20), doe.Factor(name=\"Pressure\", low=1, high=2)]\ntable = doe.central_composite(factors, alpha=\"rotatable\")",
+      "scripting": "from statstudio.stats import doe\nfactors = [doe.Factor(name=\"Temperature\", low=10, high=20), doe.Factor(name=\"Pressure\", low=1, high=2)]\ntable = doe.central_composite(factors, alpha=None)",
       "see_also": [
         "factorial-designs",
         "analyze-design",
@@ -9324,7 +9324,7 @@
         "doe",
         "optimization"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.bayesian_optimization.bayesian_optimize(df, \"Time\", [\"Temperature\", \"Pressure\"], goal=\"maximize\")",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.bayesian_optimization.bayesian_optimize(df, \"Strength\", [\"Temperature\", \"Pressure\"], goal=\"maximize\")",
       "see_also": [
         "prediction-profiler",
         "response-simulation",
@@ -9450,7 +9450,7 @@
         "augment",
         "doe modifications"
       ],
-      "scripting": "table = stats.doe.add_axial_points(table, alpha=\"rotatable\")",
+      "scripting": "table = stats.doe.add_axial_points(table, alpha=2.0)",
       "see_also": [
         "design-diagnostics",
         "response-surface-designs"
@@ -9564,7 +9564,7 @@
         "axis",
         "plot"
       ],
-      "scripting": "result = stats.plots.build_figure(PlotSpec(kind=\"scatter\", params={\"x\":\"Time\", \"y\":\"Temperature\"}))",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").plot_df()\nresult = plots.build_figure(PlotSpec(kind=\"scatter\", params={\"x\":\"Strength\", \"y\":\"Temperature\"}, data=df))",
       "see_also": [
         "basic-plots",
         "xy-plots",
@@ -10201,7 +10201,7 @@
         "plot page",
         "interactive"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").plot_df()\nfigure = plots.build_figure(PlotSpec(kind=\"scatter\", params={\"x\":\"Time\",\"y\":\"Temperature\"}, data=df))",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").plot_df()\nfigure = plots.build_figure(PlotSpec(kind=\"scatter\", params={\"x\":\"Strength\",\"y\":\"Temperature\"}, data=df))",
       "see_also": [
         "row-states",
         "reports",
@@ -10785,7 +10785,7 @@
         "Install extra packages with install-python-packages",
         "Review journal for recorded operations"
       ],
-      "example": "Run print(sdk.datasets()), then t = sdk.dataset(\"Manufacturing\") and stats.descriptive.describe(t.analysis_df(), [\"Time\"], group=\"Line\")."
+      "example": "Run print(sdk.datasets()), then t = sdk.dataset(\"Manufacturing\") and stats.descriptive.describe(t.analysis_df(), [\"Strength\", \"Temperature\"], group=\"Machine\")."
     },
     {
       "id": "scripts-panel",
@@ -10952,7 +10952,7 @@
         "data",
         "scripting"
       ],
-      "scripting": "t = sdk.dataset(\"Manufacturing\")\ndf = t.analysis_df()\nresult = stats.regression.linear_regression(df, \"Time\", [\"Temperature\"])\nprint(result.summary)\nsdk.show(result)",
+      "scripting": "t = sdk.dataset(\"Manufacturing\")\ndf = t.analysis_df()\nresult = stats.regression.linear_regression(df, \"Strength\", [\"Temperature\", \"Pressure\"])\nprint(result.summary)\nsdk.show(result)",
       "see_also": [
         "python-console",
         "headless-cli",
@@ -11036,7 +11036,7 @@
         "Run headlessly with headless-cli",
         "Package reusable analyses as plugins"
       ],
-      "example": "Run t = sdk.dataset(\"Manufacturing\"); df = t.analysis_df(); stats.regression.linear_regression(df, \"Time\", [\"Temperature\"]) and compare it with the generated Multi Linear report code."
+      "example": "Run t = sdk.dataset(\"Manufacturing\"); df = t.analysis_df(); stats.regression.linear_regression(df, \"Strength\", [\"Temperature\", \"Pressure\"]) and compare it with the generated Multi Linear report code."
     },
     {
       "id": "journal",

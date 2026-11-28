@@ -48,7 +48,7 @@ def export_table(
     visible_columns = [column for column in table.columns if column not in table.hidden_columns]
     frame = frame.loc[:, visible_columns]
     if suffix in {".csv", ".tsv", ".txt"}:
-        separator = "\t" if suffix == ".tsv" else ","
+        separator = "," if suffix == ".csv" else "\t"
 
         def write(target: Path) -> None:
             frame.to_csv(target, index=False, sep=separator)
@@ -79,7 +79,7 @@ def export_dataframe(frame: pd.DataFrame, path: str | Path) -> Path:
     if suffix in {".csv", ".tsv", ".txt"}:
 
         def write(target: Path) -> None:
-            frame.to_csv(target, index=False, sep="\t" if suffix == ".tsv" else ",")
+            frame.to_csv(target, index=False, sep="," if suffix == ".csv" else "\t")
 
     elif suffix in {".xlsx", ".xlsm"}:
 

@@ -20,3 +20,7 @@ print(result.summary)
 
 decomposition = stats.timeseries.decomposition(table.analysis_df(), "Sales", period=7)
 print(decomposition.summary)
+
+forecast = stats.timeseries.forecast(table.analysis_df(), "Sales", method="auto", period=7, horizon=14)
+print(forecast.summary)
+print(forecast.tables[0].frame.tail() if forecast.tables else "")

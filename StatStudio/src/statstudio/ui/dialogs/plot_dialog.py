@@ -390,7 +390,7 @@ class PlotDialog(BaseDialog):
             return
         element = {"kind": self._editor_kind(), "roles": roles, "options": {}}
         try:
-            plots, _notes = self._plots_for_element(element)
+            plots, _notes, _replay = self._plots_for_element(element)
         except Exception as exc:
             self._show_preview_error(str(exc))
             return
@@ -689,7 +689,7 @@ class PlotDialog(BaseDialog):
             facet_levels = levels[:12]
             if len(levels) > 12:
                 notes.append(f"Facet levels truncated to the first 12 of {len(levels)}.")
-        entries: list[tuple[dict, pd.DataFrame, str]] = []
+        entries: list[dict] = []
         for job_params, suffix, job_data in jobs:
             if facet_levels and facet in job_data.columns:
                 for level in facet_levels:
@@ -700,23 +700,53 @@ class PlotDialog(BaseDialog):
                         chunk = job_data[job_data[facet] == level]
                         level_label = level
                     entries.append(
-                        (dict(job_params), chunk, f"{kind.title()}{suffix} \u2014 {facet} = {level_label}")
+                        {
+                            "params": dict(job_params),
+                            "data": chunk,
+                            "title": f"{kind.title()}{suffix} \u2014 {facet} = {level_label}",
+                            "facet": facet,
+                            "facet_value": level,
+                            "replay_data": None,
+                        }
                     )
             else:
-                entries.append((dict(job_params), job_data, f"{kind.title()}{suffix}"))
+                entries.append(
+                    {
+                        "params": dict(job_params),
+                        "data": job_data,
+                        "title": f"{kind.title()}{suffix}",
+                        "facet": None,
+                        "facet_value": None,
+                        "replay_data": job_data if job_data is not data else None,
+                    }
+                )
 
         plots = [
             PlotSpec(
                 kind=kind,
-                params=job_params,
-                title=job_title,
-                data=chunk,
-                row_ids=list(chunk.index),
-                row_styles=self._row_styles(chunk.index),
+                params=dict(entry["params"]),
+                title=entry["title"],
+                data=entry["data"],
+                row_ids=list(entry["data"].index),
+                row_styles=self._row_styles(entry["data"].index),
             )
-            for job_params, chunk, job_title in entries
+            for entry in entries
         ]
-        return plots, notes
+        replay: list[dict] = []
+        for entry in entries:
+            item = {
+                "kind": kind,
+                "params": dict(entry["params"]),
+                "title": entry["title"],
+            }
+            if entry["facet"] is not None:
+                item["facet"] = entry["facet"]
+                item["facet_value"] = entry["facet_value"]
+            if entry["replay_data"] is not None:
+                item["columns"] = [str(column) for column in entry["replay_data"].columns]
+                item["data"] = entry["replay_data"].to_dict(orient="records")
+            replay.append(item)
+        return plots, notes, replay
 
     def compute(self) -> AnalysisResult:
         element = {
@@ -726,12 +756,13 @@ class PlotDialog(BaseDialog):
         }
         if not any((element["roles"] or {}).values()):
             raise ValueError("Choose columns for at least one graph role.")
-        plots, notes = self._plots_for_element(element)
+        plots, notes, replay = self._plots_for_element(element)
         if not plots:
             raise ValueError("No plot could be built from the selected columns.")
         if len(plots) > 12:
             notes.append(f"Plot count truncated to the first 12 of {len(plots)}.")
             plots = plots[:12]
+            replay = replay[:12]
         first = plots[0]
         roles = element["roles"]
         result_params = dict(first.params)
@@ -747,6 +778,8 @@ class PlotDialog(BaseDialog):
         if first.kind in {"correlation_heatmap", "pairplot", "parallel_coordinates"}:
             result_params["columns"] = list(roles.get("columns") or [])
         result_params["title"] = ""
+        if replay:
+            result_params["_replay_plots"] = replay
         result = AnalysisResult(
             title="Graph",
             analysis_type="plot",

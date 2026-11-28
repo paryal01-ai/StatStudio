@@ -261,7 +261,7 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
         common = dict(C=params.get("c", 1.0), gamma=params.get("gamma", "scale"), random_state=params.get("seed", 42))
         if classification:
             return SVC(**common, probability=True)
-        return SVR(**common)
+        return SVR(C=common["C"], gamma=common["gamma"])
     if kind == "naive_bayes":
         if not classification:
             raise ValueError("Naive Bayes is available for classification responses only.")

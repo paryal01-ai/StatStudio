@@ -89,9 +89,13 @@ def append_tables(tables: Sequence[DataTable], name: str, existing_names: Sequen
     if len(tables) < 2:
         raise JoinError("Choose at least two tables to append.")
     frames = []
+    source_column = "__source_table__"
+    original_columns = {str(column) for table in tables for column in table.analysis_df(include_excluded=True).columns}
+    while source_column in original_columns:
+        source_column = f"_{source_column}"
     for table in tables:
         frame = table.analysis_df(include_excluded=True).reset_index(drop=True)
-        frame["__source_table__"] = table.name
+        frame[source_column] = table.name
         frames.append(frame)
     all_columns: list[str] = []
     for frame in frames:
@@ -100,7 +104,7 @@ def append_tables(tables: Sequence[DataTable], name: str, existing_names: Sequen
                 all_columns.append(column)
     frames = [frame.reindex(columns=all_columns) for frame in frames]
     result = pd.concat(frames, ignore_index=True, sort=False)
-    result = result.drop(columns=["__source_table__"], errors="ignore")
+    result = result.drop(columns=[source_column], errors="ignore")
     base = ensure_unique_name(name, existing_names)
     return DataTable(result, name=base, source=f"Append {', '.join(t.name for t in tables)}")
 

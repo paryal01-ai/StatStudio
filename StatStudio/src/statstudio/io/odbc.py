@@ -41,9 +41,30 @@ def _odbc_value(value: str) -> str:
     return text
 
 
+def _split_odbc_extra(extra: str) -> list[str]:
+    """Split ODBC key/value pairs on semicolons outside braced values."""
+    text = str(extra or "").replace("\r", ";").replace("\n", ";")
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if character == "{":
+            depth += 1
+        elif character == "}" and depth:
+            depth -= 1
+        elif character == ";" and depth == 0:
+            parts.append(text[start:index])
+            start = index + 1
+        index += 1
+    parts.append(text[start:])
+    return parts
+
+
 def _scrub_extra(extra: str) -> str:
     parts = []
-    for part in str(extra or "").replace("\r", ";").replace("\n", ";").split(";"):
+    for part in _split_odbc_extra(extra):
         if not part.strip():
             continue
         key = part.split("=", 1)[0].strip().lower()
@@ -114,7 +135,9 @@ class OdbcProfile:
             if self.password:
                 parts.append(f"PWD={_odbc_value(self.password)}")
         if self.extra:
-            parts.append(self.extra)
+            cleaned = _scrub_extra(self.extra)
+            if cleaned:
+                parts.append(cleaned)
         return ";".join(parts) + ";"
 
     def to_dict(self) -> dict[str, Any]:

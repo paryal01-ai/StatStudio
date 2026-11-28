@@ -57,7 +57,7 @@ def control_chart(
             raise ValueError("X-bar/R charts require subgroup sizes between 2 and 25.")
         xbarbar = float((means * sizes).sum() / sizes.sum())
         rbar = float(ranges.mean())
-        a2 = sizes.map(_A2)
+        sigma_within = float((ranges / sizes.map(_D2)).dropna().mean())
         table = pd.DataFrame(
             {
                 "Subgroup": means.index.astype(str),
@@ -65,8 +65,8 @@ def control_chart(
                 "Range": ranges.to_numpy(),
                 "N": sizes.to_numpy(),
                 "Xbar Center": xbarbar,
-                "Xbar UCL": xbarbar + a2.to_numpy() * rbar,
-                "Xbar LCL": xbarbar - a2.to_numpy() * rbar,
+                "Xbar UCL": xbarbar + 3 * sigma_within / np.sqrt(sizes.to_numpy(dtype=float)),
+                "Xbar LCL": xbarbar - 3 * sigma_within / np.sqrt(sizes.to_numpy(dtype=float)),
                 "R Center": rbar,
                 "R UCL": (sizes.map(_D4) * rbar).to_numpy(),
                 "R LCL": (sizes.map(_D3) * rbar).to_numpy(),
@@ -129,11 +129,11 @@ def process_capability(
     cp = (usl - lsl) / (6 * std_within) if lsl is not None and usl is not None and std_within else np.nan
     cpu = (usl - mean) / (3 * std_within) if usl is not None and std_within else np.nan
     cpl = (mean - lsl) / (3 * std_within) if lsl is not None and std_within else np.nan
-    cpk = min(cpu, cpl) if not (np.isnan(cpu) or np.isnan(cpl)) else np.nan
+    cpk = min(cpu, cpl) if np.isfinite(cpu) and np.isfinite(cpl) else (cpu if np.isfinite(cpu) else (cpl if np.isfinite(cpl) else np.nan))
     pp = (usl - lsl) / (6 * std_overall) if lsl is not None and usl is not None and std_overall else np.nan
     ppu = (usl - mean) / (3 * std_overall) if usl is not None and std_overall else np.nan
     ppl = (mean - lsl) / (3 * std_overall) if lsl is not None and std_overall else np.nan
-    ppk = min(ppu, ppl) if not (np.isnan(ppu) or np.isnan(ppl)) else np.nan
+    ppk = min(ppu, ppl) if np.isfinite(ppu) and np.isfinite(ppl) else (ppu if np.isfinite(ppu) else (ppl if np.isfinite(ppl) else np.nan))
     if lsl is not None and usl is not None:
         observed = float(((values >= lsl) & (values <= usl)).mean())
     else:
@@ -166,12 +166,13 @@ def process_capability(
 def pareto_chart(df: pd.DataFrame, column: str, max_categories: int = 30) -> AnalysisResult:
     if column not in df.columns:
         raise KeyError(column)
-    counts = df[column].fillna("(missing)").astype(str).value_counts().head(max_categories)
+    all_counts = df[column].fillna("(missing)").astype(str).value_counts()
+    total = float(all_counts.sum())
+    counts = all_counts.head(max_categories)
     table = counts.rename_axis("Category").reset_index(name="Count")
-    total = counts.sum()
-    table["Percent"] = table["Count"] / total * 100
+    table["Percent"] = table["Count"] / total * 100 if total else np.nan
     table["Cumulative Percent"] = table["Percent"].cumsum()
-    result = AnalysisResult(title=f"Pareto Chart: {column}", analysis_type="pareto", params={"column": column})
+    result = AnalysisResult(title=f"Pareto Chart: {column}", analysis_type="pareto", params={"column": column, "max_categories": max_categories})
     result.add_table("Pareto Data", table)
     result.add_plot("pareto", {"category": "Category", "count": "Count", "cumulative": "Cumulative Percent"}, title=f"Pareto: {column}", data=table)
     result.summary = f"{len(table)} categories; the top category accounts for {table['Percent'].iloc[0]:.1f}%."
@@ -407,32 +408,44 @@ def spc_chart(
         result.summary = f"EWMA target {center:.4g}, lambda = {lam:.2f}, sigma = {sigma:.4g}."
         return result
     if chart in {"laney_p", "laney_u"}:
-        if sample_size is None:
-            raise ValueError("Laney charts require a sample size.")
         counts = frame[column].reset_index(drop=True).astype(float)
+        sizes = None
+        if sample_size_column and sample_size_column in frame.columns:
+            sizes = pd.to_numeric(frame[sample_size_column].reset_index(drop=True), errors="coerce")
+        if sizes is None:
+            if sample_size is None:
+                raise ValueError("Laney charts require a sample size or sample-size column.")
+            sizes = pd.Series(float(sample_size), index=counts.index)
+        sizes = pd.to_numeric(sizes.reset_index(drop=True), errors="coerce")
+        if sizes.isna().any() or (sizes <= 0).any():
+            raise ValueError("Sample-size values must be positive and non-missing.")
+        if not np.isfinite(counts.to_numpy(dtype=float)).all() or (counts < 0).any():
+            raise ValueError("Defect counts must be non-negative finite numbers.")
+        if chart == "laney_p" and (counts > sizes).any():
+            raise ValueError("Defect counts cannot exceed the sample size for a Laney P' chart.")
+        rates = counts / sizes
+        center = float(counts.sum() / sizes.sum()) if sizes.sum() else float("nan")
         if chart == "laney_p":
-            rates = counts / sample_size
-            center = float(counts.sum() / (sample_size * len(counts))) if len(counts) else float("nan")
-            base_sigma = math.sqrt(max(center * (1 - center), 0.0) / sample_size)
-            z_values = pd.Series((rates - center) / base_sigma, dtype=float) if base_sigma else pd.Series(np.zeros(len(rates)), dtype=float)
-            sigma_z = float(z_values.std(ddof=1)) if z_values.notna().sum() > 1 else 1.0
-            sigma_z = sigma_z if np.isfinite(sigma_z) and sigma_z > 0 else 1.0
-            ucl = center + 3 * base_sigma * sigma_z
-            lcl = np.maximum(0.0, center - 3 * base_sigma * sigma_z)
+            base_sigma = np.sqrt(np.maximum(center * (1 - center), 0.0) / sizes.to_numpy(dtype=float))
             label = "Proportion"
-            table = pd.DataFrame({"Observation": np.arange(1, len(rates) + 1), label: rates.to_numpy(), "Center": center, "UCL": ucl, "LCL": lcl})
         else:
-            units = sample_size
-            rates = counts / units
-            center = float(counts.sum() / (units * len(counts))) if len(counts) else float("nan")
-            base_sigma = math.sqrt(max(center, 0.0) / units)
-            z_values = pd.Series((rates - center) / base_sigma, dtype=float) if base_sigma else pd.Series(np.zeros(len(rates)), dtype=float)
-            sigma_z = float(z_values.std(ddof=1)) if z_values.notna().sum() > 1 else 1.0
-            sigma_z = sigma_z if np.isfinite(sigma_z) and sigma_z > 0 else 1.0
-            ucl = center + 3 * base_sigma * sigma_z
-            lcl = np.maximum(0.0, center - 3 * base_sigma * sigma_z)
+            base_sigma = np.sqrt(np.maximum(center, 0.0) / sizes.to_numpy(dtype=float))
             label = "Defects per Unit"
-            table = pd.DataFrame({"Observation": np.arange(1, len(rates) + 1), label: rates.to_numpy(), "Center": center, "UCL": ucl, "LCL": lcl})
+        z_values = pd.Series((rates.to_numpy(dtype=float) - center) / base_sigma, dtype=float)
+        finite_z = z_values.replace([np.inf, -np.inf], np.nan).dropna()
+        moving_z = finite_z.diff().abs().dropna()
+        sigma_z = float(moving_z.mean() / _D2[2]) if len(moving_z) else 1.0
+        sigma_z = sigma_z if np.isfinite(sigma_z) and sigma_z > 0 else 1.0
+        ucl = center + 3 * base_sigma * sigma_z
+        lcl = np.maximum(0.0, center - 3 * base_sigma * sigma_z)
+        table = pd.DataFrame({
+            "Observation": np.arange(1, len(rates) + 1),
+            "N": sizes.to_numpy(dtype=float),
+            label: rates.to_numpy(),
+            "Center": center,
+            "UCL": ucl,
+            "LCL": lcl,
+        })
         table["Status"] = _run_rules_arrays(table[label].to_numpy(dtype=float), table["Center"].to_numpy(dtype=float), table["UCL"].to_numpy(dtype=float), table["LCL"].to_numpy(dtype=float), rules=rules)
         result.add_table("Control Chart Data", table)
         laney_label = "P'" if chart == "laney_p" else "U'"
@@ -452,8 +465,8 @@ def spc_chart(
                 spread = groups.max() - groups.min()
                 spread_center = float(spread.dropna().mean())
                 sigma = float((spread / sizes.map(_D2)).dropna().mean())
-                x_ucl = center + sizes.map(_A2).to_numpy() * spread_center
-                x_lcl = center - sizes.map(_A2).to_numpy() * spread_center
+                x_ucl = center + 3 * sigma / np.sqrt(sizes.to_numpy(dtype=float))
+                x_lcl = center - 3 * sigma / np.sqrt(sizes.to_numpy(dtype=float))
                 second = {
                     "Range": spread.to_numpy(),
                     "R Center": spread_center,
@@ -464,8 +477,8 @@ def spc_chart(
                 spread = groups.std(ddof=1)
                 spread_center = float(spread.dropna().mean())
                 sigma = float((spread / sizes.map(_C4)).dropna().mean())
-                x_ucl = center + sizes.map(_A3).to_numpy() * spread_center
-                x_lcl = center - sizes.map(_A3).to_numpy() * spread_center
+                x_ucl = center + 3 * sigma / np.sqrt(sizes.to_numpy(dtype=float))
+                x_lcl = center - 3 * sigma / np.sqrt(sizes.to_numpy(dtype=float))
                 second = {
                     "Std Dev": spread.to_numpy(),
                     "S Center": spread_center,
@@ -567,6 +580,12 @@ def spc_chart(
         return result
     if chart in {"c", "u"}:
         counts = values_series
+        count_values = pd.to_numeric(counts, errors="coerce").to_numpy(dtype=float)
+        if not np.isfinite(count_values).all() or (count_values < 0).any():
+            raise ValueError("Defect counts must be non-negative finite numbers.")
+        if not np.allclose(count_values, np.round(count_values)):
+            raise ValueError("Defect counts must be whole numbers.")
+        counts = pd.Series(count_values, index=counts.index)
         if chart == "c":
             center = float(counts.mean())
             centers = np.full(len(counts), center)
@@ -574,8 +593,13 @@ def spc_chart(
             label = "Defects"
         else:
             if sizes is None:
-                sizes = pd.Series(float(sample_size or 1), index=counts.index)
-            rates = counts / sizes
+                if sample_size is None:
+                    raise ValueError("u charts require a sample size or sample-size column.")
+                sizes = pd.Series(float(sample_size), index=counts.index)
+            sizes = pd.to_numeric(sizes.reset_index(drop=True), errors="coerce")
+            if sizes.isna().any() or (sizes <= 0).any():
+                raise ValueError("Sample-size values must be positive and non-missing.")
+            rates = counts.reset_index(drop=True) / sizes
             center = float(counts.sum() / sizes.sum())
             centers = np.full(len(rates), center)
             sigmas = np.sqrt(center / sizes.to_numpy(dtype=float))
@@ -743,11 +767,11 @@ def capability(
     cp = ratio(work_usl - work_lsl, 6 * std_within) if work_lsl is not None and work_usl is not None else np.nan
     cpu = ratio(work_usl - mean, 3 * std_within) if work_usl is not None else np.nan
     cpl = ratio(mean - work_lsl, 3 * std_within) if work_lsl is not None else np.nan
-    cpk = min(cpu, cpl) if not (np.isnan(cpu) or np.isnan(cpl)) else np.nan
+    cpk = min(cpu, cpl) if np.isfinite(cpu) and np.isfinite(cpl) else (cpu if np.isfinite(cpu) else (cpl if np.isfinite(cpl) else np.nan))
     pp = ratio(work_usl - work_lsl, 6 * std_overall) if work_lsl is not None and work_usl is not None else np.nan
     ppu = ratio(work_usl - mean, 3 * std_overall) if work_usl is not None else np.nan
     ppl = ratio(mean - work_lsl, 3 * std_overall) if work_lsl is not None else np.nan
-    ppk = min(ppu, ppl) if not (np.isnan(ppu) or np.isnan(ppl)) else np.nan
+    ppk = min(ppu, ppl) if np.isfinite(ppu) and np.isfinite(ppl) else (ppu if np.isfinite(ppu) else (ppl if np.isfinite(ppl) else np.nan))
     cpm = np.nan
     if work_lsl is not None and work_usl is not None and work_target is not None and std_within:
         cpm = (work_usl - work_lsl) / (6 * math.sqrt(std_within**2 + (mean - work_target) ** 2))
@@ -1180,52 +1204,91 @@ def attribute_agreement(
     for column in (part, appraiser, rating):
         if column not in df.columns:
             raise KeyError(column)
-    frame = df.loc[:, [part, appraiser, rating]].dropna()
-    if frame[appraiser].nunique() < 2 or frame[part].nunique() < 2:
+    frame = df.loc[:, [part, appraiser, rating]].dropna().reset_index(drop=True)
+    appraisers = list(dict.fromkeys(frame[appraiser].astype(str)))
+    parts = list(dict.fromkeys(frame[part]))
+    if len(appraisers) < 2 or len(parts) < 2:
         raise ValueError("Attribute agreement requires at least two parts and two appraisers.")
-    pivot = frame.pivot_table(index=part, columns=appraiser, values=rating, aggfunc="first")
-    complete = pivot.dropna()
-    if complete.empty:
+    present = frame.groupby(part)[appraiser].nunique()
+    complete_parts = [value for value in parts if int(present.get(value, 0)) == len(appraisers)]
+    if not complete_parts:
         raise ValueError("No parts were rated by every appraiser.")
-    ratings = complete.to_numpy()
-    n_parts, n_appraisers = ratings.shape
-    labels = list(pd.unique(ratings.ravel()))
-    observed = 0.0
-    for row in ratings:
-        counts = np.array([np.sum(row == label) for label in labels], dtype=float)
-        observed += float((np.sum(counts**2) - n_appraisers) / (n_appraisers * (n_appraisers - 1))) if n_appraisers > 1 else 1.0
-    observed = observed / n_parts
-    expected = float(sum((np.sum(ratings == label) / (n_parts * n_appraisers)) ** 2 for label in labels))
+    complete = frame[frame[part].isin(complete_parts)].copy()
+
+    def agreement(values) -> float:
+        labels = pd.Series(list(values)).astype(str)
+        count = len(labels)
+        if count < 2:
+            return np.nan
+        frequencies = labels.value_counts()
+        matches = float((frequencies * (frequencies - 1)).sum())
+        return matches / (count * (count - 1))
+
+    part_agreements = [agreement(chunk[rating]) for _, chunk in complete.groupby(part, sort=False)]
+    observed = float(np.nanmean(part_agreements)) if part_agreements else np.nan
+    marginal = complete[rating].astype(str).value_counts(normalize=True)
+    expected = float((marginal**2).sum())
     kappa = (observed - expected) / (1 - expected) if expected < 1 else np.nan
+
     pair_rows = []
-    for first, second in itertools.combinations(range(n_appraisers), 2):
-        first_values = ratings[:, first]
-        second_values = ratings[:, second]
-        pair_observed = float(np.mean(first_values == second_values))
-        pair_expected = float(sum(
-            np.mean(first_values == label) * np.mean(second_values == label)
-            for label in labels
-        ))
+    for first, second in itertools.combinations(appraisers, 2):
+        pair_parts = []
+        for part_value in complete_parts:
+            first_values = complete[(complete[part] == part_value) & (complete[appraiser].astype(str) == first)][rating]
+            second_values = complete[(complete[part] == part_value) & (complete[appraiser].astype(str) == second)][rating]
+            if first_values.empty or second_values.empty:
+                continue
+            pair_parts.append(float(np.mean(first_values.to_numpy()[:, None] == second_values.to_numpy()[None, :])))
+        if not pair_parts:
+            continue
+        pair_observed = float(np.mean(pair_parts))
+        first_all = complete[complete[appraiser].astype(str) == first][rating].astype(str)
+        second_all = complete[complete[appraiser].astype(str) == second][rating].astype(str)
+        first_share = first_all.value_counts(normalize=True)
+        second_share = second_all.value_counts(normalize=True)
+        pair_expected = float(sum(first_share.get(label, 0.0) * second_share.get(label, 0.0) for label in set(first_share.index) | set(second_share.index)))
         pair_kappa = (pair_observed - pair_expected) / (1 - pair_expected) if pair_expected < 1 else np.nan
         pair_rows.append({
-            "Appraiser 1": complete.columns[first],
-            "Appraiser 2": complete.columns[second],
+            "Appraiser 1": first,
+            "Appraiser 2": second,
             "Agreement": pair_observed,
             "Kappa": pair_kappa,
+            "N Comparisons": len(pair_parts),
         })
+
+    within_rows = []
+    for appraiser_name in appraisers:
+        values = []
+        for part_value in complete_parts:
+            ratings = complete[(complete[part] == part_value) & (complete[appraiser].astype(str) == appraiser_name)][rating]
+            if len(ratings) >= 2:
+                values.append(agreement(ratings))
+        if values:
+            within_rows.append({
+                "Appraiser": appraiser_name,
+                "Within-Appraiser Agreement": float(np.nanmean(values)),
+                "Parts": len(values),
+            })
+
+    matrix = complete.copy()
+    matrix["Trial"] = matrix.groupby([part, appraiser], sort=False).cumcount() + 1
+    matrix = matrix[[part, appraiser, "Trial", rating]].rename(columns={part: "Part", appraiser: "Appraiser", rating: "Rating"})
     result = AnalysisResult(
         title="Attribute Agreement Analysis",
         analysis_type="attribute_agreement",
         params={"part": part, "appraiser": appraiser, "rating": rating},
     )
     result.add_table("Agreement Summary", pd.DataFrame([{
-        "Parts": n_parts,
-        "Appraisers": n_appraisers,
+        "Parts": len(complete_parts),
+        "Appraisers": len(appraisers),
         "Overall Agreement": observed,
         "Expected Agreement": expected,
         "Fleiss Kappa (approx.)": kappa,
+        "Ratings": len(complete),
     }]))
     result.add_table("Pairwise Agreement", pd.DataFrame(pair_rows))
-    result.add_table("Rating Matrix", complete.reset_index())
-    result.summary = f"Overall agreement {observed:.1%}; kappa {kappa:.3f} across {n_parts} parts and {n_appraisers} appraisers."
+    if within_rows:
+        result.add_table("Within-Appraiser Agreement", pd.DataFrame(within_rows))
+    result.add_table("Rating Matrix", matrix)
+    result.summary = f"Overall agreement {observed:.1%}; kappa {kappa:.3f} across {len(complete_parts)} parts, {len(appraisers)} appraisers, and {len(complete)} ratings."
     return result

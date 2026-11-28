@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from statstudio.core import scripting
 from statstudio.core.project import Project
 from statstudio.core.table import DataTable
-from statstudio.io.table_io import TABLE_SUFFIX
+from statstudio.io.table_io import TABLE_SUFFIX, save_table
 from statstudio.ui.console import PythonConsole
 from statstudio.ui.dialogs.window import IndependentDialog
 
@@ -248,6 +248,8 @@ class TableScriptsDialog(IndependentDialog):
             + "_tables = {table.name: table}\n\n"
         )
         try:
+            table_path = Path(path).with_suffix(TABLE_SUFFIX)
+            save_table(self.table, table_path)
             Path(path).write_text(prelude + scripting.linked_script_body(script), encoding="utf-8")
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import tempfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 import numpy as np
@@ -1469,6 +1470,70 @@ class ReportView(QWidget):
             QMessageBox.critical(self, "Export failed", str(exc))
 
 
+class _WordHTMLParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.blocks: list[tuple[str, object]] = []
+        self._table_depth = 0
+        self._rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+        self._paragraph: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag == "table":
+            if self._table_depth == 0:
+                self._rows = []
+            self._table_depth += 1
+        elif self._table_depth and tag == "tr":
+            self._row = []
+        elif self._table_depth and tag in {"td", "th"}:
+            self._cell = []
+        elif not self._table_depth and tag in {"p", "li", "h1", "h2", "h3", "h4", "h5", "h6"}:
+            self._paragraph = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "table" and self._table_depth:
+            self._table_depth -= 1
+            if self._table_depth == 0 and self._rows:
+                width = max(len(row) for row in self._rows)
+                rows = [row + [""] * (width - len(row)) for row in self._rows]
+                if len(rows) > 1:
+                    self.blocks.append(("table", pd.DataFrame(rows[1:], columns=rows[0])))
+                elif rows:
+                    self.blocks.append(("table", pd.DataFrame([], columns=rows[0])))
+        elif self._table_depth and tag == "tr" and self._row is not None:
+            if any(cell.strip() for cell in self._row):
+                self._rows.append(self._row)
+            self._row = None
+        elif self._table_depth and tag in {"td", "th"} and self._cell is not None:
+            if self._row is not None:
+                self._row.append(" ".join("".join(self._cell).split()))
+            self._cell = None
+        elif not self._table_depth and tag in {"p", "li", "h1", "h2", "h3", "h4", "h5", "h6"}:
+            if self._paragraph is not None:
+                text = " ".join("".join(self._paragraph).split())
+                if text:
+                    self.blocks.append(("paragraph", text))
+            self._paragraph = None
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is not None:
+            self._cell.append(data)
+        elif self._paragraph is not None:
+            self._paragraph.append(data)
+
+
+def _html_word_blocks(html_text: str) -> list[tuple[str, object]]:
+    parser = _WordHTMLParser()
+    try:
+        parser.feed(html_text or "")
+        parser.close()
+    except Exception:
+        return []
+    return parser.blocks
+
+
 class SavedReportView(QWidget):
     minimize_requested = Signal()
     maximize_requested = Signal()
@@ -1589,7 +1654,9 @@ class SavedReportView(QWidget):
             from statstudio.io.docx import write_docx
 
             images = self._embedded_pngs()
-            blocks: list[tuple[str, object]] = [("paragraph", "Saved StatStudio report.")]
+            blocks = _html_word_blocks(self.html_text)
+            if not blocks:
+                blocks = [("paragraph", "Saved StatStudio report.")]
             if images:
                 blocks.append(("heading", "Figures"))
             for data in images:

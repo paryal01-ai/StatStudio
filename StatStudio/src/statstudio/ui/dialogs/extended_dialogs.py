@@ -179,8 +179,15 @@ class PostHocDialog(BaseDialog):
         }
         if method:
             self.method_combo.setCurrentText(labels.get(str(method).lower(), str(method)))
+        control = params.get("control")
         super().apply_params(params)
         self._refresh_control_levels()
+        if control is not None:
+            index = self.control_combo.findData(str(control))
+            if index < 0:
+                index = self.control_combo.findText(str(control))
+            if index >= 0:
+                self.control_combo.setCurrentIndex(index)
 
     def _refresh_control_levels(self) -> None:
         factor = combo_value(self.factor_combo)
@@ -309,6 +316,8 @@ class PredictiveDialog(BaseDialog):
             "max_depth": self.depth_spin,
             "rf_trees": self.trees_spin,
             "rf_min_leaf": self.leaf_spin,
+            "min_leaf": self.leaf_spin,
+            "leaf": self.leaf_spin,
             "rounds": self.rounds_spin,
             "learning_rate": self.lr_spin,
             "hidden": self.hidden_spin,

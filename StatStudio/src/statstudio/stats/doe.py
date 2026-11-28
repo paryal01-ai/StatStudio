@@ -456,10 +456,12 @@ def _coded_frame(table: DataTable, factors: Sequence[Factor], response: str) -> 
     if response not in frame.columns:
         raise KeyError(f"Response column missing: {response}")
     result[response] = pd.to_numeric(frame[response], errors="coerce")
+    if "Block" in frame.columns:
+        result["Block"] = frame["Block"].astype(str)
     return result.dropna()
 
 
-def _model_terms(factors: Sequence[Factor], order: int) -> list[str]:
+def _model_terms(factors: Sequence[Factor], order: int, include_block: bool = False) -> list[str]:
     names = [f.name for f in factors]
     terms = [_q(name) for name in names]
     if order >= 2:
@@ -470,6 +472,8 @@ def _model_terms(factors: Sequence[Factor], order: int) -> list[str]:
             f"{_q(first)}:{_q(second)}:{_q(third)}"
             for first, second, third in itertools.combinations(names, 3)
         )
+    if include_block:
+        terms.append(_q("Block"))
     return terms
 
 
@@ -503,7 +507,8 @@ def analyze_design(
     if order not in {1, 2, 3}:
         raise ValueError("Model order must be 1 (main), 2 (full quadratic), or 3 (full quadratic plus three-way interactions).")
     frame = _coded_frame(table, factors, response)
-    terms = _model_terms(factors, order)
+    include_block = "Block" in frame.columns and frame["Block"].nunique(dropna=True) > 1
+    terms = _model_terms(factors, order, include_block=include_block)
     if len(frame) <= len(terms) + 1:
         raise ValueError("Not enough runs to fit the requested model with residual degrees of freedom.")
     formula = f"{_q(response)} ~ " + " + ".join(terms)
@@ -679,7 +684,7 @@ def _profiler_session(model, factors: Sequence[Factor], response: str, points: i
             factor.name: factor.coded(float(settings.get(factor.name, factor.center)))
             for factor in factors
         }
-        predicted = model.predict(pd.DataFrame([coded]))
+        predicted = model.predict(_settings_frame(factors, coded, model))
         return float(np.asarray(predicted).reshape(-1)[0])
 
     return ProfilerSession(
@@ -697,7 +702,7 @@ def _profiler_frame(model, factors: Sequence[Factor], response: str, points: int
         for value in np.linspace(-1.0, 1.0, max(3, points)):
             settings = {item.name: 0.0 for item in factors}
             settings[factor.name] = float(value)
-            predicted = float(model.predict(_settings_frame(factors, settings)).iloc[0])
+            predicted = float(model.predict(_settings_frame(factors, settings, model)).iloc[0])
             rows.append({"Factor": factor.name, "Level": factor.actual(float(value)), "Coded": float(value), "Predicted": predicted})
     return pd.DataFrame(rows)
 
@@ -733,15 +738,21 @@ def prediction_profiler(
     return result
 
 
-def _settings_frame(factors: Sequence[Factor], values: dict[str, float]) -> pd.DataFrame:
-    return pd.DataFrame([{factor.name: values.get(factor.name, 0.0) for factor in factors}])
+def _settings_frame(factors: Sequence[Factor], values: dict[str, float], model=None) -> pd.DataFrame:
+    row = {factor.name: values.get(factor.name, 0.0) for factor in factors}
+    if model is not None and any("Block" in str(name) for name in getattr(model.model, "exog_names", [])):
+        data = getattr(model.model, "data", None)
+        frame = getattr(data, "frame", None)
+        if isinstance(frame, pd.DataFrame) and "Block" in frame.columns and frame["Block"].notna().any():
+            row["Block"] = sorted(frame["Block"].dropna().unique(), key=str)[0]
+    return pd.DataFrame([row])
 
 
 def _main_effects_frame(model, factors: Sequence[Factor], response: str) -> pd.DataFrame:
     rows = []
     for factor in factors:
         for level in (-1.0, 1.0):
-            predicted = float(model.predict(_settings_frame(factors, {factor.name: level})).iloc[0])
+            predicted = float(model.predict(_settings_frame(factors, {factor.name: level}, model)).iloc[0])
             rows.append(
                 {
                     "Factor": factor.name,
@@ -759,7 +770,7 @@ def _interaction_frame(model, factors: Sequence[Factor]) -> pd.DataFrame:
         for first_level in (-1.0, 1.0):
             for second_level in (-1.0, 1.0):
                 values = {first.name: first_level, second.name: second_level}
-                predicted = float(model.predict(_settings_frame(factors, values)).iloc[0])
+                predicted = float(model.predict(_settings_frame(factors, values, model)).iloc[0])
                 rows.append(
                     {
                         "Factor 1": first.name,
@@ -784,7 +795,7 @@ def _contour_frame(model, factors: Sequence[Factor], points: int = 25) -> pd.Dat
             settings = {factor.name: 0.0 for factor in factors}
             settings[first.name] = float(x)
             settings[second.name] = float(y)
-            row.append(float(model.predict(_settings_frame(factors, settings)).iloc[0]))
+            row.append(float(model.predict(_settings_frame(factors, settings, model)).iloc[0]))
         grid.append(row)
     for i, x in enumerate(x_values):
         for j, y in enumerate(y_values):
@@ -797,7 +808,7 @@ def _contour_frame(model, factors: Sequence[Factor], points: int = 25) -> pd.Dat
 def _optimize(model, factors: Sequence[Factor], response: str, maximize: bool = True) -> pd.DataFrame:
     def objective(values: np.ndarray) -> float:
         settings = {factor.name: float(value) for factor, value in zip(factors, values)}
-        predicted = float(model.predict(_settings_frame(factors, settings)).iloc[0])
+        predicted = float(model.predict(_settings_frame(factors, settings, model)).iloc[0])
         return -predicted if maximize else predicted
 
     starts = [np.zeros(len(factors))]
@@ -834,7 +845,7 @@ def predict_response(table: DataTable, response: str, order: int, settings: dict
     formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order))
     model = smf.ols(formula, data=frame).fit()
     coded = {factor.name: factor.coded(settings.get(factor.name, factor.center)) for factor in factors}
-    predicted = float(model.predict(_settings_frame(factors, coded)).iloc[0])
+    predicted = float(model.predict(_settings_frame(factors, coded, model)).iloc[0])
     return predicted, pd.DataFrame([settings])
 
 

@@ -27,6 +27,7 @@ class HeadlessSDK:
     def __init__(self, project: Project, history: list[str] | None = None) -> None:
         self.project = project
         self.history = history if history is not None else []
+        self._tables: dict[str, DataTable] | None = None
 
     def datasets(self) -> list[str]:
         return [table.name for table in self.project.tables]
@@ -43,6 +44,12 @@ class HeadlessSDK:
     def journal(self) -> list[str]:
         return [entry.title for entry in self.project.journal]
 
+    def show(self, result: AnalysisResult) -> AnalysisResult:
+        """Validate an analysis result for API compatibility in headless runs."""
+        if not isinstance(result, AnalysisResult):
+            raise TypeError("sdk.show expects an AnalysisResult returned by an analysis.")
+        return result
+
     def run(self, code: str) -> str:
         namespace = build_namespace(self.project, history=self.history, sdk=self)
         output, ok = execute_code(code, namespace, capture_errors=True)
@@ -51,8 +58,11 @@ class HeadlessSDK:
         return output
 
     def new_dataset(self, name: str = "Dataset") -> DataTable:
-        table = DataTable(pd.DataFrame(), name)
-        return self.project.add_table(table)
+        table = DataTable(pd.DataFrame({"Column 1": []}), name)
+        table = self.project.add_table(table)
+        if self._tables is not None:
+            self._tables[table.name] = table
+        return table
 
 
 def build_namespace(
@@ -87,6 +97,8 @@ def build_namespace(
         "add_rows": add_rows,
         "_tables": {item.name: item.copy() for item in project.tables},
     }
+    if isinstance(sdk, HeadlessSDK):
+        sdk._tables = namespace["_tables"]
     if table is not None:
         namespace["table"] = table
         namespace["_tables"][table.name] = table

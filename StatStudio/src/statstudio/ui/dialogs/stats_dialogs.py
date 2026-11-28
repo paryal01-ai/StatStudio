@@ -505,6 +505,14 @@ class RegressionDialog(BaseDialog):
         params = dict(params or {})
         if params.get("compare_structures") is not None:
             params.setdefault("gee_compare", params["compare_structures"])
+        predictor = params.pop("predictor", None)
+        if predictor:
+            self.predictors.check_all(False)
+            for index in range(self.predictors.count()):
+                item = self.predictors.item(index)
+                if item.text() == str(predictor):
+                    item.setCheckState(Qt.CheckState.Checked)
+                    break
         super().apply_params(params)
 
     def _request(self):
@@ -1244,7 +1252,21 @@ class SurvivalDialog(BaseDialog):
         distribution = params.pop("distribution", None)
         if distribution:
             self.dist_combo.setCurrentText(str(distribution).title())
+        lower = params.pop("lower", None)
+        upper = params.pop("upper", None)
+        if lower:
+            index = self.time_combo.findData(lower)
+            if index < 0:
+                index = self.time_combo.findText(str(lower))
+            if index >= 0:
+                self.time_combo.setCurrentIndex(index)
         super().apply_params(params)
+        if upper:
+            index = self.upper_combo.findData(upper)
+            if index < 0:
+                index = self.upper_combo.findText(str(upper))
+            if index >= 0:
+                self.upper_combo.setCurrentIndex(index)
 
     def apply_kind(self, kind: str) -> None:
         label = {
@@ -1335,7 +1357,10 @@ class QualityDialog(BaseDialog):
             default="Individuals / Moving Range",
         )
         numeric = numeric_columns(table)
+        self._numeric_choices = list(numeric)
+        self._all_choices = list(all_columns(table))
         self.column_combo = self.add_combo("Measurement", numeric)
+        self.type_combo.currentTextChanged.connect(self._sync_column_choices)
         self.subgroup_combo = self.add_combo("Subgroup (X-bar/R/S)", all_columns(table), allow_none=True, default=first_categorical(table))
         self.sample_size_spin = self.add_int("Sample size (attribute charts)", 50, 1, 1_000_000)
         self.sample_size_combo = self.add_combo("Sample-size column (variable N)", numeric, allow_none=True)
@@ -1358,6 +1383,23 @@ class QualityDialog(BaseDialog):
         self.gage_interaction_check = self.add_bool("Gage R&R interaction", True)
         self.appraiser_combo = self.add_combo("Attribute appraiser", all_columns(table), allow_none=True, default=low_card[1] if len(low_card) > 1 else None)
         self.rating_combo = self.add_combo("Attribute rating", all_columns(table), allow_none=True, default=low_card[2] if len(low_card) > 2 else None)
+        self._sync_column_choices()
+
+    def _sync_column_choices(self, *_args) -> None:
+        kind = combo_value(self.type_combo) or ""
+        choices = self._all_choices if kind == "Pareto Chart" else self._numeric_choices
+        current = combo_value(self.column_combo)
+        self.column_combo.blockSignals(True)
+        self.column_combo.clear()
+        for column in choices:
+            self.column_combo.addItem(str(column), str(column))
+        if current:
+            index = self.column_combo.findData(current)
+            if index < 0:
+                index = self.column_combo.findText(str(current))
+            if index >= 0:
+                self.column_combo.setCurrentIndex(index)
+        self.column_combo.blockSignals(False)
 
     def apply_kind(self, kind: str) -> None:
         label = {
@@ -1629,6 +1671,7 @@ class PowerDialog(BaseDialog):
 class DOEAnalysisDialog(BaseDialog):
     def __init__(self, table: DataTable, parent=None) -> None:
         super().__init__(table, "DOE Analysis", parent)
+        self.analysis_kind = ""
         info = doe.design_info(table)
         if info:
             self.add_label(f"Design: {info.get('design_type')} | Resolution: {info.get('resolution') or 'n/a'}")
@@ -1643,6 +1686,9 @@ class DOEAnalysisDialog(BaseDialog):
             )
             self.order_combo.setEnabled(False)
             self.optimize_combo.setEnabled(False)
+
+    def apply_kind(self, kind: str) -> None:
+        self.analysis_kind = kind if kind == "doe_diagnostics" else ""
 
     def apply_params(self, params: dict | None) -> None:
         params = dict(params or {})
@@ -1660,6 +1706,7 @@ class DOEAnalysisDialog(BaseDialog):
         info = doe.design_info(self.table) or {}
         return {
             "table": self.table,
+            "kind": self.analysis_kind,
             "design_type": info.get("design_type"),
             "response": combo_value(self.response_combo) or "",
             "order": {"Main effects": 1, "Full quadratic (RSM)": 2, "Full quadratic + 3-way": 3}.get(combo_value(self.order_combo) or "", 2),
@@ -1670,6 +1717,8 @@ class DOEAnalysisDialog(BaseDialog):
     def _run_request(values):
         table = values["table"]
         design_type = values["design_type"]
+        if values.get("kind") == "doe_diagnostics":
+            return doe.design_diagnostics(table)
         if design_type == "Custom":
             result = custom_doe.analyze_custom_design(table, values["response"])
             result.source_table = table.name

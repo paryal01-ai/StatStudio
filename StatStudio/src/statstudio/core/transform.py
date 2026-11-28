@@ -13,6 +13,11 @@ class TransformError(ValueError):
     pass
 
 
+def _declared_values(table: DataTable, column: str) -> pd.Series:
+    """Return raw values with declared missing-value tokens applied."""
+    return table._source_frame()[column]
+
+
 def filter_table(table: DataTable, expression: str, name: str | None = None) -> DataTable:
     source = table.analysis_df(include_excluded=True)
     mask = evaluate_formula(source, expression)
@@ -115,7 +120,7 @@ def recode_column(
     if column not in table.data.columns:
         raise TransformError(f"Unknown column: {column}")
     result = table.copy()
-    source = result.data[column]
+    source = _declared_values(result, column)
 
     def is_missing(value: Any) -> bool:
         try:
@@ -157,7 +162,7 @@ def replace_missing(
     if column not in table.data.columns:
         raise TransformError(f"Unknown column: {column}")
     result = table.copy()
-    values = result.data[column].fillna(value)
+    values = _declared_values(result, column).fillna(value)
     if new_name:
         result.add_column(new_name, values)
     else:
@@ -175,7 +180,7 @@ def add_formula_column(
         raise TransformError("Column name cannot be empty.")
     from statstudio.core.table import _infer_data_type, _infer_modeling_type
 
-    series = formula_to_series(table.data, formula, name=name)
+    series = formula_to_series(table._source_frame(), formula, name=name)
     spec = ColumnSpec(
         name=name,
         data_type=_infer_data_type(series),
@@ -233,7 +238,7 @@ def standardize_columns(table: DataTable, columns: Sequence[str], suffix: str = 
     for column in columns:
         if column not in table.data.columns:
             raise TransformError(f"Unknown column: {column}")
-        series = pd.to_numeric(table.data[column], errors="coerce")
+        series = pd.to_numeric(_declared_values(table, column), errors="coerce")
         std = series.std(ddof=1)
         if std and not pd.isna(std):
             table.add_column(f"{column}{suffix}", (series - series.mean()) / std)
@@ -387,7 +392,7 @@ def boxcox_column(table: DataTable, column: str, new_name: str | None = None, sh
 
     if column not in table.data.columns:
         raise TransformError(f"Unknown column: {column}")
-    values = pd.to_numeric(table.data[column], errors="coerce")
+    values = pd.to_numeric(_declared_values(table, column), errors="coerce")
     clean = values.dropna()
     if len(clean) < 2:
         raise TransformError("Box-Cox requires at least two non-missing values.")
@@ -410,7 +415,7 @@ def rank_column(table: DataTable, column: str, new_name: str | None = None, meth
         raise TransformError(f"Unknown column: {column}")
     result = table.copy()
     target = new_name or f"{column}_Rank"
-    result.add_column(target, pd.to_numeric(result.data[column], errors="coerce").rank(method=method), ColumnSpec(name=target, data_type="numeric", modeling_type="continuous"))
+    result.add_column(target, pd.to_numeric(_declared_values(result, column), errors="coerce").rank(method=method), ColumnSpec(name=target, data_type="numeric", modeling_type="continuous"))
     return result
 
 
@@ -425,9 +430,77 @@ def bin_column(
         raise TransformError(f"Unknown column: {column}")
     result = table.copy()
     target = new_name or f"{column}_Bin"
-    binned = pd.cut(pd.to_numeric(result.data[column], errors="coerce"), bins=bins, labels=labels, include_lowest=True)
+    binned = pd.cut(pd.to_numeric(_declared_values(result, column), errors="coerce"), bins=bins, labels=labels, include_lowest=True)
     result.add_column(target, binned.astype(object), ColumnSpec(name=target, data_type="categorical", modeling_type="nominal"))
     return result
+
+
+def paste_frame(
+    table: DataTable,
+    frame: pd.DataFrame,
+    start_row: int = 0,
+    start_col: int = 0,
+    use_names: bool = False,
+) -> None:
+    """Paste a rectangular clipboard frame into a table, mirroring grid paste."""
+    if frame.empty and not len(frame.columns):
+        return
+    existing = list(table.columns)
+    table.ensure_rows(start_row + len(frame))
+    row_count = len(table.data)
+    headers: list[str] = []
+    used_names = set(existing)
+    next_column = len(existing) + 1
+    for offset in range(len(frame.columns)):
+        position = start_col + offset
+        if use_names:
+            name = str(frame.columns[offset]).strip() or f"Column {position + 1}"
+        elif position < len(existing):
+            name = existing[position]
+        else:
+            while f"Column {next_column}" in used_names:
+                next_column += 1
+            name = f"Column {next_column}"
+            next_column += 1
+        used_names.add(name)
+        headers.append(name)
+    if use_names:
+        outside = {name for position, name in enumerate(headers) if start_col + position >= len(existing)}
+        for name in outside:
+            if name in existing:
+                raise TransformError(f"Column {name!r} already exists outside the paste range.")
+        for position, name in enumerate(headers):
+            target = start_col + position
+            if target < len(existing) and existing[target] != name:
+                table.rename_column(existing[target], name)
+    for offset, name in enumerate(headers):
+        position = start_col + offset
+        values = [np.nan] * row_count
+        if position < len(table.columns):
+            values = list(table.data[table.columns[position]].tolist())
+        for row in range(len(frame)):
+            value = frame.iat[row, offset]
+            values[start_row + row] = None if pd.isna(value) else value
+        series = pd.Series(values, index=table.data.index)
+        if position >= len(table.columns):
+            numeric = pd.to_numeric(series, errors="coerce")
+            if numeric.notna().sum() == series.notna().sum():
+                series = numeric
+        elif pd.api.types.is_numeric_dtype(table.data[table.columns[position]].dtype):
+            series = pd.to_numeric(series, errors="coerce")
+        if use_names or position >= len(table.columns):
+            if position < len(table.columns):
+                table.replace_column(table.columns[position], series)
+            else:
+                table.insert_column(name, series, position=position)
+        else:
+            updates = []
+            for row in range(len(frame)):
+                value = frame.iat[row, offset]
+                updates.append((table.data.index[start_row + row], name, "" if pd.isna(value) else value))
+            table.set_cells(updates)
+    table.recompute_formulas()
+    table.modified = True
 
 
 def text_to_columns(
@@ -439,7 +512,7 @@ def text_to_columns(
     if column not in table.data.columns:
         raise TransformError(f"Unknown column: {column}")
     result = table.copy()
-    values = result.data[column]
+    values = _declared_values(result, column)
     valid = values.notna()
     split = values.where(valid, "").astype(str).str.split(separator, expand=True, regex=False)
     split = split.where(valid, None)

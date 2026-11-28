@@ -165,8 +165,31 @@ def analysis_code(result, table_expression: str = "table") -> str:
     analysis_type = getattr(result, "analysis_type", "")
     params = dict(getattr(result, "params", {}) or {})
     if analysis_type == "plot":
+        replay = params.pop("_replay_plots", None)
         kind = params.pop("kind", "histogram")
         title = params.pop("title", "")
+        if replay:
+            return (
+                "from statstudio.stats.results import AnalysisResult, PlotSpec\n"
+                f"_plot_data = {table_expression}.plot_df()\n"
+                f"_replay = {literal(replay)}\n"
+                "result = AnalysisResult(title='Graph', analysis_type='plot', "
+                f"source_table={table_expression}.name, params={literal(params)})\n"
+                "for _item in _replay:\n"
+                "    _data = _plot_data\n"
+                "    _facet = _item.get('facet')\n"
+                "    if _facet:\n"
+                "        _value = _item.get('facet_value')\n"
+                "        if pd.isna(_value):\n"
+                "            _data = _data[_data[_facet].isna()]\n"
+                "        else:\n"
+                "            _data = _data[_data[_facet] == _value]\n"
+                "    if _item.get('data') is not None:\n"
+                "        _data = pd.DataFrame.from_records(_item.get('data'), columns=_item.get('columns'))\n"
+                "    _ids = list(_data.index)\n"
+                "    result.plots.append(PlotSpec(kind=_item.get('kind', 'histogram'), "
+                "params=dict(_item.get('params') or {}), title=_item.get('title', ''), data=_data, row_ids=_ids))\n"
+            )
         return (
             f"_plot_data = {table_expression}.plot_df()\n"
             f"figure = plots.build_figure(PlotSpec(kind={literal(kind)}, "
@@ -231,7 +254,7 @@ def operation_code(
     target = target_expression if target_expression is not None else _table(result_table)
     source = source_expression if source_expression is not None else (_table(sources[0]) if sources else target)
     if operation == "new_table":
-        return f'{target} = DataTable(pd.DataFrame(), {literal(result_table)})'
+        return f'{target} = DataTable(pd.DataFrame({{"Column 1": []}}), {literal(result_table)})'
     if operation == "sample":
         name = params.get("sample", result_table)
         return f'{target} = load_sample({literal(name)}); {target}.name = {literal(result_table)}'
@@ -418,8 +441,45 @@ def operation_code(
     if operation == "cell_edit":
         return (
             f'{source}.set_cells([({literal(params.get("row"))}, {literal(params.get("column"))}, '
-            f'{literal(params.get("value"))})])'
+            f'{literal(params.get("value"))})], strict=True)'
         )
+    if operation == "column_manager":
+        changes = dict(params.get("changes") or {})
+        return (
+            f"_column_changes = {literal(changes)}\n"
+            "for _column, _mapping in (_column_changes.get('recodes') or {}).items():\n"
+            f"    if _mapping and _column in {source}.data.columns:\n"
+            f"        _recoded = transform.recode_column({source}, _column, _mapping, keep_unmapped=True)\n"
+            f"        {source}.replace_column(_column, _recoded.data[_column])\n"
+            "for _column, _values in (_column_changes.get('specs') or {}).items():\n"
+            f"    if _column not in {source}.specs:\n"
+            "        continue\n"
+            f"    _spec = {source}.specs[_column]\n"
+            "    if _values.get('data_type') and _values['data_type'] != _spec.data_type:\n"
+            f"        {source}.convert_column(_column, _values['data_type'], _values.get('modeling_type'))\n"
+            "    else:\n"
+            "        _spec.data_type = _values.get('data_type', _spec.data_type)\n"
+            "        _spec.modeling_type = _values.get('modeling_type', _spec.modeling_type)\n"
+            "    _spec.units = _values.get('units', _spec.units)\n"
+            "    _spec.notes = _values.get('notes', _spec.notes)\n"
+            "    _spec.format = _values.get('format', _spec.format)\n"
+            "    _spec.missing_values = list(_values.get('missing_values', _spec.missing_values))\n"
+            f"{source}.recompute_formulas()\n"
+            f"{source}.modified = True"
+        )
+    if operation == "paste":
+        records = list(params.get("records") or [])
+        columns = list(params.get("columns") or [])
+        start_row = int(params.get("start_row", 0) or 0)
+        start_col = int(params.get("start_col", 0) or 0)
+        use_names = bool(params.get("use_names", False))
+        return (
+            f"_paste_frame = pd.DataFrame.from_records({literal(records)}, columns={literal(columns)})\n"
+            f"transform.paste_frame({source}, _paste_frame, {start_row}, {start_col}, {use_names})"
+        )
+    if operation == "assign_blocks":
+        count = int(params.get("count", 2) or 2)
+        return f'{target} = __import__("statstudio.stats.doe", fromlist=["assign_blocks"]).assign_blocks({source}, {count}); {target}.name = {literal(result_table)}'
     if operation == "sort":
         spec = [[str(column), bool(ascending)] for column, ascending in params.get("spec", [])]
         return f'{source}.sort_by({literal(spec)})'
@@ -442,6 +502,7 @@ CREATION_OPERATIONS = {
     "unstack",
     "transpose",
     "subset",
+    "assign_blocks",
     "subset_rows",
     "recode",
     "replace_missing",
@@ -474,6 +535,8 @@ INPLACE_OPERATIONS = {
     "hide_column",
     "cell_edit",
     "sort",
+    "column_manager",
+    "paste",
 }
 
 
@@ -489,7 +552,7 @@ def import_prelude() -> str:
             "from statstudio.io.sample_data import load_sample",
             "from statstudio.io.odbc import OdbcProfile, import_query",
             "from statstudio.io.table_io import load_table",
-            "from statstudio.stats.results import PlotSpec",
+            "from statstudio.stats.results import AnalysisResult, PlotSpec",
         ]
     )
 

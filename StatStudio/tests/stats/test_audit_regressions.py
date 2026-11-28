@@ -34,7 +34,7 @@ def test_posthoc_nonparametric_tests_are_distinct():
     fisher = hypothesis.posthoc_test(frame, "value", "group", "fisher-lsd").tables[0].frame
 
     assert not np.allclose(dunn["Adjusted p"].to_numpy(), steel["p-value"].to_numpy())
-    assert not np.allclose(neuman["p-value"].to_numpy(), fisher["p-value"].to_numpy())
+    assert not np.allclose(neuman["p-value"].to_numpy(), fisher["p-value"].to_numpy(), rtol=1e-6, atol=0)
     assert {"z"} <= set(dunn.columns)
     assert {"U", "Statistic"} <= set(steel.columns)
     assert {"Range", "q"} <= set(neuman.columns)

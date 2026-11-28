@@ -139,6 +139,7 @@ def logrank_test(
     frame[time] = pd.to_numeric(frame[time], errors="coerce")
     frame["__event__"] = _event_indicator(frame[event], event_value)
     frame = frame.dropna(subset=[time, group, "__event__"])
+    frame = frame[frame[time] >= 0]
     levels = list(pd.unique(frame[group]))
     if len(levels) != 2:
         raise ValueError("Log-rank test requires exactly two groups.")
@@ -591,6 +592,13 @@ def interval_censored_weibull(
     low = np.maximum(frame[lower].to_numpy(dtype=float), 0.0)
     high = frame[upper].to_numpy(dtype=float)
     distribution = distribution.lower()
+    if distribution not in {"weibull", "lognormal"}:
+        raise ValueError("Interval-censored fitting supports Weibull and lognormal distributions.")
+    finite_high = np.isfinite(high)
+    if np.any(finite_high & (high < low)):
+        raise ValueError("Upper interval times must be greater than or equal to lower times.")
+    if not np.any(np.isfinite(high)) and not np.any(low >= 0):
+        raise ValueError("No valid interval-censored observations.")
 
     def survival(time: np.ndarray, shape: float, scale: float) -> np.ndarray:
         if distribution == "lognormal":
@@ -624,8 +632,12 @@ def interval_censored_weibull(
     outcome = minimize(negative_loglik, np.array([0.0, 0.0]), method="Nelder-Mead", options={"maxiter": 10000})
     if not outcome.success:
         outcome = minimize(negative_loglik, outcome.x, method="BFGS", options={"maxiter": 10000})
+    if not outcome.success or not np.all(np.isfinite(outcome.x)):
+        raise ValueError("Interval-censored fitting failed to converge.")
     shape = float(np.exp(outcome.x[0]))
     scale = float(np.exp(outcome.x[1]))
+    if not np.isfinite(shape) or not np.isfinite(scale) or shape <= 0 or scale <= 0:
+        raise ValueError("Interval-censored fitting produced invalid parameters.")
     loglik = -float(outcome.fun)
     aic = 4 - 2 * loglik
     bic = 2 * np.log(len(low)) - 2 * loglik

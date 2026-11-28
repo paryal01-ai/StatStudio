@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import keyword
 import operator
 import re
 from typing import Any, Callable, Iterable
@@ -409,11 +410,11 @@ class _Evaluator:
             raise FormulaError(f"Unknown function: {node.func.id!r}")
         allowed = _ALLOWED_KEYWORDS.get(node.func.id, set())
         keywords: dict[str, Any] = {}
-        for keyword in node.keywords:
-            if keyword.arg is None or keyword.arg not in allowed:
-                name = keyword.arg or "**"
+        for keyword_node in node.keywords:
+            if keyword_node.arg is None or keyword_node.arg not in allowed:
+                name = keyword_node.arg or "**"
                 raise FormulaError(f"Keyword argument {name!r} is not supported for {node.func.id}.")
-            keywords[keyword.arg] = self.visit(keyword.value)
+            keywords[keyword_node.arg] = self.visit(keyword_node.value)
         args = [self.visit(arg) for arg in node.args]
         try:
             result = function(*args, **keywords)
@@ -463,7 +464,16 @@ def rename_column_in_formula(expression: str, old: str, new: str) -> str:
     class _Renamer(ast.NodeTransformer):
         def visit_Name(self, node: ast.Name) -> ast.AST:
             if node.id == old:
-                return ast.copy_location(ast.Name(id=new, ctx=node.ctx), node)
+                if new.isidentifier() and not keyword.iskeyword(new):
+                    return ast.copy_location(ast.Name(id=new, ctx=node.ctx), node)
+                return ast.copy_location(
+                    ast.Call(
+                        func=ast.Name(id="col", ctx=ast.Load()),
+                        args=[ast.Constant(value=new)],
+                        keywords=[],
+                    ),
+                    node,
+                )
             return node
 
         def visit_Call(self, node: ast.Call) -> ast.AST:

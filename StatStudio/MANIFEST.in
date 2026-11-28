@@ -1,3 +1,10 @@
+include README.md
+include LICENSE
+include STATISTICAL_NOTES.md
+recursive-include examples *.py *.md *.csv *.stbl *.sst *.txt NOTICE*
+recursive-include packaging *.py *.spec
+recursive-include src/statstudio/resources *
+
 prune validation
 prune PYPI
 exclude opencode.json

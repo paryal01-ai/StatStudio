@@ -152,14 +152,15 @@ class DataTable:
     ) -> None:
         df = df.copy()
         names: list[str] = []
-        seen: dict[str, int] = {}
+        used: set[str] = set()
         for index, column in enumerate(df.columns):
-            col_name = str(column).strip() or f"Column {index + 1}"
-            if col_name in seen:
-                seen[col_name] += 1
-                col_name = f"{col_name}_{seen[col_name]}"
-            else:
-                seen[col_name] = 1
+            base = str(column).strip() or f"Column {index + 1}"
+            col_name = base
+            suffix = 2
+            while col_name in used:
+                col_name = f"{base}_{suffix}"
+                suffix += 1
+            used.add(col_name)
             names.append(col_name)
         df.columns = names
         if df.index.has_duplicates:
@@ -430,10 +431,12 @@ class DataTable:
                 name = f"{name} (2)"
             self.insert_column(name, pd.Series(np.nan, index=self._df.index, dtype=float))
 
-    def set_cells(self, updates: Iterable[tuple[Any, str, Any]], parse: bool = True) -> None:
+    def set_cells(self, updates: Iterable[tuple[Any, str, Any]], parse: bool = True, strict: bool = False) -> None:
         changed = False
         for row_id, column, value in updates:
             if row_id not in self._df.index or column not in self._df.columns:
+                if strict:
+                    raise KeyError(f"Cell target does not exist: row {row_id!r}, column {column!r}")
                 continue
             spec = self.specs.get(column)
             if spec is not None and spec.formula:
@@ -599,7 +602,13 @@ class DataTable:
     # ------------------------------------------------------------- formulas
     def recompute_formulas(self) -> bool:
         """Recalculate formula columns in dependency order. Returns True if anything changed."""
-        from statstudio.core.formulas import FormulaError, find_formula_cycles, formula_evaluation_order, formula_to_series
+        from statstudio.core.formulas import (
+            FormulaError,
+            find_formula_cycles,
+            formula_dependencies,
+            formula_evaluation_order,
+            formula_to_series,
+        )
 
         formula_columns = {c: s for c, s in self.specs.items() if s.formula and c in self._df.columns}
         if not formula_columns:
@@ -614,6 +623,15 @@ class DataTable:
                 if not self._df[column].isna().all():
                     self._df[column] = np.nan
                     changed = True
+        if cyclic:
+            for column, spec in formula_columns.items():
+                if column in cyclic:
+                    continue
+                if formula_dependencies(spec.formula, formula_columns) & cyclic:
+                    self.formula_errors[column] = "Formula depends on a circular formula reference."
+                    if not self._df[column].isna().all():
+                        self._df[column] = np.nan
+                        changed = True
         for column in formula_evaluation_order(formula_columns):
             if column in cyclic:
                 continue
@@ -666,10 +684,16 @@ class DataTable:
             frame = frame.loc[rows]
         if columns is not None:
             frame = frame.loc[:, list(columns)]
+        selected = list(frame.columns)
         result = DataTable(
             frame.reset_index(drop=True),
             name=name or f"{self.name} Subset",
             source=f"Subset of {self.name}",
+            specs={
+                column: ColumnSpec.from_dict(self.specs[column].to_dict())
+                for column in selected
+                if column in self.specs
+            },
             metadata=dict(self.metadata),
         )
         return result

@@ -5,9 +5,11 @@ from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = Path(SPECPATH).parent
 sys.path.insert(0, str(ROOT / "packaging"))
-from linux_runtime import stage_runtime
+linux_binaries, linux_datas = [], []
+if sys.platform.startswith("linux"):
+    from linux_runtime import stage_runtime
 
-linux_binaries, linux_datas = stage_runtime(ROOT / "build" / "linux-runtime")
+    linux_binaries, linux_datas = stage_runtime(ROOT / "build" / "linux-runtime")
 datas = [
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "src" / "statstudio" / "resources"), "statstudio/resources"),

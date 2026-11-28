@@ -50,6 +50,48 @@ def _summary_rows(series: pd.Series, label: str, group: str = "", weights: pd.Se
         ci_low, ci_high = stats.t.interval(0.95, effective_n - 1, loc=mean, scale=std / np.sqrt(effective_n))
     else:
         ci_low = ci_high = np.nan
+    if weights_valid is None:
+        minimum = float(values.min())
+        q1 = float(values.quantile(0.25))
+        median = float(values.median())
+        q3 = float(values.quantile(0.75))
+        maximum = float(values.max())
+        sum_squares = float(np.sum((values - mean) ** 2))
+        trimmed_mean = float(stats.trim_mean(values, 0.1))
+        mssd = float(np.mean(np.diff(values) ** 2)) if n > 1 else np.nan
+        skewness = moment_skewness(values) if n > 2 else np.nan
+        kurtosis = moment_kurtosis(values) if n > 3 else np.nan
+    else:
+        weight_array = pd.to_numeric(weights_valid, errors="coerce").to_numpy(dtype=float)
+        valid_weight = np.isfinite(weight_array) & (weight_array > 0)
+        weighted_values = values.to_numpy(dtype=float)[valid_weight]
+        weighted = weight_array[valid_weight]
+        order = np.argsort(weighted_values, kind="stable")
+        sorted_values = weighted_values[order]
+        sorted_weights = weighted[order]
+        total_weight = float(sorted_weights.sum())
+
+        def weighted_quantile(q: float) -> float:
+            if total_weight <= 0 or not len(sorted_values):
+                return np.nan
+            positions = (np.cumsum(sorted_weights) - 0.5 * sorted_weights) / total_weight
+            return float(np.interp(q, positions, sorted_values))
+
+        minimum = float(sorted_values[0]) if len(sorted_values) else np.nan
+        q1 = weighted_quantile(0.25)
+        median = weighted_quantile(0.5)
+        q3 = weighted_quantile(0.75)
+        maximum = float(sorted_values[-1]) if len(sorted_values) else np.nan
+        centered = sorted_values - mean
+        sum_squares = float(np.sum(sorted_weights * centered**2)) if total_weight else np.nan
+        variance = sum_squares / total_weight if total_weight else np.nan
+        if variance and np.isfinite(variance) and variance > 0:
+            skewness = float(np.sum(sorted_weights * centered**3) / total_weight / variance**1.5) if n > 2 else np.nan
+            kurtosis = float(np.sum(sorted_weights * centered**4) / total_weight / variance**2 - 3.0) if n > 3 else np.nan
+        else:
+            skewness = kurtosis = np.nan
+        trimmed_mean = np.nan
+        mssd = np.nan
     return {
         "Variable": label,
         "Group": group,
@@ -59,17 +101,17 @@ def _summary_rows(series: pd.Series, label: str, group: str = "", weights: pd.Se
         "Std Dev": std,
         "Std Error": std / np.sqrt(effective_n) if effective_n and std and np.isfinite(std) else np.nan,
         "CV": std / mean if mean else np.nan,
-        "Min": float(values.min()),
-        "Q1": float(values.quantile(0.25)),
-        "Median": float(values.median()),
-        "Q3": float(values.quantile(0.75)),
-        "Max": float(values.max()),
-        "Range": float(values.max() - values.min()),
-        "Sum of Squares": float(np.sum((values - mean) ** 2)),
-        "Trimmed Mean": float(stats.trim_mean(values, 0.1)),
-        "MSSD": float(np.mean(np.diff(values) ** 2)) if n > 1 else np.nan,
-        "Skewness": moment_skewness(values) if n > 2 else np.nan,
-        "Kurtosis": moment_kurtosis(values) if n > 3 else np.nan,
+        "Min": minimum,
+        "Q1": q1,
+        "Median": median,
+        "Q3": q3,
+        "Max": maximum,
+        "Range": maximum - minimum,
+        "Sum of Squares": sum_squares,
+        "Trimmed Mean": trimmed_mean,
+        "MSSD": mssd,
+        "Skewness": skewness,
+        "Kurtosis": kurtosis,
         "CI Low": float(ci_low),
         "CI High": float(ci_high),
     }
@@ -141,9 +183,19 @@ def describe(
 def frequency_table(df: pd.DataFrame, column: str, max_levels: int = 50) -> AnalysisResult:
     if column not in df.columns:
         raise KeyError(column)
-    all_counts = df[column].fillna("(missing)").astype(str).value_counts(dropna=False)
+    series = df[column]
+    missing_count = int(series.isna().sum())
+    non_missing = series.dropna().astype(str)
+    all_counts = non_missing.value_counts()
+    if missing_count:
+        missing_label = "(missing)"
+        index = 2
+        while missing_label in all_counts.index:
+            missing_label = f"(missing {index})"
+            index += 1
+        all_counts.loc[missing_label] = missing_count
+        all_counts = all_counts.sort_values(ascending=False, kind="stable")
     counts = all_counts.head(max_levels)
-    missing_count = int(df[column].isna().sum())
     frame = counts.rename_axis(column).reset_index(name="Count")
     frame["Percent"] = (frame["Count"] / len(df) * 100).round(3)
     if len(all_counts) > max_levels:
@@ -154,7 +206,7 @@ def frequency_table(df: pd.DataFrame, column: str, max_levels: int = 50) -> Anal
     result = AnalysisResult(
         title=f"Distribution of {column}",
         analysis_type="frequency",
-        params={"column": column},
+        params={"column": column, "max_levels": max_levels},
     )
     result.add_table("Frequency", frame)
     result.add_plot("bar", {"x": column, "y": "Count"}, title=f"Counts of {column}", data=frame)
