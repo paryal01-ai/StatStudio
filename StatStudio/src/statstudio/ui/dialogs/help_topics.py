@@ -194,6 +194,7 @@ _ANALYSIS_TOPICS: dict[str, str] = {
     "custom_prediction_profiler": "prediction-profiler",
     "cart": "predictive-modeling",
     "random_forest": "predictive-modeling",
+    "neural": "predictive-modeling",
     "neural_network": "predictive-modeling",
     "svm": "predictive-modeling",
     "naive_bayes": "predictive-modeling",

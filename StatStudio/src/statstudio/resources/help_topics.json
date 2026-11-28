@@ -6470,7 +6470,7 @@
         "Set Response and check the Predictors to use.",
         "Set Criterion to Auto (default), Regression, or Classification to control the task.",
         "Set Validation holdout (%) (20 default) and Random seed (42).",
-        "Adjust the model settings shown for the selected model, such as Max tree depth, Min samples per leaf, Trees (forest), Hidden units (neural), Boosting rounds, Learning rate, or CV folds (Auto Model).",
+        "Adjust the model settings shown for the selected model, including tree depth, leaf size, complexity parameter (cp), predictors per split (mtry), trees, hidden units, weight decay, maximum iterations, boosting rounds, learning rate, XGBoost subsampling and regularization, SVM cost C and gamma, or CV folds (Auto Model).",
         "Click OK to train the model or compare candidates.",
         "Review Model Summary, Variable Importance, confusion/ROC outputs, predictions, and for Auto Model the Model Comparison and Cross-Validation tables."
       ],
@@ -6483,6 +6483,7 @@
       ],
       "capabilities": [
         "CART, random forest, XGBoost, SVM, neural network, naive Bayes, and AutoML-style model comparison.",
+        "Model-specific tuning for CART cp, forest mtry, neural decay and iterations, XGBoost sampling and regularization, and SVM C/gamma.",
         "Cross-validation, holdout handling, variable importance, confusion matrices, ROC, and predicted values.",
         "Adds prediction columns or generates predicted results where supported."
       ],
@@ -6548,7 +6549,7 @@
         },
         {
           "field": "Validation holdout (%)",
-          "guidance": "20 holds out one fifth of rows for test metrics; 0 evaluates on training data only and can look optimistic."
+          "guidance": "20 holds out one fifth of rows for test metrics; use values up to 99.9 for a larger holdout, provided at least two training rows remain. Auto Model also needs enough training rows for its CV folds and at least two per class. 0 evaluates on training data only and can look optimistic."
         },
         {
           "field": "Random seed",
@@ -6556,11 +6557,35 @@
         },
         {
           "field": "Max tree depth",
-          "guidance": "Deeper trees fit more detail but can overfit; used by CART, XGBoost, and Auto Model."
+          "guidance": "Deeper trees fit more detail but can overfit; used by CART, XGBoost, and Auto Model. Select Unlimited max depth for unconstrained CART and Auto Model trees."
         },
         {
           "field": "Trees (forest)",
           "guidance": "Number of trees for Random Forest and Auto Model; more trees are usually more stable but slower."
+        },
+        {
+          "field": "Complexity parameter (cp)",
+          "guidance": "Minimum cost-complexity improvement required to split a CART tree; also controls the CART candidate in Auto Model. Larger values prune more aggressively."
+        },
+        {
+          "field": "Predictors per split",
+          "guidance": "Maximum features considered at each split for Random Forest and the forest candidate in Auto Model. Use 0 for all predictors; large values cover wide datasets."
+        },
+        {
+          "field": "Weight decay / Max iterations",
+          "guidance": "L2 regularization strength and iteration limit for the neural network, including the neural candidate in Auto Model."
+        },
+        {
+          "field": "XGBoost sampling and regularization",
+          "guidance": "Row subsample, column subsample, minimum child weight, L2, and L1 penalties control boosting stochasticity and overfitting."
+        },
+        {
+          "field": "SVM cost C / Gamma",
+          "guidance": "C controls margin violations; Gamma controls the influence radius. Scale divides by the number of features and their variance, while Auto uses 1 / features."
+        },
+        {
+          "field": "Boosting depth (Auto Model)",
+          "guidance": "Separate tree depth for the XGBoost candidate in Auto Model; Max tree depth controls the CART candidate."
         }
       ],
       "expected": [

@@ -65,7 +65,10 @@ For a development checkout, see [Run from source](#run-from-source).
   analysis (LDA/QDA), canonical correlation, and MANOVA
 - Predictive modeling with CART, Random Forest, Neural Network, SVM, Naive
   Bayes, XGBoost, and Auto Model; holdout/cross-validation, performance metrics,
-  feature importance, confusion matrices, and ROC plots
+  feature importance, confusion matrices, ROC plots, and model-specific tuning
+  for cp, mtry, neural decay/iterations, XGBoost sampling/regularization,
+  SVM C/gamma, holdouts up to 99.9% when enough training data remains, and
+  unlimited CART depth
 - Bayesian linear/logistic regression, two-sample comparisons, and one-way ANOVA
   with MCMC diagnostics and posterior/predictive plots (optional PyMC/ArviZ)
 - Time series summaries, ACF/PACF, stationarity tests, classical and STL

@@ -259,17 +259,44 @@ class PredictiveDialog(BaseDialog):
         self.predictors = self.add_multi("Predictors", [c for c in all_columns(table)], numeric[: min(4, len(numeric))])
         self.predictors.setMaximumHeight(130)
         self.criterion_combo = self.add_combo("Criterion", ["Auto", "Regression", "Classification"], default="Auto")
-        self.validation_spin = self.add_float("Validation holdout (%)", 20.0, 0.0, 50.0, 1)
+        self.validation_spin = self.add_float("Validation holdout (%)", 20.0, 0.0, 99.9, 1)
         self.seed_spin = self.add_int("Random seed", 42, 0, 2_000_000_000)
         self.depth_spin = self.add_int("Max tree depth", 6, 1, 50)
+        self.unlimited_depth_check = self.add_bool("Unlimited max depth", False)
         self.leaf_spin = self.add_int("Min samples per leaf", 1, 1, 1000)
         self.trees_spin = self.add_int("Trees (forest)", 100, 10, 5000)
         self.hidden_spin = self.add_int("Hidden units (neural)", 10, 1, 200)
         self.rounds_spin = self.add_int("Boosting rounds", 100, 10, 5000)
         self.lr_spin = self.add_float("Learning rate", 0.1, 0.001, 1.0, 4)
         self.folds_spin = self.add_int("CV folds (Auto Model)", 5, 2, 20)
+        self.cp_spin = self.add_float("Complexity parameter (cp)", 0.0, 0.0, 1e6, 6)
+        self.mtry_spin = self.add_int("Predictors per split (0 = all)", 0, 0, 1_000_000)
+        self.decay_spin = self.add_float("Weight decay (neural)", 0.0001, 0.0, 1e6, 6)
+        self.max_iter_spin = self.add_int("Max iterations (neural)", 500, 200, 100000)
+        self.subsample_spin = self.add_float("Row subsample (XGBoost)", 1.0, 0.01, 1.0, 4)
+        self.colsample_spin = self.add_float("Column subsample (XGBoost)", 1.0, 0.01, 1.0, 4)
+        self.min_child_weight_spin = self.add_float("Min child weight (XGBoost)", 1.0, 0.0, 1e6, 4)
+        self.reg_lambda_spin = self.add_float("L2 regularization (XGBoost)", 1.0, 0.0, 1e6, 4)
+        self.reg_alpha_spin = self.add_float("L1 regularization (XGBoost)", 0.0, 0.0, 1e6, 4)
+        self.c_spin = self.add_float("Cost C (SVM)", 1.0, 0.0001, 1e6, 4)
+        self.gamma_combo = self.add_combo("Gamma (SVM)", ["Scale", "Auto"], default="Scale")
+        self.boost_depth_spin = self.add_int("Boosting depth (Auto Model)", 3, 1, 50)
+        self.cp_spin.setSingleStep(0.01)
+        self.decay_spin.setSingleStep(0.0001)
+        self.subsample_spin.setSingleStep(0.05)
+        self.colsample_spin.setSingleStep(0.05)
+        self.min_child_weight_spin.setSingleStep(0.5)
+        self.reg_lambda_spin.setSingleStep(0.1)
+        self.reg_alpha_spin.setSingleStep(0.1)
+        self.c_spin.setSingleStep(0.1)
+        self.unlimited_depth_check.toggled.connect(self._update_depth_control)
         self.type_combo.currentTextChanged.connect(self._update_model_controls)
         self._update_model_controls()
+
+    def _update_depth_control(self, *_args) -> None:
+        model = combo_value(self.type_combo) or "CART"
+        unlimited = model in {"CART", "Auto Model"} and self.unlimited_depth_check.isChecked()
+        self.depth_spin.setEnabled(not unlimited)
 
     def _set_visible(self, widget, visible: bool) -> None:
         self._form.setRowVisible(widget, visible)
@@ -277,50 +304,101 @@ class PredictiveDialog(BaseDialog):
     def _update_model_controls(self, *_args) -> None:
         model = combo_value(self.type_combo) or "CART"
         visible = {
-            "CART": {"criterion_combo", "depth_spin", "leaf_spin"},
-            "Random Forest": {"criterion_combo", "leaf_spin", "trees_spin"},
-            "Neural Network": {"criterion_combo", "hidden_spin"},
-            "SVM": {"criterion_combo"},
+            "CART": {"criterion_combo", "depth_spin", "unlimited_depth_check", "leaf_spin", "cp_spin"},
+            "Random Forest": {"criterion_combo", "leaf_spin", "trees_spin", "mtry_spin"},
+            "Neural Network": {"criterion_combo", "hidden_spin", "decay_spin", "max_iter_spin"},
+            "SVM": {"criterion_combo", "c_spin", "gamma_combo"},
             "Naive Bayes": set(),
-            "XGBoost": {"criterion_combo", "depth_spin", "rounds_spin", "lr_spin"},
+            "XGBoost": {
+                "criterion_combo",
+                "depth_spin",
+                "rounds_spin",
+                "lr_spin",
+                "subsample_spin",
+                "colsample_spin",
+                "min_child_weight_spin",
+                "reg_lambda_spin",
+                "reg_alpha_spin",
+            },
             "Auto Model": {
                 "criterion_combo",
                 "depth_spin",
+                "unlimited_depth_check",
+                "boost_depth_spin",
                 "leaf_spin",
                 "trees_spin",
+                "mtry_spin",
                 "hidden_spin",
                 "rounds_spin",
                 "lr_spin",
                 "folds_spin",
+                "cp_spin",
+                "decay_spin",
+                "max_iter_spin",
             },
         }.get(model, set())
         widgets = {
             "criterion_combo": self.criterion_combo,
             "depth_spin": self.depth_spin,
+            "unlimited_depth_check": self.unlimited_depth_check,
+            "boost_depth_spin": self.boost_depth_spin,
             "leaf_spin": self.leaf_spin,
             "trees_spin": self.trees_spin,
+            "mtry_spin": self.mtry_spin,
             "hidden_spin": self.hidden_spin,
             "rounds_spin": self.rounds_spin,
             "lr_spin": self.lr_spin,
             "folds_spin": self.folds_spin,
+            "cp_spin": self.cp_spin,
+            "decay_spin": self.decay_spin,
+            "max_iter_spin": self.max_iter_spin,
+            "subsample_spin": self.subsample_spin,
+            "colsample_spin": self.colsample_spin,
+            "min_child_weight_spin": self.min_child_weight_spin,
+            "reg_lambda_spin": self.reg_lambda_spin,
+            "reg_alpha_spin": self.reg_alpha_spin,
+            "c_spin": self.c_spin,
+            "gamma_combo": self.gamma_combo,
         }
         for name, widget in widgets.items():
             self._set_visible(widget, name in visible)
+        self._update_depth_control()
 
     def apply_params(self, params: dict | None) -> None:
         params = dict(params or {})
         criterion = params.pop("criterion", None)
         if criterion:
             self.criterion_combo.setCurrentText({"auto": "Auto", "regression": "Regression", "classification": "Classification"}.get(str(criterion).lower(), str(criterion).title()))
+        gamma = params.pop("gamma", None)
+        if gamma is not None:
+            self.gamma_combo.setCurrentText("Auto" if str(gamma).lower() == "auto" else "Scale")
+        for key in ("mtry", "rf_mtry"):
+            if key in params:
+                value = params.pop(key)
+                self.mtry_spin.setValue(0 if value is None else int(value))
+        if "max_depth" in params:
+            value = params.pop("max_depth")
+            self.unlimited_depth_check.setChecked(value is None)
+            self.depth_spin.setValue(6 if value is None else int(value))
         aliases = {
-            "max_depth": self.depth_spin,
+            "boost_depth": self.boost_depth_spin,
+            "cp": self.cp_spin,
             "rf_trees": self.trees_spin,
+            "trees": self.trees_spin,
             "rf_min_leaf": self.leaf_spin,
             "min_leaf": self.leaf_spin,
             "leaf": self.leaf_spin,
             "rounds": self.rounds_spin,
             "learning_rate": self.lr_spin,
             "hidden": self.hidden_spin,
+            "decay": self.decay_spin,
+            "max_iter": self.max_iter_spin,
+            "subsample": self.subsample_spin,
+            "colsample": self.colsample_spin,
+            "min_child_weight": self.min_child_weight_spin,
+            "reg_lambda": self.reg_lambda_spin,
+            "reg_alpha": self.reg_alpha_spin,
+            "c": self.c_spin,
             "folds": self.folds_spin,
             "validation": self.validation_spin,
         }
@@ -347,6 +425,8 @@ class PredictiveDialog(BaseDialog):
         response = combo_value(self.response_combo) or ""
         predictors = [p for p in self.predictors.checked_items() if p != response]
         criterion = {"Auto": "auto", "Regression": "regression", "Classification": "classification"}.get(combo_value(self.criterion_combo) or "Auto", "auto")
+        kind = combo_value(self.type_combo)
+        unlimited_depth = self.unlimited_depth_check.isChecked() and kind in {"CART", "Auto Model"}
         return {
             "df": self.df,
             "response": response,
@@ -354,13 +434,25 @@ class PredictiveDialog(BaseDialog):
             "criterion": criterion,
             "validation": self.validation_spin.value(),
             "seed": self.seed_spin.value(),
-            "kind": combo_value(self.type_combo),
-            "max_depth": self.depth_spin.value(),
+            "kind": kind,
+            "max_depth": None if unlimited_depth else self.depth_spin.value(),
+            "boost_depth": self.boost_depth_spin.value(),
+            "cp": self.cp_spin.value(),
+            "mtry": self.mtry_spin.value() or None,
             "leaf": self.leaf_spin.value(),
             "trees": self.trees_spin.value(),
             "hidden": self.hidden_spin.value(),
+            "decay": self.decay_spin.value(),
+            "max_iter": self.max_iter_spin.value(),
             "rounds": self.rounds_spin.value(),
             "learning_rate": self.lr_spin.value(),
+            "subsample": self.subsample_spin.value(),
+            "colsample": self.colsample_spin.value(),
+            "min_child_weight": self.min_child_weight_spin.value(),
+            "reg_lambda": self.reg_lambda_spin.value(),
+            "reg_alpha": self.reg_alpha_spin.value(),
+            "c": self.c_spin.value(),
+            "gamma": (combo_value(self.gamma_combo) or "scale").lower(),
             "folds": self.folds_spin.value(),
         }
 
@@ -374,36 +466,97 @@ class PredictiveDialog(BaseDialog):
         seed = values["seed"]
         kind = values["kind"]
         if kind == "CART":
-            return predictive.cart(df, response, predictors, criterion, values["max_depth"], values["leaf"], 0.0, validation, seed)
+            return predictive.cart(
+                df=df,
+                response=response,
+                predictors=predictors,
+                criterion=criterion,
+                max_depth=values["max_depth"],
+                min_leaf=values["leaf"],
+                cp=values["cp"],
+                validation=validation,
+                seed=seed,
+            )
         if kind == "Random Forest":
-            return predictive.random_forest(df, response, predictors, criterion, values["trees"], None, values["leaf"], validation, seed)
+            return predictive.random_forest(
+                df=df,
+                response=response,
+                predictors=predictors,
+                criterion=criterion,
+                trees=values["trees"],
+                mtry=values["mtry"],
+                min_leaf=values["leaf"],
+                validation=validation,
+                seed=seed,
+            )
         if kind == "Neural Network":
-            return predictive.neural_network(df, response, predictors, criterion, values["hidden"], 0.0001, 500, validation, seed)
+            return predictive.neural_network(
+                df=df,
+                response=response,
+                predictors=predictors,
+                criterion=criterion,
+                hidden=values["hidden"],
+                decay=values["decay"],
+                max_iter=values["max_iter"],
+                validation=validation,
+                seed=seed,
+            )
         if kind == "SVM":
-            return predictive.svm_model(df, response, predictors, criterion, 1.0, "scale", validation, seed)
+            return predictive.svm_model(
+                df=df,
+                response=response,
+                predictors=predictors,
+                criterion=criterion,
+                c=values["c"],
+                gamma=values["gamma"],
+                validation=validation,
+                seed=seed,
+            )
         if kind == "Naive Bayes":
-            return predictive.naive_bayes(df, response, predictors, "classification", validation, seed)
+            return predictive.naive_bayes(
+                df=df,
+                response=response,
+                predictors=predictors,
+                criterion="classification",
+                validation=validation,
+                seed=seed,
+            )
         if kind == "XGBoost":
-            return predictive.xgboost_model(df, response, predictors, criterion, values["rounds"], values["max_depth"], values["learning_rate"], 1.0, 1.0, 1.0, 1.0, 0.0, validation, seed)
+            return predictive.xgboost_model(
+                df=df,
+                response=response,
+                predictors=predictors,
+                criterion=criterion,
+                rounds=values["rounds"],
+                max_depth=values["max_depth"],
+                learning_rate=values["learning_rate"],
+                subsample=values["subsample"],
+                colsample=values["colsample"],
+                min_child_weight=values["min_child_weight"],
+                reg_lambda=values["reg_lambda"],
+                reg_alpha=values["reg_alpha"],
+                validation=validation,
+                seed=seed,
+            )
         return predictive.automl(
-            df,
-            response,
-            predictors,
-            criterion,
-            validation,
-            values["folds"],
-            seed,
-            values["max_depth"],
-            0.0,
-            values["trees"],
-            None,
-            values["leaf"],
-            values["rounds"],
-            values["max_depth"],
-            values["learning_rate"],
-            values["hidden"],
-            0.0001,
-            500,
+            df=df,
+            response=response,
+            predictors=predictors,
+            criterion=criterion,
+            validation=validation,
+            folds=values["folds"],
+            seed=seed,
+            max_depth=values["max_depth"],
+            cp=values["cp"],
+            rf_trees=values["trees"],
+            rf_mtry=values["mtry"],
+            rf_min_leaf=values["leaf"],
+            rounds=values["rounds"],
+            boost_depth=values["boost_depth"],
+            learning_rate=values["learning_rate"],
+            hidden=values["hidden"],
+            decay=values["decay"],
+            max_iter=values["max_iter"],
         )
 
     def make_job(self):

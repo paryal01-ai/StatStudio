@@ -89,14 +89,26 @@ def _prepare(
 
 
 def _split_indices(n: int, y: np.ndarray, validation: float, seed: int, classification: bool) -> tuple[np.ndarray, np.ndarray]:
-    if 0 < validation < 100 and n >= 20:
-        stratify = None
-        if classification:
-            counts = np.unique(y, return_counts=True)[1]
-            if len(counts) and counts.min() >= 2:
-                stratify = y
-        return train_test_split(np.arange(n), test_size=validation / 100.0, random_state=seed, stratify=stratify)
-    return np.arange(n), np.arange(0)
+    try:
+        validation = float(validation)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Validation holdout must be finite and between 0 and 100 percent.") from exc
+    if not np.isfinite(validation) or not (0 <= validation < 100):
+        raise ValueError("Validation holdout must be finite and between 0 and 100 percent.")
+    if validation == 0:
+        return np.arange(n), np.arange(0)
+    test_size = int(np.ceil(validation / 100.0 * n))
+    train_size = n - test_size
+    if test_size < 1 or train_size < 2:
+        raise ValueError(
+            "Validation holdout leaves too few training observations; reduce the holdout percentage."
+        )
+    stratify = None
+    if classification:
+        counts = np.unique(y, return_counts=True)[1]
+        if len(counts) and counts.min() >= 2:
+            stratify = y
+    return train_test_split(np.arange(n), test_size=validation / 100.0, random_state=seed, stratify=stratify)
 
 
 def _split(X: np.ndarray, y: np.ndarray, validation: float, seed: int, classification: bool):
@@ -490,10 +502,19 @@ def automl(
         candidates["XGBoost"] = _model_wrapper("xgboost", classification, {"rounds": rounds, "max_depth": boost_depth, "learning_rate": learning_rate, "seed": seed})
     except Exception:
         pass
-    folds = max(2, min(folds, len(X_train)))
+    if folds < 2:
+        raise ValueError("Auto Model requires at least two cross-validation folds.")
+    folds = min(folds, len(X_train))
+    if folds < 2:
+        raise ValueError("Auto Model requires at least two training observations for cross-validation.")
     if classification:
         min_class = int(pd.Series(y_train).value_counts().min())
-        folds = max(2, min(folds, min_class)) if min_class >= 2 else 2
+        if min_class < 2:
+            raise ValueError(
+                "Auto Model classification requires at least two training observations per class; "
+                "reduce the holdout or provide more data."
+            )
+        folds = min(folds, min_class)
         splitter = StratifiedKFold(n_splits=folds, shuffle=True, random_state=seed)
         scoring = "accuracy"
     else:
@@ -513,7 +534,10 @@ def automl(
             best_score = mean
             best_name = name
     if not rows:
-        raise ValueError("No candidate model could be evaluated.")
+        raise ValueError(
+            "Auto Model could not evaluate any candidate model; reduce the holdout or CV folds, "
+            "or provide more training data."
+        )
     comparison = pd.DataFrame(rows).sort_values(f"CV {scoring}", ascending=False).reset_index(drop=True)
     comparison["Rank"] = np.arange(1, len(comparison) + 1)
     best_model = candidates[best_name]
