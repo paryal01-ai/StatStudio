@@ -115,30 +115,35 @@ def _prepare(
     if not predictors:
         raise ValueError("Choose at least one predictor.")
     imputation = str(imputation or "drop").lower()
-    if imputation not in {"drop", "mean", "median", "mode"}:
-        raise ValueError("Missing-value handling must be Drop rows, Mean, Median, or Mode.")
+    if imputation not in {"drop", "mean", "median", "mode", "hybrid"}:
+        raise ValueError(
+            "Missing-value handling must be Drop rows, Mean, Median, Mode, or Hybrid."
+        )
     frame = df[[response] + predictors].copy()
-    for predictor in predictors:
-        if not pd.api.types.is_numeric_dtype(frame[predictor]):
-            frame[predictor] = frame[predictor].astype(object)
-            frame[predictor] = frame[predictor].where(frame[predictor].notna(), "(missing)")
     frame = frame.dropna(subset=[response])
     numeric_predictors = [p for p in predictors if pd.api.types.is_numeric_dtype(frame[p])]
-    if numeric_predictors:
-        if imputation == "drop":
-            frame = frame.dropna(subset=numeric_predictors)
-        else:
-            for predictor in numeric_predictors:
-                if imputation == "mean":
-                    fill = frame[predictor].mean()
-                elif imputation == "median":
-                    fill = frame[predictor].median()
-                else:
-                    modes = frame[predictor].mode(dropna=True)
-                    fill = modes.iloc[0] if not modes.empty else 0.0
-                if not np.isfinite(fill):
-                    fill = 0.0
+    categorical_predictors = [p for p in predictors if p not in numeric_predictors]
+    if imputation == "drop":
+        frame = frame.dropna(subset=predictors)
+    else:
+        for predictor in numeric_predictors:
+            if imputation in {"mean", "hybrid"}:
+                fill = frame[predictor].mean()
+            elif imputation == "median":
+                fill = frame[predictor].median()
+            else:
+                modes = frame[predictor].mode(dropna=True)
+                fill = modes.iloc[0] if not modes.empty else 0.0
+            if not np.isfinite(fill):
+                fill = 0.0
+            frame[predictor] = frame[predictor].fillna(fill)
+        for predictor in categorical_predictors:
+            frame[predictor] = frame[predictor].astype(object)
+            if imputation in {"mode", "hybrid"}:
+                modes = frame[predictor].mode(dropna=True)
+                fill = modes.iloc[0] if not modes.empty else "(missing)"
                 frame[predictor] = frame[predictor].fillna(fill)
+            frame[predictor] = frame[predictor].where(frame[predictor].notna(), "(missing)")
     if len(frame) < 10:
         raise ValueError("At least ten complete rows are required.")
     if criterion == "classification":

@@ -481,6 +481,9 @@ def test_predictive_dialog_restores_new_parameters(app, sample_table):
         assert dialog.threshold_spin.value() == pytest.approx(0.7)
         assert dialog.balance_check.isChecked()
         assert dialog.learning_curve_check.isChecked()
+
+        dialog.apply_params({"imputation": "hybrid"})
+        assert dialog.imputation_combo.currentText() == "Hybrid"
     finally:
         dialog.deleteLater()
 

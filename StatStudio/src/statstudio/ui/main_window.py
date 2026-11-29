@@ -3150,6 +3150,8 @@ class MainWindow(QMainWindow):
             return ["bayes_trace", "bayes_forest", "bayes_posterior", "bayes_ppc"]
         if analysis_type == "bayesian_optimization":
             return ["contour", "bar"]
+        if analysis_type == "pca":
+            return ["scree", "correlation_heatmap"]
         if analysis_type in {
             "predictive",
             "cart",

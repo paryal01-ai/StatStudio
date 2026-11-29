@@ -97,8 +97,12 @@ software before regulated or publication-critical use.
   - Balanced class weights are available for CART, random forest, and SVM;
     binary XGBoost uses `scale_pos_weight`. Neural networks and Naive Bayes do
     not expose class-weight control.
-  - Numeric missing predictors can be dropped (default), mean/median imputed,
-    or mode imputed; categorical missing values become a `(missing)` level.
+  - Missing predictors can be dropped (default), mean/median imputed, mode
+    imputed, or hybrid imputed. Mean/median fill numeric predictors and leave
+    categorical missing as a `(missing)` level; mode fills both numeric and
+    categorical predictors with their most frequent value; hybrid uses the mean
+    for numeric predictors and the mode for categorical predictors. Drop rows
+    removes any row with a missing numeric or categorical predictor.
   - CART trees are drawn to a maximum display depth of four levels with a
     truncation note. Learning curves are opt-in, and partial dependence is
     computed for the top two numeric predictors for regression or binary

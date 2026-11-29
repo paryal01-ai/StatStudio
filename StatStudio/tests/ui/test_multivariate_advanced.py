@@ -4,6 +4,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from statstudio.core.project import Project
+from statstudio.stats import multivariate
 from statstudio.ui.command_catalog import build_catalog
 from statstudio.ui.dialogs.stats_dialogs import (
     CanonicalCorrelationDialog,
@@ -121,3 +122,15 @@ def test_fixed_multivariate_dialogs_lock_model(app, sample_table):
             assert dialog._request()["kind"] == kind
         finally:
             dialog.deleteLater()
+
+
+def test_pca_report_keeps_scree_biplot_and_loadings_heatmap(app, sample_table):
+    window = MainWindow(Project())
+    try:
+        window._add_table(sample_table)
+        result = multivariate.pca(sample_table.data, ["x", "y", "z"], 2)
+        window.show_result(result)
+        assert {"scree", "pca_biplot", "correlation_heatmap"} <= {plot.kind for plot in result.plots}
+        assert result.deferred_plots == []
+    finally:
+        window.close()

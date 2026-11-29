@@ -103,3 +103,37 @@ def test_imputation_and_learning_curve(frame):
 def test_threshold_validation(frame):
     with pytest.raises(ValueError):
         predictive.cart(frame, "label", ["x", "z"], criterion="classification", threshold=1.5)
+
+
+def test_categorical_imputation_modes():
+    rng = np.random.default_rng(5)
+    n = 30
+    data = pd.DataFrame(
+        {
+            "x": rng.normal(size=n),
+            "cat": ["a"] * 15 + ["b"] * 10 + ["c"] * 5,
+            "y": rng.normal(size=n),
+        }
+    )
+    data.loc[data.index[:4], "x"] = np.nan
+    data.loc[[1, 5], "cat"] = None
+
+    dropped, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", "drop")
+    assert len(dropped) == 25
+    assert "(missing)" not in set(dropped["cat"])
+
+    for method in ("mean", "median"):
+        prepared, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", method)
+        assert len(prepared) == 30
+        assert prepared["x"].isna().sum() == 0
+        assert int((prepared["cat"] == "(missing)").sum()) == 2
+
+    for method in ("mode", "hybrid"):
+        prepared, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", method)
+        assert len(prepared) == 30
+        assert prepared["x"].isna().sum() == 0
+        assert "(missing)" not in set(prepared["cat"])
+        assert set(prepared.loc[[1, 5], "cat"]) == {"a"}
+
+    hybrid, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", "hybrid")
+    assert float(hybrid["x"].mean()) == pytest.approx(float(data["x"].mean()))

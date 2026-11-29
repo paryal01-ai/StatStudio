@@ -263,7 +263,7 @@ class PredictiveDialog(BaseDialog):
         self.seed_spin = self.add_int("Random seed", 42, 0, 2_000_000_000)
         self.imputation_combo = self.add_combo(
             "Missing values",
-            ["Drop rows", "Mean", "Median", "Mode"],
+            ["Drop rows", "Mean", "Median", "Mode", "Hybrid"],
             default="Drop rows",
         )
         self.threshold_spin = self.add_float("Classification threshold", 0.5, 0.0, 1.0, 2)
@@ -422,6 +422,7 @@ class PredictiveDialog(BaseDialog):
                 "mean": "Mean",
                 "median": "Median",
                 "mode": "Mode",
+                "hybrid": "Hybrid",
             }.get(str(imputation).lower(), "Drop rows")
             self.imputation_combo.setCurrentText(label)
         threshold = params.pop("threshold", None)
@@ -529,6 +530,7 @@ class PredictiveDialog(BaseDialog):
             "Mean": "mean",
             "Median": "median",
             "Mode": "mode",
+            "Hybrid": "hybrid",
         }.get(combo_value(self.imputation_combo) or "Drop rows", "drop")
         return {
             "df": self.df,
