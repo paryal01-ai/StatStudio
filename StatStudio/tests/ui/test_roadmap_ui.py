@@ -2,6 +2,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pandas as pd
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -111,3 +112,33 @@ def test_main_window_exposes_new_actions(app):
     for label in ["Distribution Identification...", "Tolerance Interval...", "Process Screening...", "Response Simulation...", "Multi-Response Optimization..."]:
         assert label in actions
     window.close()
+
+
+def test_quality_dialog_presets_tabs_and_restores_sample_size(app):
+    frame = pd.DataFrame(
+        {
+            "Defects": [2, 3, 1, 4, 2, 3],
+            "N": [50, 60, 55, 70, 50, 65],
+            "Batch": ["a", "b", "c", "d", "e", "f"],
+        }
+    )
+    quality_table = DataTable(frame, "SPC")
+    quality = QualityDialog(quality_table)
+    quality.apply_kind("capability")
+    assert quality._tabs.tabText(quality._tabs.currentIndex()) == "Capability / Advanced"
+    quality.apply_kind("gage_rr")
+    assert quality._tabs.tabText(quality._tabs.currentIndex()) == "Gage / Agreement"
+    quality.apply_params(
+        {
+            "chart": "p",
+            "column": "Defects",
+            "sample_size_column": "N",
+            "sample_size": 75,
+            "rules": 6,
+        }
+    )
+    assert quality.type_combo.currentText() == "p Chart"
+    assert quality.sample_size_combo.currentData() == "N"
+    assert quality.sample_size_spin.value() == 75
+    assert quality.rules_spin.value() == 6
+    quality.deleteLater()

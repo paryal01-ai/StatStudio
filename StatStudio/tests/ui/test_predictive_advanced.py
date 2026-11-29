@@ -528,3 +528,37 @@ def test_predictive_dialog_forwards_new_parameters(app, sample_table, monkeypatc
         assert "class_weight" not in values
     finally:
         dialog.deleteLater()
+
+
+def test_random_forest_criterion_options_follow_task(app, sample_table):
+    dialog = PredictiveDialog(sample_table)
+    try:
+        dialog.type_combo.setCurrentText("Random Forest")
+        dialog.criterion_combo.setCurrentText("Classification")
+        choices = {dialog.rf_criterion_combo.itemData(index) for index in range(dialog.rf_criterion_combo.count())}
+        assert {"Auto", "Gini", "Entropy", "Log loss"} <= choices
+        assert "Squared error" not in choices
+        dialog.rf_criterion_combo.setCurrentText("Gini")
+        assert dialog._request()["rf_criterion"] == "gini"
+
+        dialog.criterion_combo.setCurrentText("Regression")
+        choices = {dialog.rf_criterion_combo.itemData(index) for index in range(dialog.rf_criterion_combo.count())}
+        assert {"Auto", "Squared error", "Friedman MSE", "Absolute error", "Poisson"} <= choices
+        assert "Gini" not in choices
+        dialog.rf_criterion_combo.setCurrentText("Poisson")
+        assert dialog._request()["rf_criterion"] == "poisson"
+    finally:
+        dialog.deleteLater()
+
+
+def test_multiclass_threshold_control_is_hidden(app, sample_table):
+    dialog = PredictiveDialog(sample_table)
+    try:
+        dialog.type_combo.setCurrentText("Random Forest")
+        dialog.criterion_combo.setCurrentText("Classification")
+        dialog.response_combo.setCurrentIndex(dialog.response_combo.findData("group"))
+        assert not _visible(dialog, "threshold_spin")
+        dialog.response_combo.setCurrentIndex(dialog.response_combo.findData("flag"))
+        assert _visible(dialog, "threshold_spin")
+    finally:
+        dialog.deleteLater()

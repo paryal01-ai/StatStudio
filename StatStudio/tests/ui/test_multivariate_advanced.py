@@ -134,3 +134,10 @@ def test_pca_report_keeps_scree_biplot_and_loadings_heatmap(app, sample_table):
         assert result.deferred_plots == []
     finally:
         window.close()
+
+
+def test_pca_with_one_component_omits_empty_biplot(app, sample_table):
+    result = multivariate.pca(sample_table.data, ["x", "y", "z"], 1)
+    kinds = {plot.kind for plot in result.plots}
+    assert "scree" in kinds
+    assert "pca_biplot" not in kinds

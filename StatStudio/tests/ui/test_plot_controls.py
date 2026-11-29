@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from PySide6.QtWidgets import QApplication, QSizePolicy
 
-from statstudio.core.project import Project
+from statstudio.core.project import Project, ReportRecord
 from statstudio.core.table import DataTable
 from statstudio.plots.registry import build_figure
 from statstudio.stats import quality
@@ -686,3 +686,37 @@ def test_scatter_plot_page_shows_brush_button(app, sample_table):
     finally:
         window.close()
 
+
+def test_legacy_spc_plot_params_still_include_paired_range_chart(app):
+    frame = pd.DataFrame(
+        {
+            "Subgroup": [f"S{i // 3}" for i in range(12)],
+            "Measure": [10, 11, 9, 10, 12, 10, 9, 10, 11, 11, 13, 10],
+        }
+    )
+    table = DataTable(frame, "SPC")
+    result = quality.spc_chart(frame, "Measure", "xbar_r", subgroup="Subgroup")
+    result.source_table = table.name
+    record = ReportRecord(
+        title=result.title,
+        html="",
+        kind="control_chart",
+        source_table=table.name,
+        params={
+            "plot_params": [
+                {
+                    "kind": "control_chart",
+                    "title": "X-bar Chart (XBAR_R)",
+                    "params": {},
+                    "include_in_report": True,
+                }
+            ]
+        },
+    )
+    window = MainWindow(Project())
+    try:
+        window._add_table(table)
+        window._apply_recomputed_record(record, result)
+        assert [plot.title for plot in result.plots] == ["X-bar Chart (XBAR_R)", "Range Chart"]
+    finally:
+        window.close()

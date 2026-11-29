@@ -59,13 +59,29 @@ class PredictionSession:
     test_idx: np.ndarray
 
     def to_frame(self) -> pd.DataFrame:
+        def unique_name(base: str, used: set[str]) -> str:
+            if base not in used:
+                used.add(base)
+                return base
+            index = 2
+            while f"{base} {index}" in used:
+                index += 1
+            name = f"{base} {index}"
+            used.add(name)
+            return name
+
         frame = self.frame.reset_index(drop=True).copy()
-        if self.response in frame.columns:
-            frame = frame.rename(columns={self.response: "Actual"})
+        used = set(frame.columns)
+        actual_name = "Actual"
+        if self.response in frame.columns and self.response != actual_name:
+            actual_name = unique_name("Actual", used)
+            frame = frame.rename(columns={self.response: actual_name})
+        split_name = unique_name("Split", used)
         split = np.full(len(frame), "Train", dtype=object)
         if len(self.test_idx):
             split[np.asarray(self.test_idx, dtype=int)] = "Test"
-        frame["Split"] = split
+        frame[split_name] = split
+        prediction_name = unique_name("Prediction", used)
         if self.classification:
             probability = None
             if hasattr(self.model, "predict_proba"):
@@ -73,21 +89,24 @@ class PredictionSession:
                     probability = np.asarray(self.model.predict_proba(self.encoded))
                 except Exception:
                     probability = None
-            if probability is not None and probability.ndim == 2 and probability.shape[1] == 2:
-                predicted = (probability[:, 1] >= self.threshold).astype(int)
+            classes = np.asarray(getattr(self.model, "classes_", np.arange(probability.shape[1]) if probability is not None else []), dtype=int)
+            if probability is not None and probability.ndim == 2 and probability.shape[1] == 2 and len(classes) == 2:
+                predicted = np.where(probability[:, 1] >= self.threshold, int(classes[1]), int(classes[0]))
             else:
                 predicted = np.asarray(self.model.predict(self.encoded)).astype(int)
             display = self.label_map or {}
-            frame["Prediction"] = [display.get(int(value), value) for value in predicted]
+            frame[prediction_name] = [display.get(int(value), value) for value in predicted]
             if probability is not None and probability.ndim == 2:
                 for index in range(probability.shape[1]):
-                    label = display.get(index, str(index))
-                    frame[f"Probability: {label}"] = probability[:, index]
+                    class_id = int(classes[index]) if index < len(classes) else index
+                    label = display.get(class_id, str(class_id))
+                    frame[unique_name(f"Probability: {label}", used)] = probability[:, index]
         else:
             predicted = np.asarray(self.model.predict(self.encoded), dtype=float)
-            frame["Prediction"] = predicted
-            actual = pd.to_numeric(frame["Actual"], errors="coerce")
-            frame["Residual"] = actual.to_numpy(dtype=float) - predicted
+            frame[prediction_name] = predicted
+            actual = pd.to_numeric(frame[actual_name], errors="coerce")
+            residual_name = unique_name("Residual", used)
+            frame[residual_name] = actual.to_numpy(dtype=float) - predicted
         return frame
 
 
@@ -188,7 +207,13 @@ def _split_indices(n: int, y: np.ndarray, validation: float, seed: int, classifi
         counts = np.unique(y, return_counts=True)[1]
         if len(counts) and counts.min() >= 2:
             stratify = y
-    return train_test_split(np.arange(n), test_size=validation / 100.0, random_state=seed, stratify=stratify)
+    train, test = train_test_split(np.arange(n), test_size=validation / 100.0, random_state=seed, stratify=stratify)
+    if classification and set(np.unique(y[train])) != set(np.unique(y)):
+        raise ValueError(
+            "The training split is missing one or more classes; reduce the validation holdout, "
+            "change the split seed, or provide more observations."
+        )
+    return train, test
 
 
 def _split(X: np.ndarray, y: np.ndarray, validation: float, seed: int, classification: bool):
@@ -268,12 +293,10 @@ def _importance(model, feature_names: list[str], X: np.ndarray, y: np.ndarray) -
     return frame.sort_values("Importance", ascending=False).reset_index(drop=True)
 
 
-def _add_cv_outputs(result: AnalysisResult, scores: np.ndarray, classification: bool) -> None:
+def _add_cv_outputs(result: AnalysisResult, scores: np.ndarray) -> None:
     scores = np.asarray(scores, dtype=float)
     if not len(scores):
         return
-    if not classification:
-        scores = -scores
     frame = pd.DataFrame({"Fold": [f"Fold {index + 1}" for index in range(len(scores))], "Score": scores})
     result.add_table("Cross-Validation Folds", frame.copy())
     result.add_plot("cv_scores", {"x": "Fold", "y": "Score"}, title="Cross-Validation Scores", data=frame)
@@ -504,7 +527,8 @@ def _add_common_outputs(
             )
             rows = []
             for label in labels:
-                entry = report.get(str(label)) or report.get(label) or {}
+                class_label = str(display.get(int(label), label))
+                entry = report.get(class_label) or report.get(str(label)) or report.get(label) or {}
                 rows.append(
                     {
                         "Class": display.get(int(label), label),
@@ -675,7 +699,10 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
             if classification
             else {"squared_error", "friedman_mse", "absolute_error", "poisson"}
         )
-        if split_criterion in allowed:
+        if split_criterion is not None:
+            if split_criterion not in allowed:
+                task = "classification" if classification else "regression"
+                raise ValueError(f"Split criterion '{split_criterion}' is not supported for {task}.")
             common["criterion"] = split_criterion
         return RandomForestClassifier(**common) if classification else RandomForestRegressor(**common)
     if kind == "svm":
@@ -799,6 +826,11 @@ def _run_model(
     if class_weight:
         result_params["class_weight"] = class_weight
     result = AnalysisResult(title=title, analysis_type=kind, params=result_params)
+    if classification and abs(threshold - 0.5) > 1e-12:
+        result.notes = (
+            "Holdout metrics use the selected decision threshold. Cross-validation and learning-curve "
+            "diagnostics use the default 0.5 threshold."
+        )
     result.add_table("Model Summary", _outcome_table(kind.replace("_", " ").title(), train_metrics, test_metrics, {**(extra or {}), "train_n": len(X_train), "test_n": len(X_test), "Evaluation": "Test holdout" if len(X_test) else "Training", "Predictors": len(feature_names)}))
     importance = _importance(model, feature_names, evaluation_X, evaluation_y)
     if not importance.empty:
@@ -816,11 +848,10 @@ def _run_model(
             splitter = KFold(n_splits=folds, shuffle=True, random_state=seed)
             scoring = "neg_root_mean_squared_error"
         scores = cross_val_score(clone(model), X_train, y_train, cv=splitter, scoring=scoring, n_jobs=-1)
-        cv_value = float(np.mean(scores))
-        if not classification:
-            cv_value = -cv_value
-        result.add_table("Cross-Validation", pd.DataFrame([{"Folds": folds, "Metric": scoring, "Score": cv_value, "Std Dev": float(np.std(scores))}]))
-        _add_cv_outputs(result, scores, classification)
+        display_scores = np.asarray(scores, dtype=float) if classification else -np.asarray(scores, dtype=float)
+        metric_label = "Accuracy" if classification else "RMSE"
+        result.add_table("Cross-Validation", pd.DataFrame([{"Folds": folds, "Metric": metric_label, "Score": float(np.mean(display_scores)), "Std Dev": float(np.std(display_scores))}]))
+        _add_cv_outputs(result, display_scores)
     except Exception:
         splitter = None
     _add_common_outputs(result, evaluation_y, y_pred, classification, probability, label_map, evaluation_matrix)
@@ -895,7 +926,9 @@ def _predict_with_threshold(
     threshold: float,
 ) -> np.ndarray:
     if classification and matrix is not None and matrix.shape[1] == 2:
-        return (matrix[:, 1] >= threshold).astype(int)
+        classes = np.asarray(getattr(model, "classes_", [0, 1]), dtype=int)
+        if len(classes) == 2:
+            return np.where(matrix[:, 1] >= threshold, int(classes[1]), int(classes[0]))
     return np.asarray(model.predict(X))
 
 
@@ -1134,16 +1167,18 @@ def automl(
     rows = []
     fold_scores: dict[str, np.ndarray] = {}
     best_name = None
-    best_score = -np.inf
+    best_score = -np.inf if classification else np.inf
+    metric_label = "Accuracy" if classification else "RMSE"
     for name, model in candidates.items():
         try:
             scores = cross_val_score(model, X_train, y_train, cv=splitter, scoring=scoring, n_jobs=-1)
         except Exception:
             continue
-        mean = float(np.mean(scores))
-        fold_scores[name] = np.asarray(scores, dtype=float)
-        rows.append({"Model": name, f"CV {scoring}": mean, "CV Std": float(np.std(scores)), "Folds": folds})
-        if mean > best_score:
+        display_scores = np.asarray(scores, dtype=float) if classification else -np.asarray(scores, dtype=float)
+        mean = float(np.mean(display_scores))
+        fold_scores[name] = display_scores
+        rows.append({"Model": name, f"CV {metric_label}": mean, "CV Std": float(np.std(display_scores)), "Folds": folds})
+        if (classification and mean > best_score) or (not classification and mean < best_score):
             best_score = mean
             best_name = name
     if not rows:
@@ -1151,7 +1186,7 @@ def automl(
             "Auto Model could not evaluate any candidate model; reduce the holdout or CV folds, "
             "or provide more training data."
         )
-    comparison = pd.DataFrame(rows).sort_values(f"CV {scoring}", ascending=False).reset_index(drop=True)
+    comparison = pd.DataFrame(rows).sort_values(f"CV {metric_label}", ascending=not classification).reset_index(drop=True)
     comparison["Rank"] = np.arange(1, len(comparison) + 1)
     best_model = candidates[best_name]
     best_model.fit(X_train, y_train)
@@ -1205,13 +1240,18 @@ def automl(
         analysis_type="automl",
         params=result_params,
     )
+    if classification and abs(threshold - 0.5) > 1e-12:
+        result.notes = (
+            "Holdout metrics use the selected decision threshold. Model selection, cross-validation, "
+            "and learning-curve diagnostics use the default 0.5 threshold."
+        )
     result.add_table("Model Comparison", comparison)
     result.add_table(
         "Best Model",
         pd.DataFrame(
             [
                 ("Selected model", best_name),
-                ("CV metric", scoring),
+                ("CV metric", metric_label),
                 ("CV score", best_score),
                 ("Training N", len(X_train)),
                 ("Test N", len(X_test)),
@@ -1223,7 +1263,7 @@ def automl(
         ),
     )
     if best_name in fold_scores:
-        _add_cv_outputs(result, fold_scores[best_name], classification)
+        _add_cv_outputs(result, fold_scores[best_name])
     importance = _importance(best_model, feature_names, evaluation_X, evaluation_y)
     if not importance.empty:
         result.add_table("Variable Importance", importance)
@@ -1257,8 +1297,8 @@ def automl(
         train_idx=np.asarray(train_idx, dtype=int),
         test_idx=np.asarray(test_idx, dtype=int),
     )
-    result.add_plot("model_comparison", {"model": "Model", "score": f"CV {scoring}"}, title="Model Comparison", data=comparison)
-    result.summary = f"Best model: {best_name} with CV {scoring} = {best_score:.4g} across {folds} folds."
+    result.add_plot("model_comparison", {"model": "Model", "score": f"CV {metric_label}"}, title="Model Comparison", data=comparison)
+    result.summary = f"Best model: {best_name} with CV {metric_label} = {best_score:.4g} across {folds} folds."
     return result
 
 

@@ -85,15 +85,54 @@ def test_predictive_plots_are_minimized_except_importance(app, sample_table):
             assert entry["collapsed"] is True
             assert entry["toggle"].text() == "+"
             assert entry["splitter"].isHidden()
-            assert entry["plot"].include_in_report is True
+            assert entry["plot"].include_in_report is False
+
+        included = {plot.kind for plot in result.plots if plot.include_in_report}
+        assert included == {"importance"}
 
         entries["roc"]["toggle"].click()
         assert entries["roc"]["collapsed"] is False
         assert entries["roc"]["toggle"].text() == "-"
         assert not entries["roc"]["splitter"].isHidden()
         assert entries["roc"]["plot"].include_in_report is True
+        assert "roc" in {plot.kind for plot in result.plots if plot.include_in_report}
+
+        view.refresh()
+        refreshed = {entry["plot"].kind: entry for entry in view._plot_views}
+        assert refreshed["importance"]["collapsed"] is False
+        assert refreshed["roc"]["collapsed"] is False
+        assert refreshed["pr_curve"]["collapsed"] is True
 
         texts = [label.text() for label in view.findChildren(QLabel)]
         assert not any(text.startswith(("Rows:", "Columns:", "Selected:")) for text in texts)
+    finally:
+        window.close()
+
+
+def test_restored_live_predictive_report_keeps_save_predictions(app, sample_table):
+    window = MainWindow(Project())
+    try:
+        window._add_table(sample_table)
+        result = predictive.cart(
+            sample_table.data,
+            "flag",
+            ["x", "z"],
+            criterion="classification",
+            validation=20,
+            max_depth=3,
+        )
+        result.source_table = sample_table.name
+        view = window.show_result(result)
+        record = view.report_record
+        assert record is not None
+        assert window._restore_analysis_report(record)
+        restored = window.report_views[-1]
+        buttons = {button.text() for button in restored.findChildren(QPushButton)}
+        assert "Save Predictions..." in buttons
+        entries = {entry["plot"].kind: entry for entry in restored._plot_views}
+        assert entries["importance"]["collapsed"] is False
+        assert entries["importance"]["plot"].include_in_report is True
+        assert entries["roc"]["collapsed"] is True
+        assert entries["roc"]["plot"].include_in_report is False
     finally:
         window.close()

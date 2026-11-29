@@ -413,7 +413,7 @@ SPECS: tuple[HubCommandSpec, ...] = (
         ("Analyze", "Quality", "Variance Components..."),
         "Quality",
         "Estimate variance components for crossed or nested random factors.",
-        ("variance components", "variance", "random effects", "nested", "crossed", "ems"),
+        ("variance components", "vca", "components of variation", "variance decomposition", "random effects", "nested anova", "crossed", "ems"),
     ),
     HubCommandSpec(
         "analyze.power",

@@ -88,6 +88,48 @@ def test_nested_components_and_f_tests_use_nesting_denominators():
     assert anova.loc["Line", "F"] == pytest.approx(expected_f)
     degrees = anova.loc["Operator(Line)", "df"]
     assert anova.loc["Line", "p-value"] == pytest.approx(stats.f.sf(expected_f, anova.loc["Line", "df"], degrees))
+    assert anova["df"].sum() == len(frame) - 1
+    total_ss = float(((frame["Strength"] - frame["Strength"].mean()) ** 2).sum())
+    assert anova["Sum Sq"].sum() == pytest.approx(total_ss)
+    assert anova.loc["Operator(Line)", "df"] == 3 * (4 - 1)
+
+
+def test_one_factor_crossed_does_not_claim_interaction():
+    frame = _crossed_frame()[["Strength", "Machine"]]
+    result = variance_components.variance_components(frame, "Strength", ["Machine"])
+    summary = _table(result, "Design Summary").set_index("Metric")["Value"]
+    assert summary["Interaction"] == "Not included"
+    assert result.params["interaction"] is False
+
+
+def test_one_factor_nested_design_is_rejected():
+    frame = _crossed_frame()[["Strength", "Machine"]]
+    with pytest.raises(ValueError, match="Nested designs require at least two random factors"):
+        variance_components.variance_components(frame, "Strength", ["Machine"], design="nested")
+
+
+def test_three_level_nested_design_partitions_df_and_sums_of_squares():
+    rng = np.random.default_rng(31)
+    rows = []
+    for a in range(2):
+        for b in range(3):
+            for c in range(2):
+                for replicate in range(3):
+                    rows.append(
+                        {
+                            "y": rng.normal(20 + a + b, 1.0),
+                            "A": f"a{a}",
+                            "B": f"a{a}b{b}",
+                            "C": f"a{a}b{b}c{c}",
+                        }
+                    )
+    frame = pd.DataFrame(rows)
+    result = variance_components.variance_components(frame, "y", ["A", "B", "C"], design="nested")
+    anova = _table(result, "ANOVA")
+    assert anova["df"].sum() == len(frame) - 1
+    total_ss = float(((frame["y"] - frame["y"].mean()) ** 2).sum())
+    assert anova["Sum Sq"].sum() == pytest.approx(total_ss)
+    assert list(anova["Source"]) == ["A", "B(A)", "C(B(A))", "Error"]
 
 
 def test_three_factor_crossed_design_reports_all_components():

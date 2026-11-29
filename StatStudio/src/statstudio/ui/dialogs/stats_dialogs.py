@@ -1523,6 +1523,12 @@ class QualityDialog(BaseDialog):
             self.type_combo.setCurrentText(label)
         elif kind == "control_chart":
             self.type_combo.setCurrentText("Individuals / Moving Range")
+        if kind == "capability":
+            self.select_page("Capability / Advanced")
+        elif kind in {"gage_rr", "attribute_agreement"}:
+            self.select_page("Gage / Agreement")
+        elif label or kind == "control_chart":
+            self.select_page("Main")
 
     def apply_params(self, params: dict | None) -> None:
         params = dict(params or {})
@@ -1565,6 +1571,15 @@ class QualityDialog(BaseDialog):
             }.get(sigma_method)
             if label:
                 self.sigma_combo.setCurrentText(label)
+        if "sample_size" in params:
+            value = params.pop("sample_size")
+            if value is not None:
+                self.sample_size_spin.setValue(int(value))
+        if "sample_size_column" in params:
+            value = params.pop("sample_size_column")
+            index = self.sample_size_combo.findData(value)
+            if index >= 0:
+                self.sample_size_combo.setCurrentIndex(index)
         nonnormal = params.pop("nonnormal", None)
         if nonnormal:
             if nonnormal == "boxcox":
@@ -1700,8 +1715,37 @@ class VarianceComponentsDialog(BaseDialog):
         note.setStyleSheet("color:#5a6270;")
         self.add_row("", note)
         self.design_combo.currentTextChanged.connect(self._sync_controls)
+        self.response_combo.currentIndexChanged.connect(self._sync_factor_choices)
         self.factor1_combo.currentIndexChanged.connect(self._sync_controls)
         self.factor2_combo.currentIndexChanged.connect(self._sync_controls)
+        self._sync_controls()
+
+    def _sync_factor_choices(self, *_args) -> None:
+        response = combo_value(self.response_combo)
+        factor_choices = [name for name in all_columns(self.table) if name != response]
+        low = [name for name in low_cardinality_columns(self.table) if name != response]
+        defaults = [
+            low[0] if low else (factor_choices[0] if factor_choices else None),
+            low[1] if len(low) > 1 else None,
+            low[2] if len(low) > 2 else None,
+        ]
+        for combo, default in zip(
+            (self.factor1_combo, self.factor2_combo, self.factor3_combo),
+            defaults,
+            strict=False,
+        ):
+            current = combo_value(combo)
+            combo.blockSignals(True)
+            combo.clear()
+            if combo is not self.factor1_combo:
+                combo.addItem("(none)", None)
+            for name in factor_choices:
+                combo.addItem(str(name), str(name))
+            target = current if current in factor_choices else default
+            index = combo.findData(target) if target is not None else combo.findData(None)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+            combo.blockSignals(False)
         self._sync_controls()
 
     def _sync_controls(self, *_args) -> None:

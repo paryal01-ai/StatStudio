@@ -459,6 +459,12 @@ class ReportView(QWidget):
             self._add_table(table, index)
         for plot in self.result.plots:
             self._add_plot(plot, defer=self.defer_plots)
+        if self.minimize_plots and self._plot_views and not any(plot.kind == "importance" for plot in self.result.plots):
+            first = self._plot_views[0]
+            if first.get("collapsed"):
+                first["plot"].collapsed = False
+                first["plot"].include_in_report = True
+                self._apply_collapsed(first)
         if self.result.notes:
             note = QLabel(self.result.notes)
             note.setWordWrap(True)
@@ -585,10 +591,14 @@ class ReportView(QWidget):
         outer_layout.setSpacing(0)
         heading_row = QHBoxLayout()
         toggle = QToolButton()
-        collapsed_default = self.minimize_plots and plot.kind != "importance"
+        if self.minimize_plots:
+            if plot.collapsed is None:
+                plot.collapsed = (plot.kind != "importance") or not plot.include_in_report
+            plot.include_in_report = not bool(plot.collapsed)
+        collapsed_default = self.minimize_plots and bool(plot.collapsed)
         if self.minimize_plots:
             toggle.setText("+" if collapsed_default else "-")
-            toggle.setToolTip("Expand or collapse this plot")
+            toggle.setToolTip("Expand or collapse this plot and include or exclude it from exports")
         else:
             toggle.setText("-" if plot.include_in_report else "+")
             toggle.setToolTip("Include or exclude this plot from the exported report")
@@ -1177,6 +1187,8 @@ class ReportView(QWidget):
         self._sync_replay_plot(plot)
         self._render_plot_body(entry)
         self._refresh_heading(plot)
+        if self.minimize_plots:
+            self._apply_collapsed(entry)
         if self.report_changed is not None:
             self.report_changed()
 
@@ -1198,13 +1210,21 @@ class ReportView(QWidget):
 
     def _toggle_collapsed(self, entry: dict) -> None:
         entry["collapsed"] = not entry.get("collapsed", False)
+        plot = entry["plot"]
+        plot.collapsed = bool(entry["collapsed"])
+        plot.include_in_report = not plot.collapsed
         self._apply_collapsed(entry)
+        if self.report_changed is not None:
+            self.report_changed()
 
     def _apply_collapsed(self, entry: dict) -> None:
         collapsed = bool(entry.get("collapsed"))
         splitter = entry.get("splitter")
         if splitter is not None:
             splitter.setVisible(not collapsed)
+        body = entry.get("body")
+        if body is not None:
+            body.setVisible(not collapsed)
         entry["toggle"].setText("+" if collapsed else "-")
         brush = entry.get("brush_button")
         if brush is not None:

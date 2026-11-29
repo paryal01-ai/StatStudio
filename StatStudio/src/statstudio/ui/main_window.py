@@ -1305,6 +1305,7 @@ class MainWindow(QMainWindow):
             table=table,
             report_changed=report_changed,
             create_subset=self._create_subset_from_selection,
+            save_predictions=lambda: self._save_predictions(result),
         )
         view_holder["view"] = view
         view.title_label.setText(title)
@@ -1326,6 +1327,7 @@ class MainWindow(QMainWindow):
                 "title": plot.title,
                 "params": dict(plot.params),
                 "include_in_report": plot.include_in_report,
+                "collapsed": plot.collapsed,
             }
             for plot in result.plots
         ]
@@ -1732,8 +1734,15 @@ class MainWindow(QMainWindow):
                 if item.get("title"):
                     match.title = str(item["title"])
                 match.include_in_report = bool(item.get("include_in_report", True))
+                match.collapsed = item.get("collapsed")
                 ordered.append(match)
                 remaining.remove(match)
+            keep_kinds = set(self._profiler_keep_kinds(result.analysis_type))
+            if keep_kinds:
+                for plot in list(remaining):
+                    if plot.kind in keep_kinds:
+                        ordered.append(plot)
+                        remaining.remove(plot)
             if ordered:
                 result.plots = ordered
                 result.deferred_plots = remaining

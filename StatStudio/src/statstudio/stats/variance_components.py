@@ -54,6 +54,8 @@ def variance_components(
     mode = str(design or "crossed").strip().lower()
     if mode not in {"crossed", "nested"}:
         raise ValueError("Design must be 'crossed' or 'nested'.")
+    if mode == "nested" and len(factor_names) < 2:
+        raise ValueError("Nested designs require at least two random factors.")
     alpha = float(alpha)
     if not 0 < alpha < 1:
         raise ValueError("alpha must be between 0 and 1.")
@@ -71,14 +73,15 @@ def variance_components(
         raise ValueError("Each random factor must contain at least two levels.")
 
     if mode == "crossed":
-        info = _crossed_model(work, factor_names, level_counts, bool(interaction))
+        interaction = bool(interaction) and len(factor_names) > 1
+        info = _crossed_model(work, factor_names, level_counts, interaction)
     else:
         info = _nested_model(work, factor_names)
         interaction = False
 
     anova_frame = _anova_table(info)
     component_frame, total = _component_table(info, alpha)
-    non_total = component_frame.loc[component_frame["Component"] != "Total"]
+    non_total = component_frame.iloc[:-1]
     if not non_total.empty:
         largest_row = non_total.loc[non_total["Variance"].idxmax()]
         largest_label = str(largest_row["Component"])
@@ -135,7 +138,7 @@ def variance_components(
             "Negative variance estimates are zero-truncated in Variance and Contribution %; Raw Estimate shows the untruncated ANOVA value."
         ),
     )
-    plot_data = component_frame.loc[component_frame["Component"] != "Total"].copy()
+    plot_data = component_frame.iloc[:-1].copy()
     result.add_plot(
         "components_of_variation",
         {"category": "Component", "value": "Contribution %"},
@@ -407,33 +410,46 @@ def _crossed_components(
 
 
 def _nested_model(work: pd.DataFrame, factor_names: Sequence[str]) -> dict[str, Any]:
+    if len(factor_names) < 2:
+        raise ValueError("Nested designs require at least two random factors.")
     layout = _nested_layout(work, len(factor_names))
     count = len(factor_names)
     work = work.copy()
-    work["__mid__"] = work["__f0__"].astype(str) + "|" + work["__f1__"].astype(str)
-    terms: list[tuple[str, str, str]] = [
-        ("C(__f0__)", "A", factor_names[0]),
-        ("C(__mid__)", "B(A)", f"{factor_names[1]}({factor_names[0]})"),
-    ]
-    if count >= 3:
-        work["__inner__"] = work["__mid__"].astype(str) + "|" + work["__f2__"].astype(str)
-        terms.append(("C(__inner__)", "C(B(A))", f"{factor_names[2]}({factor_names[1]}({factor_names[0]}))"))
-    formula = "__y__ ~ " + " + ".join(term for term, _, _ in terms)
-    model = smf.ols(formula, data=work).fit()
-    anova = sm.stats.anova_lm(model, typ=2)
-    mapping = {term: canonical for term, canonical, _ in terms}
-    display = {canonical: label for _, canonical, label in terms}
-    display["Error"] = "Error"
-    ms: dict[str, float] = {}
-    dfs: dict[str, int] = {}
-    for source, row in anova.iterrows():
-        canonical = mapping.get(str(source), "Error")
-        degrees = float(row["df"])
-        dfs[canonical] = int(round(degrees))
-        ms[canonical] = float(row["sum_sq"]) / degrees if degrees else np.nan
     levels = list(layout["levels"])
     a, b, c = (levels + [1, 1, 1])[:3]
     replicates = int(layout["replicates"])
+    grand = float(work["__y__"].mean())
+    means_a = work.groupby("__f0__", observed=True)["__y__"].transform("mean")
+    means_ab = work.groupby(["__f0__", "__f1__"], observed=True)["__y__"].transform("mean")
+    ss_a = float(((means_a - grand) ** 2).sum())
+    ss_b = float(((means_ab - means_a) ** 2).sum())
+    if count == 3:
+        means_abc = work.groupby(["__f0__", "__f1__", "__f2__"], observed=True)["__y__"].transform("mean")
+        ss_c = float(((means_abc - means_ab) ** 2).sum())
+        ss_error = float(((work["__y__"] - means_abc) ** 2).sum())
+        rows = [
+            ("A", a - 1, ss_a),
+            ("B(A)", a * (b - 1), ss_b),
+            ("C(B(A))", a * b * (c - 1), ss_c),
+            ("Error", a * b * c * (replicates - 1), ss_error),
+        ]
+    else:
+        ss_error = float(((work["__y__"] - means_ab) ** 2).sum())
+        rows = [
+            ("A", a - 1, ss_a),
+            ("B(A)", a * (b - 1), ss_b),
+            ("Error", a * b * (replicates - 1), ss_error),
+        ]
+    anova = pd.DataFrame(
+        {"df": [float(df) for _, df, _ in rows], "sum_sq": [ss for _, _, ss in rows]},
+        index=[name for name, _, _ in rows],
+    )
+    mapping = {name: name for name, _, _ in rows}
+    display = {"A": factor_names[0], "B(A)": f"{factor_names[1]}({factor_names[0]})", "Error": "Error"}
+    if count == 3:
+        display["C(B(A))"] = f"{factor_names[2]}({factor_names[1]}({factor_names[0]}))"
+    ms = {name: ss / df if df else np.nan for name, df, ss in rows}
+    dfs = {name: int(df) for name, df, _ in rows}
     components: list[_Component] = []
     second_label = f"{factor_names[1]}({factor_names[0]})"
     if count == 2:

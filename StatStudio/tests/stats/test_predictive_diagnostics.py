@@ -68,6 +68,10 @@ def test_multiclass_classification_roc(frame):
     assert "Lift / Gain" not in _titles(result)
     report = next(table for table in result.tables if table.title == "Classification Report").frame
     assert {"Macro average", "Weighted average"} <= set(report["Class"])
+    class_rows = report[report["Class"].isin(["a", "b", "c"])]
+    assert len(class_rows) == 3
+    assert class_rows[["Precision", "Recall", "F1", "Support"]].notna().all().all()
+    assert class_rows["Support"].sum() == 16
 
 
 def test_regression_diagnostics_tree_and_partial_dependence(frame):
@@ -137,3 +141,53 @@ def test_categorical_imputation_modes():
 
     hybrid, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", "hybrid")
     assert float(hybrid["x"].mean()) == pytest.approx(float(data["x"].mean()))
+
+
+def test_random_forest_rejects_task_incompatible_split_criterion(frame):
+    with pytest.raises(ValueError, match="not supported for classification"):
+        predictive.random_forest(
+            frame,
+            "label",
+            ["x", "z"],
+            criterion="classification",
+            split_criterion="squared_error",
+            trees=10,
+            validation=20,
+        )
+
+
+def test_automodel_regression_cv_scores_use_positive_rmse(frame):
+    result = predictive.automl(
+        frame,
+        "y",
+        ["x", "z"],
+        validation=20,
+        folds=2,
+        seed=3,
+        rf_trees=10,
+        rounds=10,
+        max_iter=200,
+    )
+    comparison = next(table.frame for table in result.tables if table.title == "Model Comparison")
+    assert "CV RMSE" in comparison.columns
+    assert (comparison["CV RMSE"] >= 0).all()
+    best = next(table.frame for table in result.tables if table.title == "Best Model").set_index("Metric")["Value"]
+    assert best["CV metric"] == "RMSE"
+    assert float(best["CV score"]) >= 0
+    folds = next(table.frame for table in result.tables if table.title == "Cross-Validation Folds")
+    assert (folds["Score"] >= 0).all()
+    assert "CV RMSE" in result.summary
+
+
+def test_saved_predictions_avoid_reserved_column_collisions(frame):
+    data = frame.rename(columns={"z": "Prediction"}).copy()
+    result = predictive.cart(data, "y", ["x", "Prediction"], validation=20)
+    saved = result.prediction_session.to_frame()
+    assert len(saved.columns) == len(set(saved.columns))
+    assert "Prediction 2" in saved.columns
+
+
+def test_classification_split_rejects_training_set_missing_a_class():
+    y = np.array([0] * 9 + [1])
+    with pytest.raises(ValueError, match="training split is missing one or more classes"):
+        predictive._split_indices(10, y, 20.0, 1, True)

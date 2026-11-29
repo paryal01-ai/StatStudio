@@ -292,6 +292,17 @@ class BaseDialog(IndependentDialog):
     def add_page(self, title: str) -> QFormLayout:
         return self._add_page(title)
 
+    def select_page(self, page: int | str) -> None:
+        if isinstance(page, int):
+            index = page
+        else:
+            index = next(
+                (position for position in range(self._tabs.count()) if self._tabs.tabText(position) == page),
+                -1,
+            )
+        if 0 <= index < self._tabs.count():
+            self._tabs.setCurrentIndex(index)
+
     def add_drag_drop_page(self, title: str, columns: Sequence[str]) -> tuple[QFormLayout, "ColumnDragList"]:
         """Create a page with draggable columns on the left and role inputs on the right."""
         page = QWidget()

@@ -1653,7 +1653,7 @@ def simulate_response(
             ]
         ),
     )
-    result.add_table("Simulated Runs (first 200)", frame.head(200))
+    result.add_table("Simulated Runs (first 200)", frame.head(200), include_in_report=False)
     result.add_plot("histogram", {"column": "Simulated", "lsl": lsl, "usl": usl}, title=f"Simulated {response}", data=frame)
     if lsl is not None or usl is not None:
         result.add_plot("capability", {"column": "Simulated", "lsl": lsl, "usl": usl}, title=f"Simulated Capability: {response}", data=frame)

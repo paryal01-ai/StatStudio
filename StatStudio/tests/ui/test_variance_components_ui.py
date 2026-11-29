@@ -52,6 +52,23 @@ def test_variance_components_dialog_computes_balanced_crossed_design(app, table)
     dialog.deleteLater()
 
 
+def test_variance_components_dialog_rebuilds_factor_choices_for_response(app):
+    frame = pd.DataFrame(
+        {
+            "Response A": np.arange(18, dtype=float),
+            "Response B": np.arange(18, dtype=float) * 2,
+            "A": [f"a{i % 2}" for i in range(18)],
+            "B": [f"b{i % 3}" for i in range(18)],
+        }
+    )
+    dialog = VarianceComponentsDialog(DataTable(frame, "Choices"))
+    dialog.response_combo.setCurrentIndex(dialog.response_combo.findData("Response B"))
+    choices = [dialog.factor1_combo.itemData(index) for index in range(dialog.factor1_combo.count())]
+    assert "Response A" in choices
+    assert "Response B" not in choices
+    dialog.deleteLater()
+
+
 def test_variance_components_dialog_restores_saved_params(app, table):
     dialog = VarianceComponentsDialog(table)
     dialog.apply_params(

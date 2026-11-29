@@ -158,6 +158,9 @@ def test_help_topics_use_grouped_menu_paths():
         "Tables > Columns > Add Column",
         "Tables > Rows > Add Rows",
         "Tables > Combine / Reshape > Split Table",
+        "Analyze > Quality > SPC > Control Charts",
+        "Analyze > Quality > Capability > Process Capability",
+        "Analyze > Quality > Gage R&R",
     ]:
         assert new in text
 

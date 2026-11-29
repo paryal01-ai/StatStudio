@@ -309,6 +309,7 @@ class PredictiveDialog(BaseDialog):
         self.unlimited_depth_check.toggled.connect(self._update_depth_control)
         self.type_combo.currentTextChanged.connect(self._update_model_controls)
         self.criterion_combo.currentTextChanged.connect(self._update_model_controls)
+        self.response_combo.currentTextChanged.connect(self._update_model_controls)
         self._update_model_controls()
 
     def _update_depth_control(self, *_args) -> None:
@@ -400,10 +401,47 @@ class PredictiveDialog(BaseDialog):
         for name, widget in widgets.items():
             self._set_visible(widget, name in visible)
         classification_ui = model == "Naive Bayes" or combo_value(self.criterion_combo) != "Regression"
-        self._set_visible(self.threshold_spin, classification_ui)
+        response = combo_value(self.response_combo)
+        multiclass = False
+        criterion_value = combo_value(self.criterion_combo) or "Auto"
+        if classification_ui and response and response in self.df.columns:
+            series = self.df[response]
+            classified = criterion_value == "Classification" or (
+                criterion_value == "Auto" and predictive._is_classification(series)
+            )
+            multiclass = classified and series.astype(str).nunique() > 2
+        self._set_visible(self.threshold_spin, classification_ui and not multiclass)
         balance_supported = model in {"CART", "Random Forest", "SVM", "XGBoost", "Auto Model"}
         self._set_visible(self.balance_check, classification_ui and balance_supported)
+        self._sync_rf_criteria()
         self._update_depth_control()
+
+    def _sync_rf_criteria(self) -> None:
+        criterion = combo_value(self.criterion_combo) or "Auto"
+        if criterion == "Regression":
+            choices = ["Auto", "Squared error", "Friedman MSE", "Absolute error", "Poisson"]
+        elif criterion == "Classification" or (combo_value(self.type_combo) or "") == "Naive Bayes":
+            choices = ["Auto", "Gini", "Entropy", "Log loss"]
+        else:
+            choices = [
+                "Auto",
+                "Gini",
+                "Entropy",
+                "Log loss",
+                "Squared error",
+                "Friedman MSE",
+                "Absolute error",
+                "Poisson",
+            ]
+        current = combo_value(self.rf_criterion_combo)
+        self.rf_criterion_combo.blockSignals(True)
+        self.rf_criterion_combo.clear()
+        for choice in choices:
+            self.rf_criterion_combo.addItem(choice, choice)
+        index = self.rf_criterion_combo.findData(current) if current in choices else self.rf_criterion_combo.findData("Auto")
+        if index >= 0:
+            self.rf_criterion_combo.setCurrentIndex(index)
+        self.rf_criterion_combo.blockSignals(False)
 
     def apply_params(self, params: dict | None) -> None:
         params = dict(params or {})
@@ -440,8 +478,11 @@ class PredictiveDialog(BaseDialog):
                 label = {
                     "gini": "Gini",
                     "entropy": "Entropy",
+                    "log_loss": "Log loss",
                     "squared_error": "Squared error",
+                    "friedman_mse": "Friedman MSE",
                     "absolute_error": "Absolute error",
+                    "poisson": "Poisson",
                 }.get(str(value).lower(), "Auto")
                 self.rf_criterion_combo.setCurrentText(label)
                 break
@@ -512,8 +553,11 @@ class PredictiveDialog(BaseDialog):
             "Auto": None,
             "Gini": "gini",
             "Entropy": "entropy",
+            "Log loss": "log_loss",
             "Squared error": "squared_error",
+            "Friedman MSE": "friedman_mse",
             "Absolute error": "absolute_error",
+            "Poisson": "poisson",
         }.get(combo_value(self.rf_criterion_combo) or "Auto")
         gamma_text = (self.gamma_combo.currentText() or "scale").strip().lower()
         if gamma_text in {"scale", "auto"}:

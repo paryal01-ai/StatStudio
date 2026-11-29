@@ -176,6 +176,9 @@ def test_custom_analysis_lack_of_fit_and_tools():
     simulated = custom_doe.simulate_response(table, "Strength", simulations=50, seed=2)
     assert simulated.analysis_type == "custom_response_simulation"
     assert simulated.tables
+    simulated_runs = next(item for item in simulated.tables if item.title == "Simulated Runs (first 200)")
+    assert simulated_runs.include_in_report is False
+    assert "Simulated Runs (first 200)" not in simulated.to_html(include_plots=False)
 
 
 def test_custom_block_intercept_matches_reported_inference():

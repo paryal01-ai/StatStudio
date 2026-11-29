@@ -25,6 +25,7 @@ class PlotSpec:
     data: pd.DataFrame | None = None
     row_ids: list[Any] | None = None
     include_in_report: bool = True
+    collapsed: bool | None = None
     row_styles: dict[Any, dict[str, Any]] | None = None
     png_cache: str | None = field(default=None, repr=False, compare=False)
 

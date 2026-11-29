@@ -63,12 +63,13 @@ def pca(df: pd.DataFrame, columns: Sequence[str] | None = None, n_components: in
     result.add_table("Loadings", loadings.reset_index().rename(columns={"index": "Variable"}))
     result.add_table("Component Scores (first rows)", score_frame.head(50), include_in_report=False)
     result.add_plot("scree", {"eigenvalues": eigenvalues.tolist()}, title="Scree Plot")
-    result.add_plot(
-        "pca_biplot",
-        {"scores": score_frame.head(500).to_dict("list"), "loadings": loadings.reset_index().rename(columns={"index": "Variable"}).to_dict("records")},
-        title="PCA Biplot",
-        data=score_frame.head(500),
-    )
+    if n_components >= 2:
+        result.add_plot(
+            "pca_biplot",
+            {"scores": score_frame.head(500).to_dict("list"), "loadings": loadings.reset_index().rename(columns={"index": "Variable"}).to_dict("records")},
+            title="PCA Biplot",
+            data=score_frame.head(500),
+        )
     result.add_plot(
         "correlation_heatmap",
         {"columns": columns, "matrix": loadings.to_dict()},
