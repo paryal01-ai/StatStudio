@@ -261,6 +261,14 @@ class PredictiveDialog(BaseDialog):
         self.criterion_combo = self.add_combo("Criterion", ["Auto", "Regression", "Classification"], default="Auto")
         self.validation_spin = self.add_float("Validation holdout (%)", 20.0, 0.0, 99.9, 1)
         self.seed_spin = self.add_int("Random seed", 42, 0, 2_000_000_000)
+        self.imputation_combo = self.add_combo(
+            "Missing values",
+            ["Drop rows", "Mean", "Median", "Mode"],
+            default="Drop rows",
+        )
+        self.threshold_spin = self.add_float("Classification threshold", 0.5, 0.0, 1.0, 2)
+        self.balance_check = self.add_bool("Balance class weights", False)
+        self.learning_curve_check = self.add_bool("Learning curve (slower)", False)
         self.depth_spin = self.add_int("Max tree depth", 6, 1, 50)
         self.unlimited_depth_check = self.add_bool("Unlimited max depth", False)
         self.leaf_spin = self.add_int("Min samples per leaf", 1, 1, 1000)
@@ -300,6 +308,7 @@ class PredictiveDialog(BaseDialog):
         self.c_spin.setSingleStep(0.1)
         self.unlimited_depth_check.toggled.connect(self._update_depth_control)
         self.type_combo.currentTextChanged.connect(self._update_model_controls)
+        self.criterion_combo.currentTextChanged.connect(self._update_model_controls)
         self._update_model_controls()
 
     def _update_depth_control(self, *_args) -> None:
@@ -390,6 +399,10 @@ class PredictiveDialog(BaseDialog):
         }
         for name, widget in widgets.items():
             self._set_visible(widget, name in visible)
+        classification_ui = model == "Naive Bayes" or combo_value(self.criterion_combo) != "Regression"
+        self._set_visible(self.threshold_spin, classification_ui)
+        balance_supported = model in {"CART", "Random Forest", "SVM", "XGBoost", "Auto Model"}
+        self._set_visible(self.balance_check, classification_ui and balance_supported)
         self._update_depth_control()
 
     def apply_params(self, params: dict | None) -> None:
@@ -402,6 +415,24 @@ class PredictiveDialog(BaseDialog):
             text = str(gamma)
             lowered = text.lower()
             self.gamma_combo.setCurrentText("Auto" if lowered == "auto" else "Scale" if lowered == "scale" else text)
+        imputation = params.pop("imputation", None)
+        if imputation is not None:
+            label = {
+                "drop": "Drop rows",
+                "mean": "Mean",
+                "median": "Median",
+                "mode": "Mode",
+            }.get(str(imputation).lower(), "Drop rows")
+            self.imputation_combo.setCurrentText(label)
+        threshold = params.pop("threshold", None)
+        if threshold is not None:
+            self.threshold_spin.setValue(float(threshold))
+        class_weight = params.pop("class_weight", None)
+        if class_weight is not None:
+            self.balance_check.setChecked(str(class_weight).lower() == "balanced")
+        learning_curve = params.pop("learning_curve", None)
+        if learning_curve is not None:
+            self.learning_curve_check.setChecked(bool(learning_curve))
         for key in ("split_criterion", "rf_criterion"):
             if key in params:
                 value = params.pop(key)
@@ -493,6 +524,12 @@ class PredictiveDialog(BaseDialog):
                 gamma = "scale"
         activation = (combo_value(self.activation_combo) or "Logistic").lower()
         solver = (combo_value(self.solver_combo) or "Lbfgs").lower()
+        imputation = {
+            "Drop rows": "drop",
+            "Mean": "mean",
+            "Median": "median",
+            "Mode": "mode",
+        }.get(combo_value(self.imputation_combo) or "Drop rows", "drop")
         return {
             "df": self.df,
             "response": response,
@@ -500,6 +537,10 @@ class PredictiveDialog(BaseDialog):
             "criterion": criterion,
             "validation": self.validation_spin.value(),
             "seed": self.seed_spin.value(),
+            "imputation": imputation,
+            "threshold": self.threshold_spin.value(),
+            "class_weight": "balanced" if self.balance_check.isChecked() else None,
+            "learning_curve": self.learning_curve_check.isChecked(),
             "kind": kind,
             "max_depth": None if unlimited_depth else self.depth_spin.value(),
             "boost_depth": self.boost_depth_spin.value(),
@@ -535,6 +576,10 @@ class PredictiveDialog(BaseDialog):
         validation = values["validation"]
         seed = values["seed"]
         kind = values["kind"]
+        imputation = values["imputation"]
+        threshold = values["threshold"]
+        class_weight = values["class_weight"]
+        learning_curve = values["learning_curve"]
         if kind == "CART":
             return predictive.cart(
                 df=df,
@@ -546,6 +591,10 @@ class PredictiveDialog(BaseDialog):
                 cp=values["cp"],
                 validation=validation,
                 seed=seed,
+                imputation=imputation,
+                threshold=threshold,
+                class_weight=class_weight,
+                learning_curve=learning_curve,
             )
         if kind == "Random Forest":
             return predictive.random_forest(
@@ -560,6 +609,10 @@ class PredictiveDialog(BaseDialog):
                 split_criterion=values["rf_criterion"],
                 validation=validation,
                 seed=seed,
+                imputation=imputation,
+                threshold=threshold,
+                class_weight=class_weight,
+                learning_curve=learning_curve,
             )
         if kind == "Neural Network":
             return predictive.neural_network(
@@ -574,6 +627,9 @@ class PredictiveDialog(BaseDialog):
                 solver=values["solver"],
                 validation=validation,
                 seed=seed,
+                imputation=imputation,
+                threshold=threshold,
+                learning_curve=learning_curve,
             )
         if kind == "SVM":
             return predictive.svm_model(
@@ -585,6 +641,10 @@ class PredictiveDialog(BaseDialog):
                 gamma=values["gamma"],
                 validation=validation,
                 seed=seed,
+                imputation=imputation,
+                threshold=threshold,
+                class_weight=class_weight,
+                learning_curve=learning_curve,
             )
         if kind == "Naive Bayes":
             return predictive.naive_bayes(
@@ -595,6 +655,9 @@ class PredictiveDialog(BaseDialog):
                 var_smoothing=values["var_smoothing"],
                 validation=validation,
                 seed=seed,
+                imputation=imputation,
+                threshold=threshold,
+                learning_curve=learning_curve,
             )
         if kind == "XGBoost":
             return predictive.xgboost_model(
@@ -612,6 +675,10 @@ class PredictiveDialog(BaseDialog):
                 reg_alpha=values["reg_alpha"],
                 validation=validation,
                 seed=seed,
+                imputation=imputation,
+                threshold=threshold,
+                class_weight=class_weight,
+                learning_curve=learning_curve,
             )
         return predictive.automl(
             df=df,
@@ -639,6 +706,10 @@ class PredictiveDialog(BaseDialog):
             reg_alpha=values["reg_alpha"],
             activation=values["activation"],
             solver=values["solver"],
+            imputation=imputation,
+            threshold=threshold,
+            class_weight=class_weight,
+            learning_curve=learning_curve,
         )
 
     def make_job(self):

@@ -2908,6 +2908,23 @@ class MainWindow(QMainWindow):
         )
         self._log(f"Created {subset.name} with {len(valid)} selected rows")
 
+    def _save_predictions(self, result) -> None:
+        session = getattr(result, "prediction_session", None)
+        if session is None:
+            QMessageBox.information(self, "Save Predictions", "Predictions are not available for this report.")
+            return
+        try:
+            frame = session.to_frame()
+        except Exception as exc:
+            QMessageBox.critical(self, "Save Predictions", str(exc))
+            return
+        if frame is None or frame.empty:
+            QMessageBox.information(self, "Save Predictions", "There are no rows to save.")
+            return
+        table = DataTable(frame, name=f"{result.title} Predictions")
+        self._add_table(table, journal_title=f"Save predictions: {result.title}")
+        self._log(f"Saved predictions for {result.title} as {table.name}")
+
     def _new_column(self) -> None:
         table = self._require_table()
         if table is None:
@@ -3133,6 +3150,34 @@ class MainWindow(QMainWindow):
             return ["bayes_trace", "bayes_forest", "bayes_posterior", "bayes_ppc"]
         if analysis_type == "bayesian_optimization":
             return ["contour", "bar"]
+        if analysis_type in {
+            "predictive",
+            "cart",
+            "random_forest",
+            "neural",
+            "naive_bayes",
+            "svm",
+            "xgboost",
+            "automl",
+        }:
+            return [
+                "confusion",
+                "roc",
+                "roc_ovr",
+                "pr_curve",
+                "calibration",
+                "importance",
+                "line",
+                "actual_predicted",
+                "model_comparison",
+                "residual_fitted",
+                "residual_order",
+                "qq",
+                "cv_scores",
+                "tree",
+                "learning_curve",
+                "partial_dependence",
+            ]
         return []
 
     def show_result(self, result, rerun=None):
@@ -3195,6 +3240,7 @@ class MainWindow(QMainWindow):
             table=table,
             report_changed=report_changed,
             create_subset=self._create_subset_from_selection,
+            save_predictions=lambda: self._save_predictions(result),
         )
         view_holder["view"] = view
         self._add_document(view, result.title)

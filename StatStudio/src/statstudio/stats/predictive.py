@@ -1,36 +1,94 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Sequence
 
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
+from sklearn.calibration import calibration_curve
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
-from sklearn.naive_bayes import GaussianNB
-from sklearn.svm import SVC, SVR
 from sklearn.metrics import (
     accuracy_score,
+    average_precision_score,
     balanced_accuracy_score,
+    brier_score_loss,
+    classification_report,
     confusion_matrix,
     f1_score,
+    log_loss,
     mean_absolute_error,
+    mean_absolute_percentage_error,
     mean_squared_error,
+    precision_recall_curve,
     precision_score,
     r2_score,
     recall_score,
     roc_auc_score,
     roc_curve,
 )
-from sklearn.model_selection import KFold, StratifiedKFold, cross_val_score, train_test_split
+from sklearn.model_selection import KFold, StratifiedKFold, cross_val_score, learning_curve, train_test_split
+from sklearn.naive_bayes import GaussianNB
 from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC, SVR
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from statstudio.stats.results import AnalysisResult
 
 DEFAULT_PREDICTORS = "__default__"
+TREE_DISPLAY_DEPTH = 4
+
+
+@dataclass
+class PredictionSession:
+    """Fitted predictive model plus the data needed to save predictions."""
+
+    title: str
+    response: str
+    frame: pd.DataFrame
+    encoded: np.ndarray
+    model: Any
+    feature_names: list[str]
+    classification: bool
+    label_map: dict[int, str] | None
+    threshold: float
+    train_idx: np.ndarray
+    test_idx: np.ndarray
+
+    def to_frame(self) -> pd.DataFrame:
+        frame = self.frame.reset_index(drop=True).copy()
+        if self.response in frame.columns:
+            frame = frame.rename(columns={self.response: "Actual"})
+        split = np.full(len(frame), "Train", dtype=object)
+        if len(self.test_idx):
+            split[np.asarray(self.test_idx, dtype=int)] = "Test"
+        frame["Split"] = split
+        if self.classification:
+            probability = None
+            if hasattr(self.model, "predict_proba"):
+                try:
+                    probability = np.asarray(self.model.predict_proba(self.encoded))
+                except Exception:
+                    probability = None
+            if probability is not None and probability.ndim == 2 and probability.shape[1] == 2:
+                predicted = (probability[:, 1] >= self.threshold).astype(int)
+            else:
+                predicted = np.asarray(self.model.predict(self.encoded)).astype(int)
+            display = self.label_map or {}
+            frame["Prediction"] = [display.get(int(value), value) for value in predicted]
+            if probability is not None and probability.ndim == 2:
+                for index in range(probability.shape[1]):
+                    label = display.get(index, str(index))
+                    frame[f"Probability: {label}"] = probability[:, index]
+        else:
+            predicted = np.asarray(self.model.predict(self.encoded), dtype=float)
+            frame["Prediction"] = predicted
+            actual = pd.to_numeric(frame["Actual"], errors="coerce")
+            frame["Residual"] = actual.to_numpy(dtype=float) - predicted
+        return frame
 
 
 def _is_classification(series: pd.Series) -> bool:
@@ -46,6 +104,7 @@ def _prepare(
     response: str,
     predictors: Sequence[str] | None,
     criterion: str = "auto",
+    imputation: str = "drop",
 ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, bool, list[str], dict[int, str] | None]:
     if response not in df.columns:
         raise KeyError(response)
@@ -55,6 +114,9 @@ def _prepare(
     predictors = [p for p in predictors if p != response and p in df.columns]
     if not predictors:
         raise ValueError("Choose at least one predictor.")
+    imputation = str(imputation or "drop").lower()
+    if imputation not in {"drop", "mean", "median", "mode"}:
+        raise ValueError("Missing-value handling must be Drop rows, Mean, Median, or Mode.")
     frame = df[[response] + predictors].copy()
     for predictor in predictors:
         if not pd.api.types.is_numeric_dtype(frame[predictor]):
@@ -63,7 +125,20 @@ def _prepare(
     frame = frame.dropna(subset=[response])
     numeric_predictors = [p for p in predictors if pd.api.types.is_numeric_dtype(frame[p])]
     if numeric_predictors:
-        frame = frame.dropna(subset=numeric_predictors)
+        if imputation == "drop":
+            frame = frame.dropna(subset=numeric_predictors)
+        else:
+            for predictor in numeric_predictors:
+                if imputation == "mean":
+                    fill = frame[predictor].mean()
+                elif imputation == "median":
+                    fill = frame[predictor].median()
+                else:
+                    modes = frame[predictor].mode(dropna=True)
+                    fill = modes.iloc[0] if not modes.empty else 0.0
+                if not np.isfinite(fill):
+                    fill = 0.0
+                frame[predictor] = frame[predictor].fillna(fill)
     if len(frame) < 10:
         raise ValueError("At least ten complete rows are required.")
     if criterion == "classification":
@@ -121,6 +196,7 @@ def _metrics(
     y_pred: np.ndarray,
     classification: bool,
     probability: np.ndarray | None = None,
+    probability_matrix: np.ndarray | None = None,
 ) -> dict[str, float]:
     if classification:
         values = {
@@ -130,17 +206,39 @@ def _metrics(
             "Recall (weighted)": float(recall_score(y_true, y_pred, average="weighted", zero_division=0)),
             "F1 (weighted)": float(f1_score(y_true, y_pred, average="weighted", zero_division=0)),
         }
-        if probability is not None and len(np.unique(y_true)) == 2:
+        classes = np.unique(y_true)
+        if probability_matrix is not None:
+            try:
+                values["Log loss"] = float(log_loss(y_true, probability_matrix))
+            except Exception:
+                pass
+        if probability is not None and len(classes) == 2:
             try:
                 values["ROC AUC"] = float(roc_auc_score(y_true, probability))
             except Exception:
                 pass
+            try:
+                values["Brier score"] = float(brier_score_loss(y_true, probability))
+            except Exception:
+                pass
+        elif probability_matrix is not None and len(classes) > 2:
+            try:
+                values["ROC AUC (macro)"] = float(
+                    roc_auc_score(y_true, probability_matrix, multi_class="ovr", average="macro")
+                )
+            except Exception:
+                pass
         return values
-    return {
+    values = {
         "RMSE": float(np.sqrt(mean_squared_error(y_true, y_pred))),
         "MAE": float(mean_absolute_error(y_true, y_pred)),
         "R-squared": float(r2_score(y_true, y_pred)),
     }
+    try:
+        values["MAPE"] = float(mean_absolute_percentage_error(y_true, y_pred))
+    except Exception:
+        pass
+    return values
 
 
 def _importance(model, feature_names: list[str], X: np.ndarray, y: np.ndarray) -> pd.DataFrame:
@@ -165,6 +263,210 @@ def _importance(model, feature_names: list[str], X: np.ndarray, y: np.ndarray) -
     return frame.sort_values("Importance", ascending=False).reset_index(drop=True)
 
 
+def _add_cv_outputs(result: AnalysisResult, scores: np.ndarray, classification: bool) -> None:
+    scores = np.asarray(scores, dtype=float)
+    if not len(scores):
+        return
+    if not classification:
+        scores = -scores
+    frame = pd.DataFrame({"Fold": [f"Fold {index + 1}" for index in range(len(scores))], "Score": scores})
+    result.add_table("Cross-Validation Folds", frame.copy())
+    result.add_plot("cv_scores", {"x": "Fold", "y": "Score"}, title="Cross-Validation Scores", data=frame)
+
+
+def _add_learning_curve(
+    result: AnalysisResult,
+    model,
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    splitter,
+    scoring: str,
+    classification: bool,
+) -> None:
+    if len(X_train) < 10:
+        return
+    try:
+        sizes, train_scores, validation_scores = learning_curve(
+            clone(model),
+            X_train,
+            y_train,
+            cv=splitter,
+            scoring=scoring,
+            train_sizes=np.linspace(0.2, 1.0, 5),
+            n_jobs=-1,
+        )
+    except Exception:
+        return
+    train_scores = np.asarray(train_scores, dtype=float)
+    validation_scores = np.asarray(validation_scores, dtype=float)
+    if not classification:
+        train_scores = -train_scores
+        validation_scores = -validation_scores
+        label = "RMSE"
+    else:
+        label = "Accuracy"
+    mask = np.isfinite(train_scores.mean(axis=1)) & np.isfinite(validation_scores.mean(axis=1))
+    if not np.any(mask):
+        return
+    frame = pd.DataFrame(
+        {
+            "Training Size": np.asarray(sizes)[mask],
+            "Train": train_scores.mean(axis=1)[mask],
+            "Validation": validation_scores.mean(axis=1)[mask],
+            "Train Std": train_scores.std(axis=1)[mask],
+            "Validation Std": validation_scores.std(axis=1)[mask],
+        }
+    )
+    result.add_plot(
+        "learning_curve",
+        {"score_label": label},
+        title=f"Learning Curve ({label})",
+        data=frame,
+    )
+
+
+def _add_partial_dependence(
+    result: AnalysisResult,
+    model,
+    frame: pd.DataFrame,
+    X: np.ndarray,
+    feature_names: list[str],
+    importance: pd.DataFrame,
+    predictors: Sequence[str],
+    classification: bool,
+    labels: int,
+) -> None:
+    if classification and labels != 2:
+        return
+    numeric = [p for p in predictors if p in frame.columns and pd.api.types.is_numeric_dtype(frame[p])]
+    if not numeric:
+        return
+    ranking = list(importance["Variable"]) if not importance.empty and "Variable" in importance.columns else []
+    ordered = [name for name in ranking if name in numeric]
+    ordered += [name for name in numeric if name not in ordered]
+    if len(X) > 2000:
+        sample = X[np.linspace(0, len(X) - 1, 2000).astype(int)]
+    else:
+        sample = X
+    added = 0
+    for predictor in ordered:
+        if added >= 2:
+            break
+        indices = [index for index, name in enumerate(feature_names) if name == predictor]
+        if len(indices) != 1:
+            continue
+        index = indices[0]
+        column = np.asarray(sample[:, index], dtype=float)
+        if not np.isfinite(column).any():
+            continue
+        low = float(np.nanpercentile(column, 5))
+        high = float(np.nanpercentile(column, 95))
+        if not np.isfinite(low) or not np.isfinite(high) or low == high:
+            continue
+        grid = np.linspace(low, high, 25)
+        averages = []
+        try:
+            for value in grid:
+                probe = sample.copy()
+                probe[:, index] = value
+                if classification:
+                    probability = np.asarray(model.predict_proba(probe))
+                    if probability.ndim != 2 or probability.shape[1] != 2:
+                        averages = []
+                        break
+                    averages.append(float(probability[:, 1].mean()))
+                else:
+                    averages.append(float(np.asarray(model.predict(probe), dtype=float).mean()))
+        except Exception:
+            continue
+        if len(averages) != len(grid):
+            continue
+        result.add_plot(
+            "partial_dependence",
+            {"feature": predictor},
+            title=f"Partial Dependence: {predictor}",
+            data=pd.DataFrame({"Value": grid, "Average": np.asarray(averages, dtype=float)}),
+        )
+        added += 1
+
+
+def _add_tree_plot(
+    result: AnalysisResult,
+    model,
+    feature_names: list[str],
+    label_map: dict[int, str] | None,
+    classification: bool,
+) -> None:
+    tree = getattr(model, "tree_", None)
+    if tree is None:
+        return
+    max_depth = TREE_DISPLAY_DEPTH
+    positions: dict[int, float] = {}
+    counter = [0]
+    truncated = [False]
+
+    def assign(node: int, depth: int) -> float:
+        left = int(tree.children_left[node])
+        right = int(tree.children_right[node])
+        if left == -1 or depth >= max_depth:
+            if left != -1:
+                truncated[0] = True
+            position = float(counter[0])
+            counter[0] += 1
+            positions[node] = position
+            return position
+        left_position = assign(left, depth + 1)
+        right_position = assign(right, depth + 1)
+        position = (left_position + right_position) / 2.0
+        positions[node] = position
+        return position
+
+    root = 0
+    assign(root, 0)
+    rows: list[dict[str, Any]] = []
+
+    def record(node: int, depth: int, parent: int | None) -> None:
+        left = int(tree.children_left[node])
+        right = int(tree.children_right[node])
+        leaf = left == -1 or depth >= max_depth
+        value = np.asarray(tree.value[node]).ravel()
+        samples = int(tree.n_node_samples[node])
+        class_index = -1
+        if leaf:
+            if classification and value.size:
+                class_index = int(np.argmax(value))
+                total = float(value.sum()) or 1.0
+                name = (label_map or {}).get(class_index, str(class_index))
+                text = f"{name}\n{value[class_index] / total:.2f} · n={samples}"
+            else:
+                text = f"{value[0]:.4g}\nn={samples}" if value.size else f"n={samples}"
+        else:
+            feature_index = int(tree.feature[node])
+            feature = feature_names[feature_index] if 0 <= feature_index < len(feature_names) else f"feature {feature_index}"
+            text = f"{feature}\n≤ {tree.threshold[node]:.4g}\nn={samples}"
+        rows.append(
+            {
+                "Id": node,
+                "Parent": parent,
+                "X": positions.get(node, 0.0),
+                "Y": -float(depth),
+                "Label": text,
+                "Leaf": int(leaf),
+                "Class": class_index,
+            }
+        )
+        if not leaf:
+            if left in positions:
+                record(left, depth + 1, node)
+            if right in positions:
+                record(right, depth + 1, node)
+
+    record(root, 0, None)
+    data = pd.DataFrame(rows)
+    title = f"CART Tree (top {max_depth} levels)" if truncated[0] else "CART Tree"
+    result.add_plot("tree", {"max_depth": max_depth, "truncated": truncated[0]}, title=title, data=data)
+
+
 def _add_common_outputs(
     result: AnalysisResult,
     y_true: np.ndarray,
@@ -172,6 +474,7 @@ def _add_common_outputs(
     classification: bool,
     probability: np.ndarray | None,
     label_map: dict[int, str] | None,
+    probability_matrix: np.ndarray | None = None,
 ) -> None:
     if classification:
         labels = sorted(set(np.asarray(y_true).tolist()) | set(np.asarray(y_pred).tolist()))
@@ -185,13 +488,88 @@ def _add_common_outputs(
             {"labels": [display.get(int(v), v) for v in labels], "matrix": matrix.tolist()},
             title="Confusion Matrix",
         )
+        try:
+            report = classification_report(
+                y_true,
+                y_pred,
+                labels=labels,
+                target_names=[str(display.get(int(v), v)) for v in labels],
+                output_dict=True,
+                zero_division=0,
+            )
+            rows = []
+            for label in labels:
+                entry = report.get(str(label)) or report.get(label) or {}
+                rows.append(
+                    {
+                        "Class": display.get(int(label), label),
+                        "Precision": entry.get("precision", np.nan),
+                        "Recall": entry.get("recall", np.nan),
+                        "F1": entry.get("f1-score", np.nan),
+                        "Support": entry.get("support", np.nan),
+                    }
+                )
+            for key, title in (("macro avg", "Macro average"), ("weighted avg", "Weighted average")):
+                entry = report.get(key) or {}
+                rows.append(
+                    {
+                        "Class": title,
+                        "Precision": entry.get("precision", np.nan),
+                        "Recall": entry.get("recall", np.nan),
+                        "F1": entry.get("f1-score", np.nan),
+                        "Support": entry.get("support", np.nan),
+                    }
+                )
+            result.add_table("Classification Report", pd.DataFrame(rows))
+        except Exception:
+            pass
+        if probability_matrix is not None and len(display) > 2:
+            rows = []
+            curves = []
+            for index in sorted(display):
+                if index >= probability_matrix.shape[1]:
+                    continue
+                binary = (np.asarray(y_true) == index).astype(int)
+                if len(np.unique(binary)) < 2:
+                    continue
+                try:
+                    fpr, tpr, _ = roc_curve(binary, probability_matrix[:, index])
+                    auc = float(roc_auc_score(binary, probability_matrix[:, index]))
+                except Exception:
+                    continue
+                label = str(display.get(index, index))
+                rows.append({"Class": label, "AUC": auc})
+                curves.append({"label": label, "fpr": fpr.tolist(), "tpr": tpr.tolist(), "auc": auc})
+            if len(curves) >= 2:
+                result.add_table("One-vs-Rest AUC", pd.DataFrame(rows))
+                result.add_plot(
+                    "roc_ovr",
+                    {"curves": curves},
+                    title="Multiclass ROC (One-vs-Rest)",
+                )
     else:
         plot_frame = pd.DataFrame({"Actual": y_true, "Predicted": y_pred})
+        plot_frame["Residual"] = plot_frame["Actual"] - plot_frame["Predicted"]
+        plot_frame["Observation"] = np.arange(1, len(plot_frame) + 1)
         result.add_plot("actual_predicted", {"actual": "Actual", "predicted": "Predicted", "identity": True}, title="Actual vs Predicted", data=plot_frame)
-    if classification and probability is not None:
+        result.add_plot(
+            "residual_fitted",
+            {"fitted": "Predicted", "residual": "Residual"},
+            title="Residuals vs Fitted",
+            data=plot_frame,
+        )
+        result.add_plot("qq", {"column": "Residual"}, title="Normal Q-Q Plot", data=plot_frame)
+        result.add_plot(
+            "residual_order",
+            {},
+            title="Residuals vs Observation Order",
+            data=plot_frame,
+        )
+    if classification and probability is not None and len(np.unique(y_true)) == 2:
+        probability = np.asarray(probability, dtype=float)
         threshold_rows = []
         for threshold in np.linspace(0.05, 0.95, 19):
-            predicted = (np.asarray(probability) >= threshold).astype(int)
+            predicted = (probability >= threshold).astype(int)
             tp = int(np.sum((predicted == 1) & (np.asarray(y_true) == 1)))
             tn = int(np.sum((predicted == 0) & (np.asarray(y_true) == 0)))
             fp = int(np.sum((predicted == 1) & (np.asarray(y_true) == 0)))
@@ -205,14 +583,42 @@ def _add_common_outputs(
                 "Predicted Positive": int(tp + fp),
             })
         result.add_table("Threshold / Cost Table", pd.DataFrame(threshold_rows))
-        if len(np.unique(y_true)) == 2:
+        try:
             fpr, tpr, _ = roc_curve(y_true, probability)
             result.add_plot(
                 "roc",
                 {"fpr": fpr.tolist(), "tpr": tpr.tolist(), "auc": float(roc_auc_score(y_true, probability))},
                 title="ROC Curve",
             )
-        order = np.argsort(-np.asarray(probability, dtype=float))
+        except Exception:
+            pass
+        try:
+            precision, recall, _ = precision_recall_curve(y_true, probability)
+            result.add_plot(
+                "pr_curve",
+                {
+                    "precision": precision.tolist(),
+                    "recall": recall.tolist(),
+                    "ap": float(average_precision_score(y_true, probability)),
+                },
+                title="Precision-Recall Curve",
+            )
+        except Exception:
+            pass
+        try:
+            observed, predicted = calibration_curve(y_true, probability, n_bins=10, strategy="uniform")
+            result.add_plot(
+                "calibration",
+                {
+                    "predicted": predicted.tolist(),
+                    "observed": observed.tolist(),
+                    "brier": float(brier_score_loss(y_true, probability)),
+                },
+                title="Calibration Curve",
+            )
+        except Exception:
+            pass
+        order = np.argsort(-probability)
         actual_sorted = np.asarray(y_true)[order]
         positives = max(1, int(np.sum(actual_sorted == 1)))
         cumulative_gain = np.cumsum(actual_sorted == 1) / positives
@@ -239,7 +645,13 @@ def _outcome_table(name: str, train_metrics: dict[str, float], test_metrics: dic
 def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
     if kind == "cart":
         if classification:
-            return DecisionTreeClassifier(max_depth=params.get("max_depth"), min_samples_leaf=params.get("min_leaf", 1), ccp_alpha=params.get("cp", 0.0), random_state=params.get("seed", 42))
+            return DecisionTreeClassifier(
+                max_depth=params.get("max_depth"),
+                min_samples_leaf=params.get("min_leaf", 1),
+                ccp_alpha=params.get("cp", 0.0),
+                class_weight=params.get("class_weight"),
+                random_state=params.get("seed", 42),
+            )
         return DecisionTreeRegressor(max_depth=params.get("max_depth"), min_samples_leaf=params.get("min_leaf", 1), ccp_alpha=params.get("cp", 0.0), random_state=params.get("seed", 42))
     if kind == "random_forest":
         common = dict(
@@ -250,6 +662,8 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
             random_state=params.get("seed", 42),
             n_jobs=-1,
         )
+        if classification:
+            common["class_weight"] = params.get("class_weight")
         split_criterion = params.get("split_criterion")
         allowed = (
             {"gini", "entropy", "log_loss"}
@@ -265,7 +679,7 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
             raise ValueError("SVM gamma must be a positive finite number or Scale/Auto.")
         common = dict(C=params.get("c", 1.0), gamma=gamma, random_state=params.get("seed", 42))
         if classification:
-            return SVC(**common, probability=True)
+            return SVC(**common, probability=True, class_weight=params.get("class_weight"))
         return SVR(C=common["C"], gamma=common["gamma"])
     if kind == "naive_bayes":
         if not classification:
@@ -307,7 +721,11 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
             random_state=params.get("seed", 42),
         )
         if classification:
-            return XGBClassifier(**common, eval_metric="mlogloss")
+            return XGBClassifier(
+                **common,
+                eval_metric="mlogloss",
+                scale_pos_weight=params.get("scale_pos_weight", 1.0),
+            )
         return XGBRegressor(**common)
     raise ValueError(f"Unknown model: {kind}")
 
@@ -323,41 +741,66 @@ def _run_model(
     seed: int,
     params: dict[str, Any],
     extra: dict[str, Any] | None = None,
+    imputation: str = "drop",
+    threshold: float = 0.5,
+    class_weight: str | None = None,
+    learning_curve: bool = False,
 ) -> AnalysisResult:
-    frame, X, y, classification, feature_names, label_map = _prepare(df, response, predictors, criterion)
+    threshold = _validate_threshold(threshold)
+    if class_weight not in (None, "balanced"):
+        raise ValueError("Class weights must be None or Balanced.")
+    frame, X, y, classification, feature_names, label_map = _prepare(
+        df, response, predictors, criterion, imputation
+    )
     train_idx, test_idx = _split_indices(len(X), y, validation, seed, classification)
     X_train, X_test, y_train, y_test = X[train_idx], X[test_idx], y[train_idx], y[test_idx]
-    model = _model_wrapper(kind, classification, {**params, "seed": seed})
+    model_params = {**params, "seed": seed}
+    if class_weight == "balanced":
+        if kind == "xgboost":
+            if classification and len(np.unique(y_train)) == 2:
+                positive = float(np.sum(y_train == 1))
+                negative = float(np.sum(y_train == 0))
+                if positive > 0:
+                    model_params["scale_pos_weight"] = negative / positive
+        else:
+            model_params["class_weight"] = "balanced"
+    model = _model_wrapper(kind, classification, model_params)
     model.fit(X_train, y_train)
-    train_probability = None
-    test_probability = None
-    if classification and hasattr(model, "predict_proba"):
-        try:
-            proba = model.predict_proba(X_train)
-            if proba.shape[1] == 2:
-                train_probability = proba[:, 1]
-        except Exception:
-            pass
-    train_metrics = _metrics(y_train, model.predict(X_train), classification, train_probability)
+    train_matrix = _probability_matrix(model, X_train, classification)
+    test_matrix = _probability_matrix(model, X_test, classification)
+    train_probability = _positive_probability(train_matrix)
+    test_probability = _positive_probability(test_matrix)
+    train_pred = _predict_with_threshold(model, X_train, train_matrix, classification, threshold)
+    train_metrics = _metrics(y_train, train_pred, classification, train_probability, train_matrix)
     test_metrics: dict[str, float] = {}
     if len(X_test):
-        if classification and hasattr(model, "predict_proba"):
-            try:
-                proba = model.predict_proba(X_test)
-                if proba.shape[1] == 2:
-                    test_probability = proba[:, 1]
-            except Exception:
-                pass
-        test_metrics = _metrics(y_test, model.predict(X_test), classification, test_probability)
+        test_pred = _predict_with_threshold(model, X_test, test_matrix, classification, threshold)
+        test_metrics = _metrics(y_test, test_pred, classification, test_probability, test_matrix)
     evaluation_X, evaluation_y, evaluation_frame = (X_test, y_test, frame.iloc[test_idx].reset_index(drop=True)) if len(X_test) else (X_train, y_train, frame.iloc[train_idx].reset_index(drop=True))
-    y_pred = model.predict(evaluation_X)
+    evaluation_matrix = test_matrix if len(X_test) else train_matrix
+    y_pred = _predict_with_threshold(model, evaluation_X, evaluation_matrix, classification, threshold)
     probability = test_probability if len(X_test) else train_probability
-    result = AnalysisResult(title=title, analysis_type=kind, params={"response": response, "predictors": list(predictors or []), "criterion": criterion, "validation": validation, "seed": seed, **params})
+    result_params = {
+        "response": response,
+        "predictors": list(predictors or []),
+        "criterion": criterion,
+        "validation": validation,
+        "seed": seed,
+        "imputation": imputation,
+        "threshold": threshold,
+        "learning_curve": bool(learning_curve),
+        **params,
+    }
+    if class_weight:
+        result_params["class_weight"] = class_weight
+    result = AnalysisResult(title=title, analysis_type=kind, params=result_params)
     result.add_table("Model Summary", _outcome_table(kind.replace("_", " ").title(), train_metrics, test_metrics, {**(extra or {}), "train_n": len(X_train), "test_n": len(X_test), "Evaluation": "Test holdout" if len(X_test) else "Training", "Predictors": len(feature_names)}))
     importance = _importance(model, feature_names, evaluation_X, evaluation_y)
     if not importance.empty:
         result.add_table("Variable Importance", importance)
         result.add_plot("importance", {"variable": "Variable", "importance": "Importance"}, title="Variable Importance", data=importance)
+    splitter = None
+    scoring = ""
     try:
         folds = max(2, min(5, len(X_train)))
         if classification:
@@ -372,13 +815,83 @@ def _run_model(
         if not classification:
             cv_value = -cv_value
         result.add_table("Cross-Validation", pd.DataFrame([{"Folds": folds, "Metric": scoring, "Score": cv_value, "Std Dev": float(np.std(scores))}]))
+        _add_cv_outputs(result, scores, classification)
     except Exception:
-        pass
-    _add_common_outputs(result, evaluation_y, y_pred, classification, probability, label_map)
+        splitter = None
+    _add_common_outputs(result, evaluation_y, y_pred, classification, probability, label_map, evaluation_matrix)
+    if hasattr(model, "tree_"):
+        _add_tree_plot(result, model, feature_names, label_map, classification)
+    labels = len(label_map or {})
+    _add_partial_dependence(
+        result,
+        model,
+        frame,
+        X,
+        feature_names,
+        importance,
+        list(frame.columns[1:]),
+        classification,
+        labels,
+    )
+    if learning_curve and splitter is not None:
+        _add_learning_curve(result, model, X_train, y_train, splitter, scoring, classification)
+    result.prediction_session = PredictionSession(
+        title=title,
+        response=response,
+        frame=frame.reset_index(drop=True),
+        encoded=X,
+        model=model,
+        feature_names=feature_names,
+        classification=classification,
+        label_map=label_map,
+        threshold=threshold,
+        train_idx=np.asarray(train_idx, dtype=int),
+        test_idx=np.asarray(test_idx, dtype=int),
+    )
     metric_text = ", ".join(f"{key} = {value:.4g}" for key, value in (test_metrics or train_metrics).items())
     evaluation_label = "held-out test" if len(X_test) else "training"
     result.summary = f"{title} on {len(evaluation_frame)} {evaluation_label} rows ({len(feature_names)} encoded predictors). {metric_text}."
     return result
+
+
+def _validate_threshold(threshold: float) -> float:
+    try:
+        value = float(threshold)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Classification threshold must be between 0 and 1.") from exc
+    if not np.isfinite(value) or not (0.0 <= value <= 1.0):
+        raise ValueError("Classification threshold must be between 0 and 1.")
+    return value
+
+
+def _probability_matrix(model, X: np.ndarray, classification: bool) -> np.ndarray | None:
+    if not classification or not hasattr(model, "predict_proba"):
+        return None
+    try:
+        matrix = np.asarray(model.predict_proba(X), dtype=float)
+    except Exception:
+        return None
+    if matrix.ndim != 2 or matrix.shape[1] < 2:
+        return None
+    return matrix
+
+
+def _positive_probability(matrix: np.ndarray | None) -> np.ndarray | None:
+    if matrix is not None and matrix.shape[1] == 2:
+        return matrix[:, 1]
+    return None
+
+
+def _predict_with_threshold(
+    model,
+    X: np.ndarray,
+    matrix: np.ndarray | None,
+    classification: bool,
+    threshold: float,
+) -> np.ndarray:
+    if classification and matrix is not None and matrix.shape[1] == 2:
+        return (matrix[:, 1] >= threshold).astype(int)
+    return np.asarray(model.predict(X))
 
 
 def cart(
@@ -391,8 +904,26 @@ def cart(
     cp: float = 0.0,
     validation: float = 20.0,
     seed: int = 42,
+    imputation: str = "drop",
+    threshold: float = 0.5,
+    class_weight: str | None = None,
+    learning_curve: bool = False,
 ) -> AnalysisResult:
-    return _run_model("cart", f"Partition (CART): {response}", df, response, predictors, criterion, validation, seed, {"max_depth": max_depth, "min_leaf": min_leaf, "cp": cp})
+    return _run_model(
+        "cart",
+        f"Partition (CART): {response}",
+        df,
+        response,
+        predictors,
+        criterion,
+        validation,
+        seed,
+        {"max_depth": max_depth, "min_leaf": min_leaf, "cp": cp},
+        imputation=imputation,
+        threshold=threshold,
+        class_weight=class_weight,
+        learning_curve=learning_curve,
+    )
 
 
 def random_forest(
@@ -407,8 +938,27 @@ def random_forest(
     split_criterion: str | None = None,
     validation: float = 20.0,
     seed: int = 42,
+    imputation: str = "drop",
+    threshold: float = 0.5,
+    class_weight: str | None = None,
+    learning_curve: bool = False,
 ) -> AnalysisResult:
-    return _run_model("random_forest", f"Random Forest: {response}", df, response, predictors, criterion, validation, seed, {"trees": trees, "mtry": mtry, "min_leaf": min_leaf, "max_depth": max_depth, "split_criterion": split_criterion}, {"Trees": trees})
+    return _run_model(
+        "random_forest",
+        f"Random Forest: {response}",
+        df,
+        response,
+        predictors,
+        criterion,
+        validation,
+        seed,
+        {"trees": trees, "mtry": mtry, "min_leaf": min_leaf, "max_depth": max_depth, "split_criterion": split_criterion},
+        {"Trees": trees},
+        imputation=imputation,
+        threshold=threshold,
+        class_weight=class_weight,
+        learning_curve=learning_curve,
+    )
 
 
 def neural_network(
@@ -423,8 +973,25 @@ def neural_network(
     solver: str = "lbfgs",
     validation: float = 20.0,
     seed: int = 42,
+    imputation: str = "drop",
+    threshold: float = 0.5,
+    learning_curve: bool = False,
 ) -> AnalysisResult:
-    return _run_model("neural", f"Neural Network: {response}", df, response, predictors, criterion, validation, seed, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver}, {"Hidden Units": hidden})
+    return _run_model(
+        "neural",
+        f"Neural Network: {response}",
+        df,
+        response,
+        predictors,
+        criterion,
+        validation,
+        seed,
+        {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver},
+        {"Hidden Units": hidden},
+        imputation=imputation,
+        threshold=threshold,
+        learning_curve=learning_curve,
+    )
 
 
 def xgboost_model(
@@ -442,6 +1009,10 @@ def xgboost_model(
     reg_alpha: float = 0.0,
     validation: float = 20.0,
     seed: int = 42,
+    imputation: str = "drop",
+    threshold: float = 0.5,
+    class_weight: str | None = None,
+    learning_curve: bool = False,
 ) -> AnalysisResult:
     return _run_model(
         "xgboost",
@@ -463,6 +1034,10 @@ def xgboost_model(
             "reg_alpha": reg_alpha,
         },
         {"Boosting Rounds": rounds, "Learning Rate": learning_rate},
+        imputation=imputation,
+        threshold=threshold,
+        class_weight=class_weight,
+        learning_curve=learning_curve,
     )
 
 
@@ -492,31 +1067,45 @@ def automl(
     reg_alpha: float = 0.0,
     activation: str = "logistic",
     solver: str = "lbfgs",
+    imputation: str = "drop",
+    threshold: float = 0.5,
+    class_weight: str | None = None,
+    learning_curve: bool = False,
 ) -> AnalysisResult:
-    frame, X, y, classification, feature_names, label_map = _prepare(df, response, predictors, criterion)
+    threshold = _validate_threshold(threshold)
+    if class_weight not in (None, "balanced"):
+        raise ValueError("Class weights must be None or Balanced.")
+    frame, X, y, classification, feature_names, label_map = _prepare(
+        df, response, predictors, criterion, imputation
+    )
     train_idx, test_idx = _split_indices(len(X), y, validation, seed, classification)
     X_train, X_test, y_train, y_test = X[train_idx], X[test_idx], y[train_idx], y[test_idx]
+    balanced = class_weight == "balanced"
+    cart_weight = "balanced" if balanced else None
+    forest_weight = "balanced" if balanced else None
+    xgb_params: dict[str, Any] = {
+        "rounds": rounds,
+        "max_depth": boost_depth,
+        "learning_rate": learning_rate,
+        "subsample": subsample,
+        "colsample": colsample,
+        "min_child_weight": min_child_weight,
+        "reg_lambda": reg_lambda,
+        "reg_alpha": reg_alpha,
+        "seed": seed,
+    }
+    if balanced and classification and len(np.unique(y_train)) == 2:
+        positive = float(np.sum(y_train == 1))
+        negative = float(np.sum(y_train == 0))
+        if positive > 0:
+            xgb_params["scale_pos_weight"] = negative / positive
     candidates = {
-        "CART": _model_wrapper("cart", classification, {"max_depth": max_depth, "cp": cp, "seed": seed}),
-        "Random Forest": _model_wrapper("random_forest", classification, {"trees": rf_trees, "mtry": rf_mtry, "min_leaf": rf_min_leaf, "seed": seed}),
+        "CART": _model_wrapper("cart", classification, {"max_depth": max_depth, "cp": cp, "seed": seed, "class_weight": cart_weight}),
+        "Random Forest": _model_wrapper("random_forest", classification, {"trees": rf_trees, "mtry": rf_mtry, "min_leaf": rf_min_leaf, "seed": seed, "class_weight": forest_weight}),
         "Neural Network": _model_wrapper("neural", classification, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver, "seed": seed}),
     }
     try:
-        candidates["XGBoost"] = _model_wrapper(
-            "xgboost",
-            classification,
-            {
-                "rounds": rounds,
-                "max_depth": boost_depth,
-                "learning_rate": learning_rate,
-                "subsample": subsample,
-                "colsample": colsample,
-                "min_child_weight": min_child_weight,
-                "reg_lambda": reg_lambda,
-                "reg_alpha": reg_alpha,
-                "seed": seed,
-            },
-        )
+        candidates["XGBoost"] = _model_wrapper("xgboost", classification, xgb_params)
     except Exception:
         pass
     if folds < 2:
@@ -538,6 +1127,7 @@ def automl(
         splitter = KFold(n_splits=folds, shuffle=True, random_state=seed)
         scoring = "neg_root_mean_squared_error"
     rows = []
+    fold_scores: dict[str, np.ndarray] = {}
     best_name = None
     best_score = -np.inf
     for name, model in candidates.items():
@@ -546,6 +1136,7 @@ def automl(
         except Exception:
             continue
         mean = float(np.mean(scores))
+        fold_scores[name] = np.asarray(scores, dtype=float)
         rows.append({"Model": name, f"CV {scoring}": mean, "CV Std": float(np.std(scores)), "Folds": folds})
         if mean > best_score:
             best_score = mean
@@ -559,58 +1150,55 @@ def automl(
     comparison["Rank"] = np.arange(1, len(comparison) + 1)
     best_model = candidates[best_name]
     best_model.fit(X_train, y_train)
-    train_probability = None
-    test_probability = None
-    if classification and hasattr(best_model, "predict_proba"):
-        try:
-            proba = best_model.predict_proba(X_train)
-            if proba.shape[1] == 2:
-                train_probability = proba[:, 1]
-        except Exception:
-            pass
-    train_metrics = _metrics(y_train, best_model.predict(X_train), classification, train_probability)
+    train_matrix = _probability_matrix(best_model, X_train, classification)
+    test_matrix = _probability_matrix(best_model, X_test, classification)
+    train_probability = _positive_probability(train_matrix)
+    test_probability = _positive_probability(test_matrix)
+    train_pred = _predict_with_threshold(best_model, X_train, train_matrix, classification, threshold)
+    train_metrics = _metrics(y_train, train_pred, classification, train_probability, train_matrix)
     test_metrics: dict[str, float] = {}
     if len(X_test):
-        if classification and hasattr(best_model, "predict_proba"):
-            try:
-                proba = best_model.predict_proba(X_test)
-                if proba.shape[1] == 2:
-                    test_probability = proba[:, 1]
-            except Exception:
-                pass
-        test_metrics = _metrics(y_test, best_model.predict(X_test), classification, test_probability)
+        test_pred = _predict_with_threshold(best_model, X_test, test_matrix, classification, threshold)
+        test_metrics = _metrics(y_test, test_pred, classification, test_probability, test_matrix)
     evaluation_X, evaluation_y, evaluation_frame = (X_test, y_test, frame.iloc[test_idx].reset_index(drop=True)) if len(X_test) else (X_train, y_train, frame.iloc[train_idx].reset_index(drop=True))
-    y_pred = best_model.predict(evaluation_X)
+    evaluation_matrix = test_matrix if len(X_test) else train_matrix
+    y_pred = _predict_with_threshold(best_model, evaluation_X, evaluation_matrix, classification, threshold)
     probability = test_probability if len(X_test) else train_probability
+    result_params = {
+        "response": response,
+        "predictors": list(predictors or []),
+        "criterion": criterion,
+        "validation": validation,
+        "folds": folds,
+        "seed": seed,
+        "max_depth": max_depth,
+        "cp": cp,
+        "rf_trees": rf_trees,
+        "rf_mtry": rf_mtry,
+        "rf_min_leaf": rf_min_leaf,
+        "rounds": rounds,
+        "boost_depth": boost_depth,
+        "learning_rate": learning_rate,
+        "hidden": hidden,
+        "decay": decay,
+        "max_iter": max_iter,
+        "subsample": subsample,
+        "colsample": colsample,
+        "min_child_weight": min_child_weight,
+        "reg_lambda": reg_lambda,
+        "reg_alpha": reg_alpha,
+        "activation": activation,
+        "solver": solver,
+        "imputation": imputation,
+        "threshold": threshold,
+        "learning_curve": bool(learning_curve),
+    }
+    if class_weight:
+        result_params["class_weight"] = class_weight
     result = AnalysisResult(
         title=f"Auto Model: {response}",
         analysis_type="automl",
-        params={
-            "response": response,
-            "predictors": list(predictors or []),
-            "criterion": criterion,
-            "validation": validation,
-            "folds": folds,
-            "seed": seed,
-            "max_depth": max_depth,
-            "cp": cp,
-            "rf_trees": rf_trees,
-            "rf_mtry": rf_mtry,
-            "rf_min_leaf": rf_min_leaf,
-            "rounds": rounds,
-            "boost_depth": boost_depth,
-            "learning_rate": learning_rate,
-            "hidden": hidden,
-            "decay": decay,
-            "max_iter": max_iter,
-            "subsample": subsample,
-            "colsample": colsample,
-            "min_child_weight": min_child_weight,
-            "reg_lambda": reg_lambda,
-            "reg_alpha": reg_alpha,
-            "activation": activation,
-            "solver": solver,
-        },
+        params=result_params,
     )
     result.add_table("Model Comparison", comparison)
     result.add_table(
@@ -629,11 +1217,41 @@ def automl(
             columns=["Metric", "Value"],
         ),
     )
+    if best_name in fold_scores:
+        _add_cv_outputs(result, fold_scores[best_name], classification)
     importance = _importance(best_model, feature_names, evaluation_X, evaluation_y)
     if not importance.empty:
         result.add_table("Variable Importance", importance)
         result.add_plot("importance", {"variable": "Variable", "importance": "Importance"}, title="Variable Importance", data=importance)
-    _add_common_outputs(result, evaluation_y, y_pred, classification, probability, label_map)
+    _add_common_outputs(result, evaluation_y, y_pred, classification, probability, label_map, evaluation_matrix)
+    if hasattr(best_model, "tree_"):
+        _add_tree_plot(result, best_model, feature_names, label_map, classification)
+    _add_partial_dependence(
+        result,
+        best_model,
+        frame,
+        X,
+        feature_names,
+        importance,
+        list(frame.columns[1:]),
+        classification,
+        len(label_map or {}),
+    )
+    if learning_curve:
+        _add_learning_curve(result, best_model, X_train, y_train, splitter, scoring, classification)
+    result.prediction_session = PredictionSession(
+        title=f"Auto Model: {response}",
+        response=response,
+        frame=frame.reset_index(drop=True),
+        encoded=X,
+        model=best_model,
+        feature_names=feature_names,
+        classification=classification,
+        label_map=label_map,
+        threshold=threshold,
+        train_idx=np.asarray(train_idx, dtype=int),
+        test_idx=np.asarray(test_idx, dtype=int),
+    )
     result.add_plot("model_comparison", {"model": "Model", "score": f"CV {scoring}"}, title="Model Comparison", data=comparison)
     result.summary = f"Best model: {best_name} with CV {scoring} = {best_score:.4g} across {folds} folds."
     return result
@@ -648,8 +1266,27 @@ def svm_model(
     gamma: float | str = "scale",
     validation: float = 20.0,
     seed: int = 42,
+    imputation: str = "drop",
+    threshold: float = 0.5,
+    class_weight: str | None = None,
+    learning_curve: bool = False,
 ) -> AnalysisResult:
-    return _run_model("svm", f"Support Vector Machine: {response}", df, response, predictors, criterion, validation, seed, {"c": c, "gamma": gamma}, {"C": c, "Gamma": gamma})
+    return _run_model(
+        "svm",
+        f"Support Vector Machine: {response}",
+        df,
+        response,
+        predictors,
+        criterion,
+        validation,
+        seed,
+        {"c": c, "gamma": gamma},
+        {"C": c, "Gamma": gamma},
+        imputation=imputation,
+        threshold=threshold,
+        class_weight=class_weight,
+        learning_curve=learning_curve,
+    )
 
 
 def naive_bayes(
@@ -660,5 +1297,22 @@ def naive_bayes(
     var_smoothing: float = 1e-9,
     validation: float = 20.0,
     seed: int = 42,
+    imputation: str = "drop",
+    threshold: float = 0.5,
+    learning_curve: bool = False,
 ) -> AnalysisResult:
-    return _run_model("naive_bayes", f"Naive Bayes: {response}", df, response, predictors, criterion, validation, seed, {"var_smoothing": var_smoothing}, {})
+    return _run_model(
+        "naive_bayes",
+        f"Naive Bayes: {response}",
+        df,
+        response,
+        predictors,
+        criterion,
+        validation,
+        seed,
+        {"var_smoothing": var_smoothing},
+        {},
+        imputation=imputation,
+        threshold=threshold,
+        learning_curve=learning_curve,
+    )

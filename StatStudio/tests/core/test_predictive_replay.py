@@ -59,6 +59,18 @@ from statstudio.stats.results import AnalysisResult
             ("var_smoothing=0.001",),
         ),
         (
+            "cart",
+            {
+                "response": "y",
+                "predictors": ["x"],
+                "imputation": "median",
+                "threshold": 0.6,
+                "class_weight": "balanced",
+                "learning_curve": True,
+            },
+            ("imputation='median'", "threshold=0.6", "class_weight='balanced'", "learning_curve=True"),
+        ),
+        (
             "xgboost",
             {
                 "response": "y",

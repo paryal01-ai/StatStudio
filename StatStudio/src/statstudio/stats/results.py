@@ -42,6 +42,7 @@ class AnalysisResult:
     models: dict[str, Any] = field(default_factory=dict)
     deferred_plots: list[PlotSpec] = field(default_factory=list)
     profiler_session: Any = field(default=None, repr=False, compare=False)
+    prediction_session: Any = field(default=None, repr=False, compare=False)
 
     def defer_extra_plots(
         self,

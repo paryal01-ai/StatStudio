@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import numpy as np
+from matplotlib.colors import to_rgba
+
 from statstudio.plots.common import color, frame, new_figure, numeric, rotate_labels, style_axes
 from statstudio.stats.results import PlotSpec
 
@@ -69,4 +71,89 @@ def interaction_grouped(spec: PlotSpec):
         ax.plot([str(v) for v in means.index], means.to_numpy(), marker="o", linewidth=2, color=color(0))
     rotate_labels(ax)
     style_axes(ax, spec.title or f"{y_name} by {x_name}", str(x_name), f"Mean {y_name}")
+    return figure
+
+
+def tree_plot(spec: PlotSpec):
+    data = frame(spec)
+    if data.empty:
+        return new_figure()
+    records = data.to_dict("records")
+    lookup = {record.get("Id"): record for record in records}
+    leaves = max(1, sum(1 for record in records if int(record.get("Leaf", 0))))
+    depth = max((abs(float(record.get("Y", 0))) for record in records), default=0.0)
+    figure = new_figure(max(6.0, leaves * 1.25 + 1.0), max(3.4, depth * 1.25 + 1.6))
+    ax = figure.add_subplot(111)
+    ax.axis("off")
+    for record in records:
+        parent = record.get("Parent")
+        if parent is None or not (parent == parent):
+            continue
+        parent_record = lookup.get(parent)
+        if parent_record is None:
+            continue
+        ax.plot(
+            [float(parent_record.get("X", 0.0)), float(record.get("X", 0.0))],
+            [float(parent_record.get("Y", 0.0)), float(record.get("Y", 0.0))],
+            color="#7b8794",
+            linewidth=1.0,
+            zorder=0,
+        )
+    for record in records:
+        leaf = bool(record.get("Leaf", 0))
+        class_index = int(record.get("Class", -1))
+        if leaf and class_index >= 0:
+            face = to_rgba(color(class_index), 0.30)
+        elif leaf:
+            face = "#eef2f7"
+        else:
+            face = "#dce6f1"
+        ax.text(
+            float(record.get("X", 0.0)),
+            float(record.get("Y", 0.0)),
+            str(record.get("Label", "")),
+            ha="center",
+            va="center",
+            fontsize=7,
+            bbox={"boxstyle": "round,pad=0.25", "facecolor": face, "edgecolor": "#5d6b7a", "linewidth": 0.8},
+            zorder=2,
+        )
+    xs = [float(record.get("X", 0.0)) for record in records]
+    ys = [float(record.get("Y", 0.0)) for record in records]
+    ax.set_xlim(min(xs) - 1.0, max(xs) + 1.0)
+    ax.set_ylim(min(ys) - 0.9, max(ys) + 0.9)
+    ax.set_title(spec.title or "CART Tree", fontsize=11, fontweight="bold")
+    return figure
+
+
+def learning_curve(spec: PlotSpec):
+    data = frame(spec)
+    figure = new_figure()
+    ax = figure.add_subplot(111)
+    if not data.empty:
+        sizes = numeric(data, "Training Size").to_numpy()
+        train = numeric(data, "Train").to_numpy()
+        validation = numeric(data, "Validation").to_numpy()
+        train_std = numeric(data, "Train Std").to_numpy()
+        validation_std = numeric(data, "Validation Std").to_numpy()
+        ax.fill_between(sizes, train - train_std, train + train_std, color=color(0), alpha=0.15)
+        ax.fill_between(sizes, validation - validation_std, validation + validation_std, color=color(1), alpha=0.15)
+        ax.plot(sizes, train, marker="o", color=color(0), linewidth=2, label="Training")
+        ax.plot(sizes, validation, marker="o", color=color(1), linewidth=2, label="Validation")
+        ax.legend(frameon=False)
+    label = spec.params.get("score_label", "Score")
+    style_axes(ax, spec.title or "Learning Curve", "Training observations", str(label))
+    return figure
+
+
+def partial_dependence(spec: PlotSpec):
+    data = frame(spec)
+    figure = new_figure()
+    ax = figure.add_subplot(111)
+    if not data.empty:
+        values = numeric(data, "Value").to_numpy()
+        averages = numeric(data, "Average").to_numpy()
+        ax.plot(values, averages, marker="o", markersize=3, color=color(0), linewidth=1.8)
+    feature = spec.params.get("feature", "Predictor")
+    style_axes(ax, spec.title or f"Partial Dependence: {feature}", str(feature), "Average prediction")
     return figure

@@ -442,3 +442,86 @@ def test_fixed_predictive_dialogs_lock_model(app, sample_table):
                 assert dialog._request()["max_depth"] == dialog.depth_spin.value()
         finally:
             dialog.deleteLater()
+
+
+def test_predictive_dialog_exposes_new_controls(app, sample_table):
+    dialog = PredictiveDialog(sample_table)
+    try:
+        for name in ("imputation_combo", "threshold_spin", "balance_check", "learning_curve_check"):
+            assert _visible(dialog, name)
+
+        dialog.type_combo.setCurrentText("Neural Network")
+        assert _visible(dialog, "threshold_spin")
+        assert not _visible(dialog, "balance_check")
+
+        dialog.type_combo.setCurrentText("Naive Bayes")
+        assert _visible(dialog, "threshold_spin")
+        assert not _visible(dialog, "balance_check")
+
+        dialog.type_combo.setCurrentText("Random Forest")
+        dialog.criterion_combo.setCurrentText("Regression")
+        assert not _visible(dialog, "threshold_spin")
+        assert not _visible(dialog, "balance_check")
+    finally:
+        dialog.deleteLater()
+
+
+def test_predictive_dialog_restores_new_parameters(app, sample_table):
+    dialog = PredictiveDialog(sample_table)
+    try:
+        dialog.apply_params(
+            {
+                "imputation": "median",
+                "threshold": 0.7,
+                "class_weight": "balanced",
+                "learning_curve": True,
+            }
+        )
+        assert dialog.imputation_combo.currentText() == "Median"
+        assert dialog.threshold_spin.value() == pytest.approx(0.7)
+        assert dialog.balance_check.isChecked()
+        assert dialog.learning_curve_check.isChecked()
+    finally:
+        dialog.deleteLater()
+
+
+def test_predictive_dialog_forwards_new_parameters(app, sample_table, monkeypatch):
+    dialog = PredictiveDialog(sample_table)
+    captured: dict[str, dict] = {}
+
+    def capture(name):
+        def run(*args, **kwargs):
+            captured[name] = dict(kwargs)
+            return AnalysisResult(title=name, analysis_type=name)
+
+        return run
+
+    for name in ("cart", "random_forest", "neural_network", "svm_model", "naive_bayes", "xgboost_model", "automl"):
+        monkeypatch.setattr(predictive, name, capture(name))
+
+    try:
+        dialog.apply_params(
+            {
+                "imputation": "mode",
+                "threshold": 0.4,
+                "class_weight": "balanced",
+                "learning_curve": True,
+            }
+        )
+        dialog.type_combo.setCurrentText("Random Forest")
+        PredictiveDialog._run_request(dialog._request())
+        values = captured["random_forest"]
+        assert values["imputation"] == "mode"
+        assert values["threshold"] == pytest.approx(0.4)
+        assert values["class_weight"] == "balanced"
+        assert values["learning_curve"] is True
+
+        dialog.type_combo.setCurrentText("Neural Network")
+        PredictiveDialog._run_request(dialog._request())
+        values = captured["neural_network"]
+        assert values["imputation"] == "mode"
+        assert values["threshold"] == pytest.approx(0.4)
+        assert values["learning_curve"] is True
+        assert "class_weight" not in values
+    finally:
+        dialog.deleteLater()

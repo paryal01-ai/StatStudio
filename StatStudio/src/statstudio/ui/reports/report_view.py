@@ -254,6 +254,7 @@ class ReportView(QWidget):
         local_filter: str = "",
         create_subset: Callable[[], None] | None = None,
         defer_plots: bool = False,
+        save_predictions: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.result = result
@@ -266,6 +267,7 @@ class ReportView(QWidget):
         self.local_filter = local_filter
         self.create_subset = create_subset
         self.defer_plots = defer_plots
+        self.save_predictions = save_predictions
         self._render_queue: list[dict] = []
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
@@ -323,6 +325,11 @@ class ReportView(QWidget):
             add_plot_button.setToolTip("Add another diagnostic plot from this analysis")
             add_plot_button.clicked.connect(self._add_deferred_plot)
             toolbar.addWidget(add_plot_button)
+        if getattr(result, "prediction_session", None) is not None and save_predictions:
+            predictions_button = QPushButton("Save Predictions...")
+            predictions_button.setToolTip("Save predictions for the prepared rows as a new data table")
+            predictions_button.clicked.connect(save_predictions)
+            toolbar.addWidget(predictions_button)
         if code:
             copy_button = QPushButton("Copy Python")
             copy_button.clicked.connect(self.copy_python)

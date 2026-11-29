@@ -68,6 +68,52 @@ def roc(spec: PlotSpec):
     return figure
 
 
+def roc_ovr(spec: PlotSpec):
+    curves = spec.params.get("curves") or []
+    figure = new_figure(5.8, 5)
+    ax = figure.add_subplot(111)
+    for index, curve in enumerate(curves):
+        auc = curve.get("auc")
+        label = curve.get("label", f"Class {index + 1}")
+        if auc is not None:
+            label = f"{label} (AUC = {float(auc):.3f})"
+        ax.plot(curve["fpr"], curve["tpr"], color=color(index), linewidth=2, label=label)
+    ax.plot([0, 1], [0, 1], linestyle="--", color="#777777", linewidth=1)
+    if curves:
+        ax.legend(frameon=False, fontsize=8)
+    style_axes(ax, spec.title or "Multiclass ROC (One-vs-Rest)", "False Positive Rate", "True Positive Rate")
+    return figure
+
+
+def pr_curve(spec: PlotSpec):
+    precision = np.asarray(spec.params.get("precision", []), dtype=float)
+    recall = np.asarray(spec.params.get("recall", []), dtype=float)
+    average = spec.params.get("ap")
+    figure = new_figure(5.5, 5)
+    ax = figure.add_subplot(111)
+    label = f"Average precision = {float(average):.3f}" if average is not None else None
+    ax.plot(recall, precision, color=color(0), linewidth=2, label=label)
+    if label:
+        ax.legend(frameon=False)
+    style_axes(ax, spec.title or "Precision-Recall Curve", "Recall", "Precision")
+    return figure
+
+
+def calibration(spec: PlotSpec):
+    predicted = np.asarray(spec.params.get("predicted", []), dtype=float)
+    observed = np.asarray(spec.params.get("observed", []), dtype=float)
+    brier = spec.params.get("brier")
+    figure = new_figure(5.5, 5)
+    ax = figure.add_subplot(111)
+    ax.plot([0, 1], [0, 1], linestyle="--", color="#777777", linewidth=1)
+    label = f"Brier = {float(brier):.3f}" if brier is not None else None
+    ax.plot(predicted, observed, marker="o", color=color(0), linewidth=2, label=label)
+    if label:
+        ax.legend(frameon=False)
+    style_axes(ax, spec.title or "Calibration Curve", "Mean Predicted Probability", "Observed Frequency")
+    return figure
+
+
 def scree(spec: PlotSpec):
     eigenvalues = spec.params["eigenvalues"]
     figure = new_figure()

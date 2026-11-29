@@ -89,6 +89,23 @@ software before regulated or publication-critical use.
     (default 1e-9) for numerical stability.
   - Auto Model's XGBoost candidate tunes row/column subsampling, minimum child
     weight, and L1/L2 regularization alongside rounds, depth, and learning rate.
+  - Predictive classification reports per-class precision/recall/F1/support,
+    binary ROC/PR/calibration curves, one-vs-rest ROC and macro AUC for
+    multiclass responses, log loss, and the Brier score. Binary predictions use
+    a configurable decision threshold (default 0.5); multiclass threshold and
+    lift/gain tables are not produced.
+  - Balanced class weights are available for CART, random forest, and SVM;
+    binary XGBoost uses `scale_pos_weight`. Neural networks and Naive Bayes do
+    not expose class-weight control.
+  - Numeric missing predictors can be dropped (default), mean/median imputed,
+    or mode imputed; categorical missing values become a `(missing)` level.
+  - CART trees are drawn to a maximum display depth of four levels with a
+    truncation note. Learning curves are opt-in, and partial dependence is
+    computed for the top two numeric predictors for regression or binary
+    classification.
+  - Saved prediction tables contain all prepared rows, a `Train`/`Test`
+    marker, predictions, probabilities (classification), and residuals
+    (regression); they are project tables and are not inserted into reports.
   - Mixed models use effect coding for nominal fixed effects and a CG REML
     optimizer; coefficients and variance components are reported directly.
   - Bayesian one-way ANOVA uses an explicit half-normal between-group SD with
