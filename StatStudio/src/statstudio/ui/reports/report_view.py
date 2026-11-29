@@ -58,6 +58,18 @@ from statstudio.ui.profiler_widget import InteractiveProfilerWidget
 from statstudio.ui.window_controls import WindowControls
 
 
+_PREDICTIVE_ANALYSIS_TYPES = {
+    "predictive",
+    "cart",
+    "random_forest",
+    "neural",
+    "naive_bayes",
+    "svm",
+    "xgboost",
+    "automl",
+}
+
+
 def _with_suffix(path: str, suffix: str) -> str:
     target = Path(path)
     return str(target if target.suffix else target.with_suffix(suffix))
@@ -268,6 +280,7 @@ class ReportView(QWidget):
         self.create_subset = create_subset
         self.defer_plots = defer_plots
         self.save_predictions = save_predictions
+        self.minimize_plots = getattr(result, "analysis_type", "") in _PREDICTIVE_ANALYSIS_TYPES
         self._render_queue: list[dict] = []
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
@@ -572,8 +585,13 @@ class ReportView(QWidget):
         outer_layout.setSpacing(0)
         heading_row = QHBoxLayout()
         toggle = QToolButton()
-        toggle.setText("-" if plot.include_in_report else "+")
-        toggle.setToolTip("Collapse or expand this plot")
+        collapsed_default = self.minimize_plots and plot.kind != "importance"
+        if self.minimize_plots:
+            toggle.setText("+" if collapsed_default else "-")
+            toggle.setToolTip("Expand or collapse this plot")
+        else:
+            toggle.setText("-" if plot.include_in_report else "+")
+            toggle.setToolTip("Include or exclude this plot from the exported report")
         title = QLabel(plot.title or plot.kind.title())
         title.setFont(QFont("", 11, QFont.Weight.Bold))
         heading_row.addWidget(toggle)
@@ -620,10 +638,6 @@ class ReportView(QWidget):
         details_layout = QVBoxLayout(details)
         details_layout.setContentsMargins(6, 4, 6, 4)
         details_layout.setSpacing(4)
-        rows_label = QLabel()
-        columns_label = QLabel()
-        columns_label.setWordWrap(True)
-        selection_label = QLabel()
         hint_label = QLabel()
         hint_label.setWordWrap(True)
         hint_label.setStyleSheet("color:#5a6270;")
@@ -645,9 +659,6 @@ class ReportView(QWidget):
         subset_row = QHBoxLayout()
         subset_row.addWidget(subset_button)
         subset_row.addStretch(1)
-        details_layout.addWidget(rows_label)
-        details_layout.addWidget(columns_label)
-        details_layout.addWidget(selection_label)
         details_layout.addWidget(hint_label)
         details_layout.addLayout(y1_row)
         details_layout.addLayout(y2_row)
@@ -685,12 +696,10 @@ class ReportView(QWidget):
             "y1_line_check": y1_line_check,
             "y2_points_check": y2_points_check,
             "y2_line_check": y2_line_check,
-            "rows_label": rows_label,
-            "columns_label": columns_label,
-            "selection_label": selection_label,
             "hint_label": hint_label,
             "subset_button": subset_button,
             "selected_count": 0,
+            "collapsed": collapsed_default,
             "syncing": False,
             "_selection_artists": [],
         }
@@ -706,7 +715,10 @@ class ReportView(QWidget):
         brush_button.toggled.connect(lambda checked, e=entry: self._toggle_brush(e, checked))
         reset_button.clicked.connect(lambda _=False, e=entry: self._reset_3d(e))
         edit_button.clicked.connect(lambda _=False, p=plot: self._edit_plot(p))
-        toggle.clicked.connect(lambda _=False, p=plot, b=body, t=toggle: self._toggle_plot(p, b, t))
+        if self.minimize_plots:
+            toggle.clicked.connect(lambda _=False, e=entry: self._toggle_collapsed(e))
+        else:
+            toggle.clicked.connect(lambda _=False, p=plot, b=body, t=toggle: self._toggle_plot(p, b, t))
         bins_spin.valueChanged.connect(lambda value, e=entry: self._bin_control_changed(e, value, source="spin"))
         bins_slider.valueChanged.connect(lambda value, e=entry: self._bin_control_changed(e, value, source="slider"))
         bubble_slider.valueChanged.connect(lambda value, e=entry: self._bubble_control_changed(e, value))
@@ -736,6 +748,8 @@ class ReportView(QWidget):
         else:
             self._render_plot_body(entry)
         self._update_details(entry)
+        if self.minimize_plots:
+            self._apply_collapsed(entry)
 
     def _render_next_queued(self) -> None:
         while self._render_queue:
@@ -744,6 +758,8 @@ class ReportView(QWidget):
                 continue
             self._render_plot_body(entry)
             self._update_details(entry)
+            if self.minimize_plots:
+                self._apply_collapsed(entry)
             if self._render_queue:
                 self._render_timer.start()
             return
@@ -1060,28 +1076,36 @@ class ReportView(QWidget):
 
     def _update_details(self, entry: dict) -> None:
         plot = entry["plot"]
-        data, ids = self._plot_extents(plot)
-        entry["rows_label"].setText(f"Rows: {len(data)}")
-        params = plot.params or {}
-        columns = [params.get(key) for key in ("x", "y", "y2", "z", "column", "size", "group", "category") if params.get(key)]
-        entry["columns_label"].setText("Columns: " + (", ".join(str(column) for column in columns) if columns else "—"))
-        selected = entry.get("selected_count") or 0
-        entry["selection_label"].setText(f"Selected: {selected} row{'s' if selected != 1 else ''}")
         if entry.get("is_3d"):
-            entry["hint_label"].setText("Drag to rotate · scroll to zoom")
+            hint = "Drag to rotate · scroll to zoom"
         elif plot.kind == "profiler" and entry.get("profiler_widget") is not None:
-            entry["hint_label"].setText(
-                "Drag the red lines, change factor settings, or globally optimize all unlocked factors."
-            )
+            hint = "Drag the red lines, change factor settings, or globally optimize all unlocked factors."
         elif plot.kind == "histogram":
-            entry["hint_label"].setText("Scroll over the plot or drag the slider to change bins.")
+            hint = "Scroll over the plot or drag the slider to change bins."
         elif plot.kind == "bubble":
-            entry["hint_label"].setText("Drag the slider to change the bubble size scale.")
+            hint = "Drag the slider to change the bubble size scale."
         else:
-            entry["hint_label"].setText("")
+            hint = ""
+        entry["hint_label"].setText(hint)
+        entry["hint_label"].setVisible(bool(hint))
         subset = entry.get("subset_button")
         if subset is not None:
             subset.setEnabled(self.create_subset is not None and plot.data is not None)
+        controls = (
+            entry.get("hint_label"),
+            entry.get("y1_points_check"),
+            entry.get("y1_line_check"),
+            entry.get("y2_points_check"),
+            entry.get("y2_line_check"),
+            subset,
+        )
+        visible = any(widget is not None and not widget.isHidden() for widget in controls)
+        details = entry.get("details")
+        if details is not None:
+            details.setVisible(visible)
+        splitter = entry.get("splitter")
+        if splitter is not None:
+            splitter.setSizes([520, 260] if visible else [1, 0])
 
     def _request_subset(self, plot) -> None:
         if self.create_subset is not None:
@@ -1171,6 +1195,23 @@ class ReportView(QWidget):
         self._add_plot(plot)
         if self.report_changed is not None:
             self.report_changed()
+
+    def _toggle_collapsed(self, entry: dict) -> None:
+        entry["collapsed"] = not entry.get("collapsed", False)
+        self._apply_collapsed(entry)
+
+    def _apply_collapsed(self, entry: dict) -> None:
+        collapsed = bool(entry.get("collapsed"))
+        splitter = entry.get("splitter")
+        if splitter is not None:
+            splitter.setVisible(not collapsed)
+        entry["toggle"].setText("+" if collapsed else "-")
+        brush = entry.get("brush_button")
+        if brush is not None:
+            brush.setVisible(not collapsed and entry.get("selector") is not None)
+        reset = entry.get("reset_button")
+        if reset is not None:
+            reset.setVisible(not collapsed and bool(entry.get("is_3d")))
 
     def _toggle_plot(self, plot, body: QWidget, toggle: QToolButton) -> None:
         plot.include_in_report = not plot.include_in_report

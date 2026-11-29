@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from statstudio.core.project import Project
 from statstudio.stats import predictive
@@ -57,5 +57,43 @@ def test_regression_report_keeps_residuals_and_saves_residuals(app, sample_table
         window._save_predictions(result)
         saved = next(table for table in window.project.tables if table.name.endswith("Predictions"))
         assert {"Actual", "Prediction", "Residual", "Split"} <= set(saved.data.columns)
+    finally:
+        window.close()
+
+
+def test_predictive_plots_are_minimized_except_importance(app, sample_table):
+    window = MainWindow(Project())
+    try:
+        window._add_table(sample_table)
+        result = predictive.random_forest(
+            sample_table.data,
+            "flag",
+            ["x", "z"],
+            criterion="classification",
+            trees=15,
+            validation=20,
+        )
+        view = window.show_result(result)
+        entries = {entry["plot"].kind: entry for entry in view._plot_views}
+
+        assert entries["importance"]["collapsed"] is False
+        assert entries["importance"]["toggle"].text() == "-"
+        assert not entries["importance"]["splitter"].isHidden()
+
+        for kind in ("roc", "pr_curve", "calibration", "confusion", "line"):
+            entry = entries[kind]
+            assert entry["collapsed"] is True
+            assert entry["toggle"].text() == "+"
+            assert entry["splitter"].isHidden()
+            assert entry["plot"].include_in_report is True
+
+        entries["roc"]["toggle"].click()
+        assert entries["roc"]["collapsed"] is False
+        assert entries["roc"]["toggle"].text() == "-"
+        assert not entries["roc"]["splitter"].isHidden()
+        assert entries["roc"]["plot"].include_in_report is True
+
+        texts = [label.text() for label in view.findChildren(QLabel)]
+        assert not any(text.startswith(("Rows:", "Columns:", "Selected:")) for text in texts)
     finally:
         window.close()
