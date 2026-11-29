@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
@@ -43,6 +44,9 @@ def control_chart(
     sample_size: int | None = None,
     sample_size_column: str | None = None,
     rules: int = 8,
+    lsl: float | None = None,
+    usl: float | None = None,
+    x_columns: Sequence[str] | None = None,
 ) -> AnalysisResult:
     """Legacy control-chart entry point.
 
@@ -77,6 +81,9 @@ def control_chart(
         sample_size=sample_size,
         sample_size_column=sample_size_column,
         rules=rules,
+        lsl=lsl,
+        usl=usl,
+        x_columns=x_columns,
     )
 
 
@@ -299,11 +306,25 @@ def spc_chart(
     cusum_k: float = 0.5,
     cusum_h: float = 4.0,
     ewma_lambda: float = 0.2,
+    lsl: float | None = None,
+    usl: float | None = None,
+    x_columns: Sequence[str] | None = None,
 ) -> AnalysisResult:
     chart = chart.lower()
     if column not in df.columns:
         raise KeyError(column)
-    columns = [column] + [c for c in (subgroup, phase, sample_size_column) if c]
+    if isinstance(x_columns, str):
+        x_columns = [x_columns]
+    x_columns = list(dict.fromkeys(str(name) for name in (x_columns or []) if str(name)))
+    missing_x = [name for name in x_columns if name not in df.columns]
+    if missing_x:
+        raise KeyError(missing_x[0])
+    for label, limit in (("LSL", lsl), ("USL", usl)):
+        if limit is not None and not np.isfinite(float(limit)):
+            raise ValueError(f"{label} must be a finite number.")
+    if lsl is not None and usl is not None and float(lsl) >= float(usl):
+        raise ValueError("LSL must be less than USL.")
+    columns = list(dict.fromkeys([column, *[c for c in (subgroup, phase, sample_size_column) if c], *x_columns]))
     raw = df.loc[:, columns].copy()
     raw[column] = pd.to_numeric(raw[column], errors="coerce")
     raw_series = raw[column]
@@ -322,8 +343,34 @@ def spc_chart(
             "phase": phase,
             "rules": rules,
             "process_target": process_target,
+            "lsl": lsl,
+            "usl": usl,
+            "x_columns": x_columns,
         },
     )
+    plot_x_columns = list(x_columns)
+    x_title = " / ".join(x_columns) if x_columns else "Observation"
+
+    def attach_x_columns(table: pd.DataFrame) -> pd.DataFrame:
+        plotted = []
+        for name in x_columns:
+            target = name
+            while target in table.columns:
+                target = f"X: {target}"
+            table[target] = frame[name].reset_index(drop=True).to_numpy()
+            plotted.append(target)
+        plot_x_columns[:] = plotted
+        return table
+
+    def add_control_plot(title: str, data: pd.DataFrame, params: dict, *, spec_limits: bool = True) -> None:
+        plot_params = dict(params)
+        plot_params["x_title"] = x_title
+        if plot_x_columns:
+            plot_params["x_columns"] = list(plot_x_columns)
+        if spec_limits:
+            plot_params["lsl"] = lsl
+            plot_params["usl"] = usl
+        result.add_plot("control_chart", plot_params, title=title, data=data)
     if chart in {"cusum", "ewma"}:
         values = frame[column].reset_index(drop=True).astype(float)
         center = float(process_target if process_target is not None else values.mean())
@@ -349,9 +396,9 @@ def spc_chart(
                 "UCL": h,
                 "LCL": -h,
             })
-            result.add_table("CUSUM Data", table, include_in_report=False)
-            result.add_plot("control_chart", {"x": "Observation", "value": "C+", "center": "Center", "ucl": "UCL", "lcl": "LCL"}, title="CUSUM C+", data=table)
-            result.add_plot("control_chart", {"x": "Observation", "value": "C-", "center": "Center", "ucl": "UCL", "lcl": "LCL"}, title="CUSUM C-", data=table)
+            result.add_table("CUSUM Data", attach_x_columns(table), include_in_report=False)
+            add_control_plot("CUSUM C+", table, {"x": "Observation", "value": "C+", "center": "Center", "ucl": "UCL", "lcl": "LCL"}, spec_limits=False)
+            add_control_plot("CUSUM C-", table, {"x": "Observation", "value": "C-", "center": "Center", "ucl": "UCL", "lcl": "LCL"}, spec_limits=False)
             result.summary = f"CUSUM target {center:.4g}, k = {cusum_k:.2f} sigma, h = {cusum_h:.2f} sigma."
             return result
         lam = min(max(float(ewma_lambda), 0.01), 1.0)
@@ -374,8 +421,8 @@ def spc_chart(
             "LCL": lcl,
         })
         table["Status"] = _run_rules_arrays(table["EWMA"].to_numpy(dtype=float), table["Center"].to_numpy(dtype=float), table["UCL"].to_numpy(dtype=float), table["LCL"].to_numpy(dtype=float), rules=rules)
-        result.add_table("EWMA Data", table, include_in_report=False)
-        result.add_plot("control_chart", {"x": "Observation", "value": "EWMA", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title="EWMA Chart", data=table)
+        result.add_table("EWMA Data", attach_x_columns(table), include_in_report=False)
+        add_control_plot("EWMA Chart", table, {"x": "Observation", "value": "EWMA", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
         result.summary = f"EWMA target {center:.4g}, lambda = {lam:.2f}, sigma = {sigma:.4g}."
         return result
     if chart in {"laney_p", "laney_u"}:
@@ -418,9 +465,9 @@ def spc_chart(
             "LCL": lcl,
         })
         table["Status"] = _run_rules_arrays(table[label].to_numpy(dtype=float), table["Center"].to_numpy(dtype=float), table["UCL"].to_numpy(dtype=float), table["LCL"].to_numpy(dtype=float), rules=rules)
-        result.add_table("Control Chart Data", table, include_in_report=False)
+        result.add_table("Control Chart Data", attach_x_columns(table), include_in_report=False)
         laney_label = "P'" if chart == "laney_p" else "U'"
-        result.add_plot("control_chart", {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title=f"Laney {laney_label} Chart", data=table)
+        add_control_plot(f"Laney {laney_label} Chart", table, {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
         result.summary = f"Laney chart center {center:.4g}; sigma inflation {sigma_z:.3f}."
         return result
     if chart in {"xbar_r", "xbar_s"} and subgroup and subgroup in frame.columns:
@@ -493,13 +540,15 @@ def spc_chart(
         lcl = float(table["LCL"].iloc[0])
         sigma = float(np.nanmean(sigma_values)) if sigma_values else np.nan
         sizes = table["N"].astype(int)
+        plot_x_columns = []
+        x_title = str(subgroup)
         result.add_table("Control Chart Data", table, include_in_report=False)
-        result.add_plot("control_chart", {"x": "Subgroup", "value": "Mean", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title=f"X-bar Chart ({chart.upper()})", data=table)
+        add_control_plot(f"X-bar Chart ({chart.upper()})", table, {"x": "Subgroup", "value": "Mean", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
         second_col = "Range" if chart == "xbar_r" else "Std Dev"
         center_col = "R Center" if chart == "xbar_r" else "S Center"
         ucl_col = "R UCL" if chart == "xbar_r" else "S UCL"
         lcl_col = "R LCL" if chart == "xbar_r" else "S LCL"
-        result.add_plot("control_chart", {"x": "Subgroup", "value": second_col, "center": center_col, "ucl": ucl_col, "lcl": lcl_col}, title=f"{second_col} Chart", data=table)
+        add_control_plot(f"{second_col} Chart", table, {"x": "Subgroup", "value": second_col, "center": center_col, "ucl": ucl_col, "lcl": lcl_col}, spec_limits=False)
         size_label = str(int(sizes.iloc[0])) if sizes.nunique() == 1 else f"{int(sizes.min())}-{int(sizes.max())}"
         result.summary = f"Subgroup size {size_label}; center {center:.4g}, sigma {sigma:.4g}, UCL {ucl:.4g}, LCL {lcl:.4g}."
         return result
@@ -545,8 +594,8 @@ def spc_chart(
             "LCL": lcls,
         })
         table["Status"] = _run_rules_arrays(values.astype(float), centers, ucls, lcls, rules=rules)
-        result.add_table("Control Chart Data", table, include_in_report=False)
-        result.add_plot("control_chart", {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title=f"{chart.upper()} Chart", data=table)
+        result.add_table("Control Chart Data", attach_x_columns(table), include_in_report=False)
+        add_control_plot(f"{chart.upper()} Chart", table, {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
         result.summary = f"{chart.upper()} chart with p-bar {pbar:.4g} over {len(fractions)} samples."
         return result
     if chart in {"c", "u"}:
@@ -586,8 +635,8 @@ def spc_chart(
             "LCL": lcls,
         })
         table["Status"] = _run_rules_arrays(table[label].to_numpy(dtype=float), centers, ucls, lcls, rules=rules)
-        result.add_table("Control Chart Data", table, include_in_report=False)
-        result.add_plot("control_chart", {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title=f"{chart.upper()} Chart", data=table)
+        result.add_table("Control Chart Data", attach_x_columns(table), include_in_report=False)
+        add_control_plot(f"{chart.upper()} Chart", table, {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
         result.summary = f"{chart.upper()} chart center {center:.4g} over {len(counts)} samples."
         return result
 
@@ -641,9 +690,9 @@ def spc_chart(
             "MR Center": mrbar, "MR UCL": _D4[2] * mrbar, "MR LCL": 0.0,
         })
         table["Status"] = _run_rules(table["Value"].to_numpy(dtype=float), center, ucl, lcl, rules=rules)
-    result.add_table("Control Chart Data", table, include_in_report=False)
-    result.add_plot("control_chart", {"x": "Observation", "value": "Value", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title="Individuals Chart", data=table)
-    result.add_plot("control_chart", {"x": "Observation", "value": "Moving Range", "center": "MR Center", "ucl": "MR UCL", "lcl": "MR LCL"}, title="Moving Range Chart", data=table)
+    result.add_table("Control Chart Data", attach_x_columns(table), include_in_report=False)
+    add_control_plot("Individuals Chart", table, {"x": "Observation", "value": "Value", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
+    add_control_plot("Moving Range Chart", table, {"x": "Observation", "value": "Moving Range", "center": "MR Center", "ucl": "MR UCL", "lcl": "MR LCL"}, spec_limits=False)
     result.summary = f"Center {center:.4g}, sigma {sigma:.4g}, UCL {ucl:.4g}, LCL {lcl:.4g}."
     return result
 
@@ -867,7 +916,7 @@ def gage_rr(
     for column in [measurement, part, operator]:
         if column not in df.columns:
             raise KeyError(column)
-    columns = [measurement, part, operator] + ([batch] if batch and batch in df.columns else [])
+    columns = list(dict.fromkeys([measurement, part, operator] + ([batch] if batch and batch in df.columns else [])))
     frame = df[columns].copy()
     frame[measurement] = pd.to_numeric(frame[measurement], errors="coerce")
     frame = frame.dropna()

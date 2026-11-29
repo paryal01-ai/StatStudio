@@ -485,10 +485,10 @@
         "Open File > Open Sample Data > Manufacturing.",
         "Choose Analyze > Quality > SPC > Control Charts.",
         "Set Analysis to Individuals / Moving Range and Measurement to Strength.",
-        "Keep Within sigma method at Moving range and Nelson rules to apply at 8.",
+        "Set X-axis columns to the run identifier or date columns, keep Nelson rules to apply at 8, and enter any LSL or USL reference limits.",
         "Click OK and inspect the Individuals and Moving Range charts for out-of-control points.",
-        "Return to Analyze > Quality > Capability > Process Capability, keep Measurement at Strength, and enter the specification limits.",
-        "Open Capability / Advanced, enter the LSL and USL from the requirement, leave the distribution at Normal, and click OK.",
+        "Choose Analyze > Quality > Capability > Process Capability, keep Measurement at Strength, and enter the specification limits.",
+        "Leave the distribution at Normal, set the within sigma method, and click OK.",
         "Review Cp, Cpk, Pp, Ppk, PPM, Sigma Level, the capability histogram, and the six-pack."
       ],
       "field_notes": [
@@ -505,12 +505,16 @@
           "guidance": "Batch, lot, or time identifier for subgrouped charts; leave blank for individuals."
         },
         {
+          "field": "X-axis columns",
+          "guidance": "Optional column or columns used for the x-axis. The first selected column is the outer level when several are chosen; leave blank to use observation order."
+        },
+        {
           "field": "Within sigma method",
-          "guidance": "Moving range is the default; the choice changes the within-process sigma and control limits."
+          "guidance": "Available in Process Capability; moving range is the default and changes the within-process sigma estimate."
         },
         {
           "field": "LSL / USL / Target",
-          "guidance": "Customer or engineering specification limits. At least one limit is required for capability."
+          "guidance": "SPC LSL/USL add reference lines; Process Capability requires at least one limit and also accepts a target."
         },
         {
           "field": "Capability distribution",
@@ -560,7 +564,7 @@
       "limitations": [
         "Capability is meaningful only for a stable process and a measurement system with acceptable variation."
       ],
-      "scripting": "result = stats.quality.spc_chart(table.analysis_df(), \"Strength\", \"imr\")\nprint(result.summary)",
+      "scripting": "result = stats.quality.spc_chart(table.analysis_df(), \"Strength\", \"imr\", x_columns=[\"Run Number\"], lsl=30, usl=55)\nprint(result.summary)",
       "see_also": [
         "quality-spc",
         "measurement-systems",
@@ -7934,12 +7938,13 @@
       "steps": [
         "Select the data table.",
         "Choose Analyze > Quality > SPC > Control Charts for SPC charts, Capability > Process Capability for capability, or the Pareto Chart entry.",
-        "Choose Analysis: Individuals / Moving Range (default), X-bar / R Chart, X-bar / S Chart, an attribute chart, CUSUM, EWMA, Laney P' or Laney U', Process Capability, or Pareto Chart.",
+        "In the SPC dialog choose Analysis: Individuals / Moving Range (default), X-bar / R Chart, X-bar / S Chart, an attribute chart, CUSUM, EWMA, Laney P' or Laney U'.",
         "Set Measurement to the numeric column being monitored.",
-        "Set Subgroup (X-bar/R/S) when using subgrouped charts; leave it unset for individuals.",
+        "Set Subgroup (X-bar/R/S) when using subgrouped charts; X-bar charts use this column as the x-axis and title.",
+        "Set X-axis columns to the column or columns that identify the observations, such as run date and run number. The first selected column is the outer level when several are chosen.",
         "For attribute charts, enter Sample size (attribute charts) or choose a Sample-size column (variable N).",
-        "Set Within sigma method (Moving range default) and Nelson rules to apply (8 default) for control-chart evaluation.",
-        "For Process Capability, open the Capability / Advanced tab and enter LSL (optional), USL (optional), Target (optional), choose Capability distribution (Normal or Box-Cox), and set Capability confidence (%).",
+        "Set Nelson rules to apply (8 default); optional LSL and USL add reference lines to measurement-scale SPC charts.",
+        "For Process Capability, enter LSL (optional), USL (optional), Target (optional), choose the within sigma method, distribution (Normal or Box-Cox), and confidence (%).",
         "Click OK and review the control chart data and limits, capability indices and plots, or Pareto table and chart.",
         "Use print(result.summary) or sdk.show(result) to display the result in the console or as a report."
       ],
@@ -7984,7 +7989,7 @@
         "individuals",
         "moving range"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.quality.capability(df, \"Strength\", lsl=30, usl=55)",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.quality.spc_chart(df, \"Strength\", \"imr\", x_columns=[\"Run Number\"], lsl=30, usl=55)",
       "see_also": [
         "measurement-systems",
         "process-screening",
@@ -8008,27 +8013,31 @@
       "field_notes": [
         {
           "field": "Analysis",
-          "guidance": "Selects the chart or capability analysis; chart type must match the data (variable versus attribute, subgrouped versus individuals)."
+          "guidance": "Selects the control-chart type; it must match the data (variable versus attribute, subgrouped versus individuals)."
         },
         {
           "field": "Measurement",
-          "guidance": "Numeric measurement or count column to chart or assess for capability."
+          "guidance": "Numeric measurement or count column to chart."
         },
         {
           "field": "Subgroup (X-bar/R/S)",
           "guidance": "Defines subgroups for X-bar/R and X-bar/S charts; choose a categorical batch, lot, or time identifier."
         },
         {
+          "field": "X-axis columns",
+          "guidance": "Columns whose values label the x-axis. With several columns, values are nested in selection order, so the first column is the outer level; the title joins the column names."
+        },
+        {
           "field": "Within sigma method",
-          "guidance": "Moving range is the default; Overall, R-bar, S-bar, Pooled, and Median MR change the within-process sigma estimate."
+          "guidance": "Available in Process Capability; moving range is the default, and Overall, R-bar, S-bar, Pooled, and Median MR change the within-process sigma estimate."
         },
         {
           "field": "Nelson rules to apply",
           "guidance": "Number of Nelson rules used to mark out-of-control points (1 to 8; default 8)."
         },
         {
-          "field": "LSL (optional) / USL (optional) / Target (optional)",
-          "guidance": "Specification limits for capability. At least one of LSL or USL is required for Process Capability."
+          "field": "LSL (optional) / USL (optional)",
+          "guidance": "SPC limits add reference lines on charts measured in the original units. Process Capability requires at least one limit; its target is optional."
         },
         {
           "field": "Capability distribution",
@@ -8220,11 +8229,10 @@
       "steps": [
         "Select the data table.",
         "Choose Analyze > Quality > Gage R&R, then pick Gage R&R... or Attribute Agreement....",
-        "Open the Gage / Agreement tab.",
-        "For Gage R&R, set Measurement to the numeric result, Gage R&R: Part to the part identifier, and Gage R&R: Operator to the appraiser.",
-        "Choose Gage R&R design: Crossed (default), Nested, or Expanded; for Expanded also set Gage R&R: Batch (expanded).",
-        "Keep Gage R&R interaction checked for a part-by-operator interaction, and enter Gage tolerance (optional) to obtain %Tolerance.",
-        "For an attribute study, set Analysis to Attribute Agreement and choose Attribute appraiser, Attribute rating, and the part column.",
+        "In the Gage R&R dialog, set Measurement to the numeric result, Part to the part identifier, and Operator to the appraiser.",
+        "Choose Design: Crossed (default), Nested, or Expanded; for Expanded also set Batch (expanded design).",
+        "Keep Include part x operator interaction checked for a part-by-operator interaction, and enter Tolerance (optional) to obtain %Tolerance.",
+        "In the Attribute Agreement dialog, choose the Part, Appraiser, and Rating columns.",
         "Click OK to run the analysis and open the result report.",
         "Review ANOVA, Variance Components, Gage R&R Summary, and the box plot, or the Agreement Summary, Pairwise Agreement, and Rating Matrix."
       ],
@@ -8288,32 +8296,32 @@
           "guidance": "Numeric measurement produced by the gauge; used for Gage R&R only."
         },
         {
-          "field": "Gage R&R: Part",
+          "field": "Part",
           "guidance": "Part identifier; at least two parts are required and more parts improve the ndc estimate."
         },
         {
-          "field": "Gage R&R: Operator",
+          "field": "Operator",
           "guidance": "Appraiser/operator identifier; at least two operators are required."
         },
         {
-          "field": "Gage R&R design",
+          "field": "Design",
           "guidance": "Crossed, Nested, or Expanded; choose the design that matches how parts were assigned to operators and batches."
         },
         {
-          "field": "Gage R&R: Batch (expanded)",
+          "field": "Batch (expanded design)",
           "guidance": "Required for the Expanded design when parts span multiple batches; otherwise the expanded path is not used."
         },
         {
-          "field": "Gage R&R interaction",
+          "field": "Include part x operator interaction",
           "guidance": "Checked by default; includes the part-by-operator interaction in the crossed ANOVA model."
         },
         {
-          "field": "Gage tolerance (optional)",
+          "field": "Tolerance (optional)",
           "guidance": "Enter a positive tolerance width to add %Tolerance; leave blank if no tolerance-based criterion is needed."
         },
         {
-          "field": "Attribute appraiser / Attribute rating",
-          "guidance": "For Attribute Agreement, choose the appraiser column and the rating column; part is taken from Gage R&R: Part."
+          "field": "Part / Appraiser / Rating",
+          "guidance": "In Attribute Agreement, choose the part, appraiser, and rating columns independently."
         }
       ],
       "expected": [
@@ -8326,7 +8334,7 @@
       "troubleshooting": [
         {
           "problem": "The dialog reports that Gage R&R requires at least two parts and two operators.",
-          "fix": "Check the Gage R&R: Part and Gage R&R: Operator columns and ensure each has at least two nonmissing levels."
+          "fix": "Check the Part and Operator columns and ensure each has at least two nonmissing levels."
         },
         {
           "problem": "The crossed model gives misleading variance components.",
@@ -8338,7 +8346,7 @@
         },
         {
           "problem": "%Tolerance is blank in the Gage R&R Summary.",
-          "fix": "Enter a positive Gage tolerance (optional); %Tolerance is reported only when a positive tolerance is supplied."
+          "fix": "Enter a positive Tolerance (optional); %Tolerance is reported only when a positive tolerance is supplied."
         }
       ],
       "next_steps": [
@@ -8347,7 +8355,7 @@
         "Use Analyze > Quality > Capability > Process Capability after confirming the measurement system is adequate.",
         "Save the report or export the Variance Components table."
       ],
-      "example": "Open File > Open Sample Data > Gage R&R, choose Analyze > Quality > Gage R&R > Gage R&R, set Measurement to Measurement, Gage R&R: Part to Part, and Gage R&R: Operator to Operator, with Gage R&R design at Crossed. The summary reports %Study Var and ndc so you can judge whether the gauge is adequate."
+      "example": "Open File > Open Sample Data > Gage R&R, choose Analyze > Quality > Gage R&R > Gage R&R, set Measurement to Measurement, Part to Part, and Operator to Operator, with Design at Crossed. The summary reports %Study Var and ndc so you can judge whether the gauge is adequate."
     },
     {
       "id": "process-screening",

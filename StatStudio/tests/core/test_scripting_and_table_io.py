@@ -10,7 +10,7 @@ from statstudio.core import scripting
 from statstudio.core.project import JournalEntry, Project, ReportRecord
 from statstudio.core.table import DataTable, TableScript
 from statstudio.io.table_io import TableFileError, load_table, save_table
-from statstudio.stats import descriptive, hypothesis
+from statstudio.stats import descriptive, hypothesis, quality
 
 
 def test_stbl_roundtrip_preserves_metadata_and_scripts(tmp_path, sample_table):
@@ -138,6 +138,19 @@ def test_analysis_code_uses_available_parameters(sample_table):
     namespace = {"table": sample_table, "stats": __import__("statstudio.stats", fromlist=["stats"])}
     exec(code, namespace)
     assert namespace["result"].analysis_type == "t_test_two"
+
+
+def test_spc_analysis_code_replays_x_columns_and_limits(sample_table):
+    result = quality.spc_chart(sample_table.data, "x", "imr", lsl=5, usl=15, x_columns=["subgroup"])
+    code = scripting.analysis_code(result, "table")
+    assert "x_columns" in code
+    assert "lsl=5" in code
+    assert "usl=15" in code
+    namespace = {"table": sample_table, "stats": __import__("statstudio.stats", fromlist=["stats"])}
+    exec(code, namespace)
+    assert namespace["result"].params["x_columns"] == ["subgroup"]
+    assert namespace["result"].params["lsl"] == 5
+    assert namespace["result"].params["usl"] == 15
 
 
 def test_add_rows_replay_targets_table_module_function(sample_table):

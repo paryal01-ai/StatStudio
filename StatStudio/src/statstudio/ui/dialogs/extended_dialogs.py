@@ -821,11 +821,15 @@ class AutoModelDialog(_FixedPredictiveDialog):
 
 
 class GageRRDialog(BaseDialog):
+    def help_topic(self) -> str:
+        return "measurement-systems"
+
     def __init__(self, table: DataTable, parent=None) -> None:
         super().__init__(table, "Gage R&R", parent)
         numeric = numeric_columns(table)
-        self.measure_combo = self.add_combo("Measurement", numeric, default=numeric[0] if numeric else None)
-        low_card = low_cardinality_columns(table)
+        measurement = numeric[0] if numeric else None
+        self.measurement_combo = self.add_combo("Measurement", numeric, default=measurement)
+        low_card = [column for column in low_cardinality_columns(table) if column != measurement]
         self.part_combo = self.add_combo("Part", all_columns(table), default=low_card[0] if low_card else None)
         self.operator_combo = self.add_combo("Operator", all_columns(table), default=low_card[1] if len(low_card) > 1 else None)
         self.batch_combo = self.add_combo("Batch (expanded design)", all_columns(table), allow_none=True, default=low_card[2] if len(low_card) > 2 else None)
@@ -833,16 +837,39 @@ class GageRRDialog(BaseDialog):
         self.interaction_check = self.add_bool("Include part x operator interaction", True)
         self.tolerance_edit = self.add_text("Tolerance (optional)", "")
 
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        batch_given = "batch" in params
+        design = params.pop("design", None)
+        if design:
+            self.design_combo.setCurrentText(str(design).title())
+        tolerance = params.pop("tolerance", None)
+        if tolerance is not None:
+            self.tolerance_edit.setText(f"{float(tolerance):g}")
+        super().apply_params(params)
+        if not batch_given:
+            batch = combo_value(self.batch_combo)
+            if batch in {combo_value(self.measurement_combo), combo_value(self.part_combo), combo_value(self.operator_combo)}:
+                index = self.batch_combo.findData(None)
+                if index >= 0:
+                    self.batch_combo.setCurrentIndex(index)
+
     def compute(self) -> AnalysisResult:
+        measurement = combo_value(self.measurement_combo)
+        part = combo_value(self.part_combo)
+        operator = combo_value(self.operator_combo)
+        batch = combo_value(self.batch_combo)
+        if batch in {measurement, part, operator}:
+            batch = None
         return self.finish(
             quality.gage_rr(
                 self.df,
-                combo_value(self.measure_combo) or "",
-                combo_value(self.part_combo) or "",
-                combo_value(self.operator_combo) or "",
+                measurement or "",
+                part or "",
+                operator or "",
                 (combo_value(self.design_combo) or "crossed").lower(),
                 self.interaction_check.isChecked(),
-                combo_value(self.batch_combo),
+                batch,
                 float(text_value(self.tolerance_edit)) if text_value(self.tolerance_edit) else None,
             )
         )

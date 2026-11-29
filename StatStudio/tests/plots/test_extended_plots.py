@@ -78,6 +78,65 @@ def test_control_chart_limits_align_with_observations():
     assert figure.axes[0].get_lines()[0].get_xdata().tolist() == [1.0, 2.0, 3.0]
 
 
+def test_control_chart_nests_x_columns_and_draws_spec_limits():
+    frame = pd.DataFrame(
+        {
+            "Observation": [1, 2, 3, 4],
+            "Value": [1.0, 3.0, 2.0, 4.0],
+            "Center": [2.5, 2.5, 2.5, 2.5],
+            "UCL": [5.0, 5.0, 5.0, 5.0],
+            "LCL": [0.0, 0.0, 0.0, 0.0],
+            "Run Date": pd.to_datetime(["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-02"]),
+            "Run": [1, 2, 1, 2],
+        }
+    )
+    spec = PlotSpec(
+        "control_chart",
+        {
+            "x": "Observation",
+            "value": "Value",
+            "center": "Center",
+            "ucl": "UCL",
+            "lcl": "LCL",
+            "x_columns": ["Run Date", "Run"],
+            "x_title": "Run Date / Run",
+            "lsl": 0.5,
+            "usl": 4.5,
+        },
+        data=frame,
+    )
+    axis = build_figure(spec).axes[0]
+    assert [label.get_text() for label in axis.get_xticklabels()] == [
+        "2026-01-01 / 1",
+        "2026-01-01 / 2",
+        "2026-01-02 / 1",
+        "2026-01-02 / 2",
+    ]
+    assert axis.get_xlabel() == "Run Date / Run"
+    labels = {line.get_label() for line in axis.get_lines()}
+    assert {"LSL", "USL"} <= labels
+
+
+def test_control_chart_uses_a_single_x_column_for_positions():
+    frame = pd.DataFrame(
+        {
+            "Value": [1.0, 2.0, 1.5],
+            "Center": [1.5, 1.5, 1.5],
+            "UCL": [3.0, 3.0, 3.0],
+            "LCL": [0.0, 0.0, 0.0],
+            "Run": [10, 20, 30],
+        }
+    )
+    spec = PlotSpec(
+        "control_chart",
+        {"value": "Value", "center": "Center", "ucl": "UCL", "lcl": "LCL", "x": "Value", "x_columns": ["Run"]},
+        data=frame,
+    )
+    axis = build_figure(spec).axes[0]
+    assert axis.get_xlabel() == "Run"
+    assert axis.get_lines()[0].get_xdata().tolist() == [10.0, 20.0, 30.0]
+
+
 def test_pareto_sorts_and_computes_cumulative():
     frame = pd.DataFrame({"cat": ["a", "b", "c"], "n": [2, 5, 3]})
     figure = build_figure(PlotSpec("pareto", {"category": "cat", "count": "n"}, data=frame))

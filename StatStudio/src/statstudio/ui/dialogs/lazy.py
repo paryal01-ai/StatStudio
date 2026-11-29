@@ -6,6 +6,7 @@ from typing import Any
 _MODULES: dict[str, str] = {
     "ANOVADialog": "stats_dialogs",
     "AppendDialog": "table_dialogs",
+    "AttributeAgreementDialog": "stats_dialogs",
     "AutoModelDialog": "extended_dialogs",
     "BayesianANOVADialog": "bayesian_dialogs",
     "BayesianHierarchicalRegressionDialog": "bayesian_dialogs",
@@ -15,6 +16,7 @@ _MODULES: dict[str, str] = {
     "BayesianTwoSampleDialog": "bayesian_dialogs",
     "CARTDialog": "extended_dialogs",
     "CanonicalCorrelationDialog": "stats_dialogs",
+    "CapabilityDialog": "stats_dialogs",
     "ChiSquareDialog": "stats_dialogs",
     "ColumnManagerDialog": "table_dialogs",
     "ColumnPropertiesDialog": "table_dialogs",
@@ -42,6 +44,7 @@ _MODULES: dict[str, str] = {
     "FormulaDialog": "table_dialogs",
     "FrequencyDialog": "stats_dialogs",
     "FriedmanDialog": "advanced_dialogs",
+    "GageRRDialog": "extended_dialogs",
     "GroupSummaryDialog": "stats_dialogs",
     "HierarchicalClusteringDialog": "stats_dialogs",
     "ImportPreviewDialog": "table_dialogs",
@@ -60,6 +63,7 @@ _MODULES: dict[str, str] = {
     "NewTableDialog": "table_dialogs",
     "NormalityDialog": "stats_dialogs",
     "ODBCDialog": "odbc_dialog",
+    "ParetoChartDialog": "stats_dialogs",
     "PasteDialog": "table_dialogs",
     "PCADialog": "stats_dialogs",
     "PlotDialog": "plot_dialog",
@@ -69,7 +73,6 @@ _MODULES: dict[str, str] = {
     "ProcessScreeningDialog": "advanced_dialogs",
     "ProfilerDialog": "advanced_dialogs",
     "ProportionDialog": "stats_dialogs",
-    "QualityDialog": "stats_dialogs",
     "RandomForestDialog": "extended_dialogs",
     "RecodeDialog": "table_dialogs",
     "RegressionDialog": "stats_dialogs",
@@ -81,6 +84,7 @@ _MODULES: dict[str, str] = {
     "ReportComposerDialog": "report_composer",
     "RunsTestDialog": "advanced_dialogs",
     "SignTestDialog": "advanced_dialogs",
+    "SPCDialog": "stats_dialogs",
     "SimulationDialog": "advanced_dialogs",
     "SortDialog": "table_dialogs",
     "SplitDialog": "table_dialogs",
@@ -123,6 +127,7 @@ class LazyDialog:
 
 ANOVADialog = LazyDialog("ANOVADialog")
 AppendDialog = LazyDialog("AppendDialog")
+AttributeAgreementDialog = LazyDialog("AttributeAgreementDialog")
 AutoModelDialog = LazyDialog("AutoModelDialog")
 BayesianANOVADialog = LazyDialog("BayesianANOVADialog")
 BayesianHierarchicalRegressionDialog = LazyDialog("BayesianHierarchicalRegressionDialog")
@@ -132,6 +137,7 @@ BayesianOptimizationDialog = LazyDialog("BayesianOptimizationDialog")
 BayesianTwoSampleDialog = LazyDialog("BayesianTwoSampleDialog")
 CARTDialog = LazyDialog("CARTDialog")
 CanonicalCorrelationDialog = LazyDialog("CanonicalCorrelationDialog")
+CapabilityDialog = LazyDialog("CapabilityDialog")
 ChiSquareDialog = LazyDialog("ChiSquareDialog")
 ColumnManagerDialog = LazyDialog("ColumnManagerDialog")
 ColumnPropertiesDialog = LazyDialog("ColumnPropertiesDialog")
@@ -159,6 +165,7 @@ ForecastDialog = LazyDialog("ForecastDialog")
 FormulaDialog = LazyDialog("FormulaDialog")
 FrequencyDialog = LazyDialog("FrequencyDialog")
 FriedmanDialog = LazyDialog("FriedmanDialog")
+GageRRDialog = LazyDialog("GageRRDialog")
 GroupSummaryDialog = LazyDialog("GroupSummaryDialog")
 HierarchicalClusteringDialog = LazyDialog("HierarchicalClusteringDialog")
 ImportPreviewDialog = LazyDialog("ImportPreviewDialog")
@@ -177,6 +184,7 @@ NewColumnDialog = LazyDialog("NewColumnDialog")
 NewTableDialog = LazyDialog("NewTableDialog")
 NormalityDialog = LazyDialog("NormalityDialog")
 ODBCDialog = LazyDialog("ODBCDialog")
+ParetoChartDialog = LazyDialog("ParetoChartDialog")
 PasteDialog = LazyDialog("PasteDialog")
 PCADialog = LazyDialog("PCADialog")
 PlotDialog = LazyDialog("PlotDialog")
@@ -186,7 +194,6 @@ PredictiveDialog = LazyDialog("PredictiveDialog")
 ProcessScreeningDialog = LazyDialog("ProcessScreeningDialog")
 ProfilerDialog = LazyDialog("ProfilerDialog")
 ProportionDialog = LazyDialog("ProportionDialog")
-QualityDialog = LazyDialog("QualityDialog")
 RandomForestDialog = LazyDialog("RandomForestDialog")
 RecodeDialog = LazyDialog("RecodeDialog")
 RegressionDialog = LazyDialog("RegressionDialog")
@@ -198,6 +205,7 @@ RenameTableDialog = LazyDialog("RenameTableDialog")
 ReportComposerDialog = LazyDialog("ReportComposerDialog")
 RunsTestDialog = LazyDialog("RunsTestDialog")
 SignTestDialog = LazyDialog("SignTestDialog")
+SPCDialog = LazyDialog("SPCDialog")
 SimulationDialog = LazyDialog("SimulationDialog")
 SortDialog = LazyDialog("SortDialog")
 SplitDialog = LazyDialog("SplitDialog")

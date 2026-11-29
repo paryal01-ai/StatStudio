@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication
 from statstudio.core.table import DataTable
 from statstudio.stats import doe
 from statstudio.ui.dialogs.extended_dialogs import PostHocDialog, PredictiveDialog
-from statstudio.ui.dialogs.stats_dialogs import DOEAnalysisDialog, QualityDialog, RegressionDialog, SurvivalDialog
+from statstudio.ui.dialogs.stats_dialogs import DOEAnalysisDialog, ParetoChartDialog, RegressionDialog, SurvivalDialog
 from statstudio.ui.main_window import MainWindow
 from statstudio.core.project import Project
 from statstudio.ui.reports.report_view import _html_word_blocks
@@ -60,8 +60,7 @@ def test_dialog_parameter_restoration(app, table):
 
 
 def test_quality_pareto_offers_categorical_columns_and_doe_diagnostics_compute(app, table):
-    quality = QualityDialog(table)
-    quality.apply_kind("pareto")
+    quality = ParetoChartDialog(table)
     choices = {quality.column_combo.itemData(index) for index in range(quality.column_combo.count())}
     assert "group" in choices
 

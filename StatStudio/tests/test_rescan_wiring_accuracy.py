@@ -196,6 +196,33 @@ def test_control_chart_dispatches_requested_chart_instead_of_falling_back():
         quality.control_chart(frame, "x", chart="not-a-chart")
 
 
+def test_spc_supports_x_columns_spec_limits_and_nested_titles():
+    frame = pd.DataFrame(
+        {
+            "x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            "Run Date": pd.to_datetime(["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-02", "2026-01-03", "2026-01-03"]),
+            "Run": [1, 2, 1, 2, 1, 2],
+            "Subgroup": ["a", "a", "b", "b", "c", "c"],
+        }
+    )
+    result = quality.spc_chart(frame, "x", "imr", lsl=0, usl=7, x_columns=["Run Date", "Run"])
+    assert result.params["x_columns"] == ["Run Date", "Run"]
+    assert result.params["lsl"] == 0
+    assert result.params["usl"] == 7
+    assert result.plots[0].params["x_title"] == "Run Date / Run"
+    assert result.plots[0].params["x_columns"] == ["Run Date", "Run"]
+    assert result.plots[0].params["lsl"] == 0
+    assert "lsl" not in result.plots[1].params
+    assert "Run Date" in result.tables[0].frame.columns
+    subgroup_chart = quality.spc_chart(frame, "x", "xbar_r", subgroup="Subgroup", x_columns=["Run"])
+    assert subgroup_chart.plots[0].params["x_title"] == "Subgroup"
+    assert "x_columns" not in subgroup_chart.plots[0].params
+    with pytest.raises(ValueError, match="LSL must be less than USL"):
+        quality.spc_chart(frame, "x", lsl=7, usl=0)
+    with pytest.raises(KeyError, match="Missing"):
+        quality.spc_chart(frame, "x", x_columns=["Missing"])
+
+
 def test_predictive_split_avoids_stratifying_rare_classes():
     y = np.array([0] + [1] * 20)
     train, test = predictive._split_indices(len(y), y, 20, 7, True)

@@ -69,6 +69,13 @@ def low_cardinality_columns(table: DataTable, max_levels: int = 15, min_levels: 
     return result
 
 
+def optional_float(text: str) -> float | None:
+    text = text.strip()
+    if not text:
+        return None
+    return float(text)
+
+
 def preferred_categorical(table: DataTable) -> str | None:
     low = low_cardinality_columns(table)
     if low:
@@ -1437,15 +1444,12 @@ class SurvivalDialog(BaseDialog):
         return self.finish(self._run_request(self._request()))
 
 
-class QualityDialog(BaseDialog):
+class SPCDialog(BaseDialog):
     def help_topic(self) -> str:
-        kind = combo_value(self.type_combo)
-        if kind in {"Gage R&R", "Attribute Agreement"}:
-            return "measurement-systems"
         return "quality-spc"
 
     def __init__(self, table: DataTable, parent=None) -> None:
-        super().__init__(table, "Quality", parent)
+        super().__init__(table, "SPC / Control Charts", parent)
         self.type_combo = self.add_combo(
             "Analysis",
             [
@@ -1460,79 +1464,50 @@ class QualityDialog(BaseDialog):
                 "EWMA Chart",
                 "Laney P' Chart",
                 "Laney U' Chart",
-                "Process Capability",
-                "Pareto Chart",
-                "Gage R&R",
-                "Attribute Agreement",
             ],
             default="Individuals / Moving Range",
         )
         numeric = numeric_columns(table)
-        self._numeric_choices = list(numeric)
-        self._all_choices = list(all_columns(table))
         self.column_combo = self.add_combo("Measurement", numeric)
-        self.type_combo.currentTextChanged.connect(self._sync_column_choices)
         self.subgroup_combo = self.add_combo("Subgroup (X-bar/R/S)", all_columns(table), allow_none=True, default=first_categorical(table))
         self.sample_size_spin = self.add_int("Sample size (attribute charts)", 50, 1, 1_000_000)
         self.sample_size_combo = self.add_combo("Sample-size column (variable N)", numeric, allow_none=True)
-        self.sigma_combo = self.add_combo("Within sigma method", ["Moving range", "Overall", "R-bar", "S-bar", "Pooled", "Median MR"], default="Moving range")
         self.rules_spin = self.add_int("Nelson rules to apply", 8, 1, 8)
-        self.add_page("Capability / Advanced")
-        self.historical_sigma_edit = self.add_text("Historical sigma (optional)", "")
-        self.nonnormal_combo = self.add_combo("Capability distribution", ["Normal", "Box-Cox"], default="Normal")
-        self.confidence_spin = self.add_float("Capability confidence (%)", 95.0, 50.0, 99.9, 2)
         self.lsl_edit = self.add_text("LSL (optional)", "")
         self.usl_edit = self.add_text("USL (optional)", "")
-        self.target_edit = self.add_text("Target (optional)", "")
-        self.add_page("Gage / Agreement")
-        self.gage_tolerance_edit = self.add_text("Gage tolerance (optional)", "")
-        low_card = low_cardinality_columns(table)
-        self.part_combo = self.add_combo("Gage R&R: Part", all_columns(table), allow_none=True, default=low_card[0] if low_card else None)
-        self.operator_combo = self.add_combo("Gage R&R: Operator", all_columns(table), allow_none=True, default=low_card[1] if len(low_card) > 1 else None)
-        self.gage_design_combo = self.add_combo("Gage R&R design", ["Crossed", "Nested", "Expanded"], default="Crossed")
-        self.batch_combo = self.add_combo("Gage R&R: Batch (expanded)", all_columns(table), allow_none=True, default=low_card[2] if len(low_card) > 2 else None)
-        self.gage_interaction_check = self.add_bool("Gage R&R interaction", True)
-        self.appraiser_combo = self.add_combo("Attribute appraiser", all_columns(table), allow_none=True, default=low_card[1] if len(low_card) > 1 else None)
-        self.rating_combo = self.add_combo("Attribute rating", all_columns(table), allow_none=True, default=low_card[2] if len(low_card) > 2 else None)
-        self._sync_column_choices()
+        self.x_columns_list = self.add_multi("X-axis columns", all_columns(table), [])
+        self._x_columns_order: list[str] = []
+        self.x_columns_list.itemChanged.connect(self._track_x_columns)
+        self.type_combo.currentTextChanged.connect(self._sync_x_columns)
+        self._sync_x_columns()
 
-    def _sync_column_choices(self, *_args) -> None:
-        kind = combo_value(self.type_combo) or ""
-        choices = self._all_choices if kind == "Pareto Chart" else self._numeric_choices
-        current = combo_value(self.column_combo)
-        self.column_combo.blockSignals(True)
-        self.column_combo.clear()
-        for column in choices:
-            self.column_combo.addItem(str(column), str(column))
-        if current:
-            index = self.column_combo.findData(current)
-            if index < 0:
-                index = self.column_combo.findText(str(current))
-            if index >= 0:
-                self.column_combo.setCurrentIndex(index)
-        self.column_combo.blockSignals(False)
+    def _track_x_columns(self, item) -> None:
+        name = item.text()
+        checked = item.checkState() == Qt.CheckState.Checked
+        if checked and name not in self._x_columns_order:
+            self._x_columns_order.append(name)
+        elif not checked and name in self._x_columns_order:
+            self._x_columns_order.remove(name)
 
-    def apply_kind(self, kind: str) -> None:
-        label = {
-            "capability": "Process Capability",
-            "gage_rr": "Gage R&R",
-            "attribute_agreement": "Attribute Agreement",
-            "pareto": "Pareto Chart",
-        }.get(kind)
-        if label:
-            self.type_combo.setCurrentText(label)
-        elif kind == "control_chart":
-            self.type_combo.setCurrentText("Individuals / Moving Range")
-        if kind == "capability":
-            self.select_page("Capability / Advanced")
-        elif kind in {"gage_rr", "attribute_agreement"}:
-            self.select_page("Gage / Agreement")
-        elif label or kind == "control_chart":
-            self.select_page("Main")
+    def _ordered_x_columns(self) -> list[str]:
+        checked = set(self.x_columns_list.checked_items())
+        ordered = [name for name in self._x_columns_order if name in checked]
+        ordered.extend(name for name in checked if name not in ordered)
+        return ordered
+
+    def _sync_x_columns(self, *_args) -> None:
+        subgroup_chart = combo_value(self.type_combo) in {"X-bar / R Chart", "X-bar / S Chart"}
+        self.x_columns_list.setEnabled(not subgroup_chart)
+        self.x_columns_list.setToolTip(
+            "X-bar charts use the Subgroup column as the x-axis."
+            if subgroup_chart
+            else "Check columns in outer-to-inner order. The first checked column is the outermost level."
+        )
 
     def apply_params(self, params: dict | None) -> None:
         params = dict(params or {})
-        chart = params.get("chart")
+        chart = params.pop("chart", None)
+        x_columns = params.pop("x_columns", None)
         label = {
             "individuals": "Individuals / Moving Range",
             "imr": "Individuals / Moving Range",
@@ -1549,28 +1524,10 @@ class QualityDialog(BaseDialog):
         }.get(chart)
         if label:
             self.type_combo.setCurrentText(label)
-        measurement = params.pop("measurement", None)
-        if measurement:
-            index = self.column_combo.findData(measurement)
-            if index >= 0:
-                self.column_combo.setCurrentIndex(index)
-        column = params.pop("column", None)
-        if column and column != measurement:
-            index = self.column_combo.findData(column)
-            if index >= 0:
-                self.column_combo.setCurrentIndex(index)
-        sigma_method = params.pop("sigma_method", None)
-        if sigma_method:
-            label = {
-                "overall": "Overall",
-                "moving_range": "Moving range",
-                "rbar": "R-bar",
-                "sbar": "S-bar",
-                "pooled": "Pooled",
-                "median_mr": "Median MR",
-            }.get(sigma_method)
-            if label:
-                self.sigma_combo.setCurrentText(label)
+        for key, widget in (("lsl", self.lsl_edit), ("usl", self.usl_edit)):
+            value = params.pop(key, None)
+            if value is not None:
+                widget.setText("" if value == "" else f"{float(value):g}")
         if "sample_size" in params:
             value = params.pop("sample_size")
             if value is not None:
@@ -1580,84 +1537,17 @@ class QualityDialog(BaseDialog):
             index = self.sample_size_combo.findData(value)
             if index >= 0:
                 self.sample_size_combo.setCurrentIndex(index)
-        nonnormal = params.pop("nonnormal", None)
-        if nonnormal:
-            if nonnormal == "boxcox":
-                self.nonnormal_combo.setCurrentText("Box-Cox")
-        confidence = params.pop("confidence", None)
-        if confidence is not None:
-            value = float(confidence)
-            if value <= 1.0:
-                value *= 100.0
-            self.confidence_spin.setValue(value)
-        design = params.pop("design", None)
-        if design:
-            self.gage_design_combo.setCurrentText(str(design).title())
-        interaction = params.pop("interaction", None)
-        if interaction is not None:
-            self.gage_interaction_check.setChecked(bool(interaction))
-        tolerance = params.pop("tolerance", None)
-        if tolerance is not None:
-            self.gage_tolerance_edit.setText(f"{float(tolerance):g}")
-        for key, widget in (("lsl", self.lsl_edit), ("usl", self.usl_edit), ("target", self.target_edit)):
-            value = params.pop(key, None)
-            if value is not None:
-                widget.setText("" if value == "" else f"{float(value):g}")
         super().apply_params(params)
-
-    def _optional_float(self, text: str) -> float | None:
-        text = text.strip()
-        if not text:
-            return None
-        return float(text)
+        if x_columns is not None:
+            names = [str(name) for name in x_columns]
+            self.x_columns_list.blockSignals(True)
+            self.x_columns_list.set_checked(names)
+            self.x_columns_list.blockSignals(False)
+            self._x_columns_order = names
+        self._sync_x_columns()
 
     def compute(self) -> AnalysisResult:
         kind = combo_value(self.type_combo)
-        column = combo_value(self.column_combo) or ""
-        if kind == "Pareto Chart":
-            return self.finish(quality.pareto_chart(self.df, column))
-        if kind == "Process Capability":
-            return self.finish(
-                quality.capability(
-                    self.df,
-                    column,
-                    self._optional_float(text_value(self.lsl_edit)),
-                    self._optional_float(text_value(self.usl_edit)),
-                    self._optional_float(text_value(self.target_edit)),
-                    {
-                        "Overall": "overall",
-                        "Moving range": "moving_range",
-                        "R-bar": "rbar",
-                        "S-bar": "sbar",
-                        "Pooled": "pooled",
-                        "Median MR": "median_mr",
-                    }.get(combo_value(self.sigma_combo) or "Moving range", "moving_range"),
-                    combo_value(self.subgroup_combo),
-                    self._optional_float(text_value(self.historical_sigma_edit)),
-                    None if combo_value(self.nonnormal_combo) == "Normal" else "boxcox",
-                    self.confidence_spin.value() / 100.0,
-                )
-            )
-        if kind == "Attribute Agreement":
-            appraiser = combo_value(self.appraiser_combo)
-            rating = combo_value(self.rating_combo)
-            part = combo_value(self.part_combo)
-            if not appraiser or not rating or not part:
-                raise ValueError("Choose part, appraiser, and rating columns.")
-            return self.finish(quality.attribute_agreement(self.df, part, appraiser, rating))
-        if kind == "Gage R&R":
-            return self.finish(
-                quality.gage_rr(
-                    self.df,
-                    column,
-                    combo_value(self.part_combo) or "",
-                    combo_value(self.operator_combo) or "",
-                    (combo_value(self.gage_design_combo) or "crossed").lower(),
-                    self.gage_interaction_check.isChecked(),
-                    combo_value(self.batch_combo),
-                    self._optional_float(text_value(self.gage_tolerance_edit)),
-                )
-            )
         chart_map = {
             "Individuals / Moving Range": "imr",
             "X-bar / R Chart": "xbar_r",
@@ -1674,15 +1564,128 @@ class QualityDialog(BaseDialog):
         chart = chart_map.get(kind, "imr")
         size_column = combo_value(self.sample_size_combo)
         sample_size = self.sample_size_spin.value() if chart in {"p", "np", "u", "laney_p", "laney_u"} and not size_column else None
+        x_columns = None if chart in {"xbar_r", "xbar_s"} else (self._ordered_x_columns() or None)
         return self.finish(
             quality.spc_chart(
                 self.df,
-                column,
+                combo_value(self.column_combo) or "",
                 chart,
                 combo_value(self.subgroup_combo),
                 sample_size=sample_size,
                 sample_size_column=size_column,
                 rules=self.rules_spin.value(),
+                lsl=optional_float(text_value(self.lsl_edit)),
+                usl=optional_float(text_value(self.usl_edit)),
+                x_columns=x_columns,
+            )
+        )
+
+
+class CapabilityDialog(BaseDialog):
+    def help_topic(self) -> str:
+        return "quality-spc"
+
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Process Capability", parent)
+        self.column_combo = self.add_combo("Measurement", numeric_columns(table))
+        self.lsl_edit = self.add_text("LSL (optional)", "")
+        self.usl_edit = self.add_text("USL (optional)", "")
+        self.target_edit = self.add_text("Target (optional)", "")
+        self.sigma_combo = self.add_combo("Within sigma method", ["Moving range", "Overall", "R-bar", "S-bar", "Pooled", "Median MR"], default="Moving range")
+        self.subgroup_combo = self.add_combo("Subgroup (optional)", all_columns(table), allow_none=True, default=first_categorical(table))
+        self.historical_sigma_edit = self.add_text("Historical sigma (optional)", "")
+        self.nonnormal_combo = self.add_combo("Capability distribution", ["Normal", "Box-Cox"], default="Normal")
+        self.confidence_spin = self.add_float("Capability confidence (%)", 95.0, 50.0, 99.9, 2)
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        sigma_method = params.pop("sigma_method", None)
+        if sigma_method:
+            label = {
+                "overall": "Overall",
+                "moving_range": "Moving range",
+                "rbar": "R-bar",
+                "sbar": "S-bar",
+                "pooled": "Pooled",
+                "median_mr": "Median MR",
+            }.get(sigma_method)
+            if label:
+                self.sigma_combo.setCurrentText(label)
+        nonnormal = params.pop("nonnormal", None)
+        if nonnormal == "boxcox":
+            self.nonnormal_combo.setCurrentText("Box-Cox")
+        confidence = params.pop("confidence", None)
+        if confidence is not None:
+            value = float(confidence)
+            if value <= 1.0:
+                value *= 100.0
+            self.confidence_spin.setValue(value)
+        for key, widget in (("lsl", self.lsl_edit), ("usl", self.usl_edit), ("target", self.target_edit)):
+            value = params.pop(key, None)
+            if value is not None:
+                widget.setText("" if value == "" else f"{float(value):g}")
+        super().apply_params(params)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            quality.capability(
+                self.df,
+                combo_value(self.column_combo) or "",
+                optional_float(text_value(self.lsl_edit)),
+                optional_float(text_value(self.usl_edit)),
+                optional_float(text_value(self.target_edit)),
+                {
+                    "Overall": "overall",
+                    "Moving range": "moving_range",
+                    "R-bar": "rbar",
+                    "S-bar": "sbar",
+                    "Pooled": "pooled",
+                    "Median MR": "median_mr",
+                }.get(combo_value(self.sigma_combo) or "Moving range", "moving_range"),
+                combo_value(self.subgroup_combo),
+                optional_float(text_value(self.historical_sigma_edit)),
+                None if combo_value(self.nonnormal_combo) == "Normal" else "boxcox",
+                self.confidence_spin.value() / 100.0,
+            )
+        )
+
+
+class AttributeAgreementDialog(BaseDialog):
+    def help_topic(self) -> str:
+        return "measurement-systems"
+
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Attribute Agreement", parent)
+        low_card = low_cardinality_columns(table)
+        self.part_combo = self.add_combo("Part", all_columns(table), allow_none=True, default=low_card[0] if low_card else None)
+        self.appraiser_combo = self.add_combo("Appraiser", all_columns(table), allow_none=True, default=low_card[1] if len(low_card) > 1 else None)
+        self.rating_combo = self.add_combo("Rating", all_columns(table), allow_none=True, default=low_card[2] if len(low_card) > 2 else None)
+
+    def compute(self) -> AnalysisResult:
+        part = combo_value(self.part_combo)
+        appraiser = combo_value(self.appraiser_combo)
+        rating = combo_value(self.rating_combo)
+        if not part or not appraiser or not rating:
+            raise ValueError("Choose part, appraiser, and rating columns.")
+        return self.finish(quality.attribute_agreement(self.df, part, appraiser, rating))
+
+
+class ParetoChartDialog(BaseDialog):
+    def help_topic(self) -> str:
+        return "quality-spc"
+
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Pareto Chart", parent)
+        default = first_categorical(table) or (table.columns[0] if table.columns else None)
+        self.column_combo = self.add_combo("Category", all_columns(table), default=default)
+        self.max_categories_spin = self.add_int("Maximum categories", 30, 1, 1_000)
+
+    def compute(self) -> AnalysisResult:
+        return self.finish(
+            quality.pareto_chart(
+                self.df,
+                combo_value(self.column_combo) or "",
+                self.max_categories_spin.value(),
             )
         )
 

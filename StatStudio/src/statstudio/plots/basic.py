@@ -587,6 +587,34 @@ def capability(spec: PlotSpec):
     return figure
 
 
+def _x_value_label(value) -> str:
+    if pd.isna(value):
+        return "(missing)"
+    if hasattr(value, "strftime"):
+        return value.strftime("%Y-%m-%d")
+    if isinstance(value, np.datetime64):
+        return pd.Timestamp(value).strftime("%Y-%m-%d")
+    return str(value)
+
+
+def _nested_x_levels(data: pd.DataFrame, columns: list[str]) -> list[str]:
+    unique = data[columns].drop_duplicates()
+    try:
+        unique = unique.sort_values(by=columns, kind="stable", na_position="last")
+    except TypeError:
+        unique = unique.assign(**{column: unique[column].astype(str) for column in columns})
+        unique = unique.sort_values(by=columns, kind="stable", na_position="last")
+    return [" / ".join(_x_value_label(value) for value in row) for row in unique.itertuples(index=False, name=None)]
+
+
+def _finite_limit(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
 def control_chart(spec: PlotSpec):
     data = frame(spec)
     x_name = spec.params["x"]
@@ -606,12 +634,35 @@ def control_chart(spec: PlotSpec):
     center = first_finite(center_series)
     ucl = first_finite(ucl_series)
     lcl = first_finite(lcl_series)
-    if pd.api.types.is_numeric_dtype(x):
+    x_columns = [str(column) for column in (spec.params.get("x_columns") or []) if str(column) in data.columns]
+    x_display = str(spec.params.get("x_title") or "")
+    if len(x_columns) > 1:
+        levels = _nested_x_levels(data, x_columns)
+        lookup = {level: index for index, level in enumerate(levels)}
+        labels = data[x_columns].apply(
+            lambda row: " / ".join(_x_value_label(value) for value in row),
+            axis=1,
+        )
+        positions = labels.map(lookup).to_numpy(dtype=float)
+        ax.set_xticks(range(len(levels)), levels)
+        x_display = x_display or " / ".join(x_columns)
+    elif len(x_columns) == 1:
+        x = data[x_columns[0]]
+        x_display = x_display or x_columns[0]
+        if pd.api.types.is_numeric_dtype(x) and not x.isna().any():
+            positions = x.to_numpy(dtype=float)
+        else:
+            positions = np.arange(len(data), dtype=float)
+            ax.set_xticks(positions)
+            ax.set_xticklabels([_x_value_label(value) for value in x])
+    elif pd.api.types.is_numeric_dtype(x):
         positions = x.to_numpy(dtype=float)
+        x_display = x_display or str(x_name)
     else:
         positions = np.arange(len(data), dtype=float)
         ax.set_xticks(positions)
-        ax.set_xticklabels([str(v) for v in x])
+        ax.set_xticklabels([_x_value_label(value) for value in x])
+        x_display = x_display or str(x_name)
     ax.plot(positions, y, marker="o", color=color(0), linewidth=1.4, markersize=4)
     variable = center_series.nunique(dropna=True) > 1 or ucl_series.nunique(dropna=True) > 1
     if variable:
@@ -625,6 +676,11 @@ def control_chart(spec: PlotSpec):
             ax.axhline(ucl, color=color(1), linestyle="--", linewidth=1.3)
         if np.isfinite(lcl):
             ax.axhline(lcl, color=color(1), linestyle="--", linewidth=1.3)
+    legend_needed = False
+    for label, value in (("LSL", _finite_limit(spec.params.get("lsl"))), ("USL", _finite_limit(spec.params.get("usl")))):
+        if value is not None:
+            ax.axhline(value, color="#b45309", linestyle=":", linewidth=1.4, label=label)
+            legend_needed = True
     if "Phase" in data.columns:
         phases = data["Phase"].astype(str).to_numpy()
         for index in range(1, len(phases)):
@@ -640,17 +696,19 @@ def control_chart(spec: PlotSpec):
         rule_mask = status_str.str.startswith("rule", na=False).to_numpy()
         if out_mask.any():
             ax.scatter(positions[out_mask], y.to_numpy()[out_mask], color=color(4), s=48, zorder=5, label="Out of control")
+            legend_needed = True
         if rule_mask.any():
             ax.scatter(positions[rule_mask], y.to_numpy()[rule_mask], color=color(6), s=48, zorder=5, label="Rule violation")
-        if out_mask.any() or rule_mask.any():
-            ax.legend(frameon=False, fontsize=8)
+            legend_needed = True
     else:
         if np.isfinite(ucl) and np.isfinite(lcl):
             out = (y > ucl) | (y < lcl)
             if out.any():
                 ax.scatter(positions[out.to_numpy()], y.to_numpy()[out.to_numpy()], color=color(4), s=45, zorder=5)
+    if legend_needed:
+        ax.legend(frameon=False, fontsize=8)
     rotate_labels(ax)
-    style_axes(ax, spec.title or "Control Chart", str(x_name), str(y_name))
+    style_axes(ax, spec.title or "Control Chart", x_display, str(y_name))
     return figure
 
 

@@ -64,6 +64,7 @@ from statstudio.ui.console import PythonConsole
 from statstudio.ui.dialogs.lazy import (
     ANOVADialog,
     AppendDialog,
+    AttributeAgreementDialog,
     AutoModelDialog,
     BayesianANOVADialog,
     BayesianHierarchicalRegressionDialog,
@@ -73,6 +74,7 @@ from statstudio.ui.dialogs.lazy import (
     BayesianTwoSampleDialog,
     CARTDialog,
     CanonicalCorrelationDialog,
+    CapabilityDialog,
     CSVOptionsDialog,
     ChiSquareDialog,
     ColumnManagerDialog,
@@ -100,6 +102,7 @@ from statstudio.ui.dialogs.lazy import (
     FormulaDialog,
     FrequencyDialog,
     FriedmanDialog,
+    GageRRDialog,
     GroupSummaryDialog,
     HierarchicalClusteringDialog,
     ImportPreviewDialog,
@@ -118,6 +121,7 @@ from statstudio.ui.dialogs.lazy import (
     NewTableDialog,
     NormalityDialog,
     ODBCDialog,
+    ParetoChartDialog,
     PasteDialog,
     PCADialog,
     PlotDialog,
@@ -127,7 +131,6 @@ from statstudio.ui.dialogs.lazy import (
     ProcessScreeningDialog,
     ProfilerDialog,
     ProportionDialog,
-    QualityDialog,
     RandomForestDialog,
     RecodeDialog,
     RegressionDialog,
@@ -138,6 +141,7 @@ from statstudio.ui.dialogs.lazy import (
     RenameTableDialog,
     ReportComposerDialog,
     RunsTestDialog,
+    SPCDialog,
     STLDialog,
     SVMDialog,
     SignTestDialog,
@@ -595,15 +599,15 @@ class MainWindow(QMainWindow):
 
         quality_menu = analyze_menu.addMenu("Quality")
         spc_menu = quality_menu.addMenu("SPC")
-        self._add_action(spc_menu, "Control Charts...", lambda: self._open_quality("control_chart"))
+        self._add_action(spc_menu, "Control Charts...", lambda: self._open_stats(SPCDialog))
         capability_menu = quality_menu.addMenu("Capability")
-        self._add_action(capability_menu, "Process Capability...", lambda: self._open_quality("capability"))
+        self._add_action(capability_menu, "Process Capability...", lambda: self._open_stats(CapabilityDialog))
         self._add_action(capability_menu, "Process Screening...", lambda: self._open_stats(ProcessScreeningDialog))
         gage_menu = quality_menu.addMenu("Gage R&&R")
-        self._add_action(gage_menu, "Gage R&&R...", lambda: self._open_quality("gage_rr"))
-        self._add_action(gage_menu, "Attribute Agreement...", lambda: self._open_quality("attribute_agreement"))
+        self._add_action(gage_menu, "Gage R&&R...", lambda: self._open_stats(GageRRDialog))
+        self._add_action(gage_menu, "Attribute Agreement...", lambda: self._open_stats(AttributeAgreementDialog))
         quality_menu.addSeparator()
-        self._add_action(quality_menu, "Pareto Chart...", lambda: self._open_quality("pareto"))
+        self._add_action(quality_menu, "Pareto Chart...", lambda: self._open_stats(ParetoChartDialog))
         self._add_action(quality_menu, "Variance Components...", lambda: self._open_stats(VarianceComponentsDialog))
         self._add_action(quality_menu, "Power and Sample Size...", lambda: self._open_stats(PowerDialog))
 
@@ -1549,12 +1553,12 @@ class MainWindow(QMainWindow):
             "cause_specific_logrank": CompetingRiskDialog,
             "reliability": ReliabilityDialog,
             "forecast": ForecastDialog,
-            "control_chart": QualityDialog,
-            "capability": QualityDialog,
-            "gage_rr": QualityDialog,
+            "control_chart": SPCDialog,
+            "capability": CapabilityDialog,
+            "gage_rr": GageRRDialog,
             "variance_components": VarianceComponentsDialog,
-            "attribute_agreement": QualityDialog,
-            "pareto": QualityDialog,
+            "attribute_agreement": AttributeAgreementDialog,
+            "pareto": ParetoChartDialog,
             "power_t": PowerDialog,
             "power_t_sample_size": PowerDialog,
             "power_proportion": PowerDialog,
@@ -3082,12 +3086,6 @@ class MainWindow(QMainWindow):
         if table is None:
             return
         self._open_stats_for(table, dialog_class)
-
-    def _open_quality(self, kind: str) -> None:
-        table = self._require_table()
-        if table is None:
-            return
-        self._open_stats_for(table, QualityDialog, kind=kind)
 
     def _open_prediction_profiler(self) -> None:
         table = self._require_table()
