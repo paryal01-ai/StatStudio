@@ -6765,7 +6765,7 @@
       "id": "bayesian-models",
       "title": "Bayesian models",
       "category": "Analyze",
-      "summary": "Fit Bayesian linear, logistic, two-sample, and one-way ANOVA models with posterior sampling and diagnostics.",
+      "summary": "Fit Bayesian linear, logistic, two-sample, one-way ANOVA, and hierarchical multilevel models with posterior sampling and diagnostics.",
       "menu_path": "Analyze > Regression and Multivariate > Bayesian",
       "steps": [
         "Select the data table.",
@@ -6786,7 +6786,7 @@
         "Matplotlib \u2014 Bayesian plots"
       ],
       "capabilities": [
-        "Bayesian linear regression, logistic regression, two-sample comparison, and one-way ANOVA.",
+        "Bayesian linear regression, logistic regression, two-sample comparison, one-way ANOVA, and hierarchical regression with partially pooled random intercepts and optional random slopes.",
         "Posterior summaries, credible intervals, trace and forest plots, and posterior predictive checks.",
         "Two-sample comparisons can report the posterior probability that improvement exceeds a specified percentage of the baseline group mean.",
         "Optional prior and sampler configuration where exposed by the dialog.",
@@ -6818,6 +6818,7 @@
       ],
       "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.bayesian.bayesian_linear_regression(df, \"Pressure\", [\"Temperature\"])\nprint(result.summary)\nsdk.show(result)",
       "see_also": [
+        "bayesian-hierarchical",
         "optional-libraries",
         "statistical-limitations",
         "regression",
@@ -6829,7 +6830,9 @@
         "credible interval",
         "MCMC diagnostics",
         "Bayesian ANOVA",
-        "probability of improvement"
+        "probability of improvement",
+        "hierarchical regression",
+        "multilevel model"
       ],
       "prerequisites": [
         "The selected table has a numeric response and the needed predictors, group, or factor columns.",
@@ -6864,7 +6867,7 @@
         },
         {
           "field": "Group",
-          "guidance": "Two-sample only; lists usable grouping columns and excludes the current response. Columns with exactly two levels run directly; columns with more levels expose Group A and Group B selectors."
+          "guidance": "Two-sample and hierarchical models; lists usable grouping columns and excludes the current response. Two-sample models with exactly two levels run directly, while columns with more levels expose Group A and Group B selectors; hierarchical models use every level for partial pooling."
         },
         {
           "field": "Group A / Group B",
@@ -6966,7 +6969,7 @@
         "pymc",
         "mcmc"
       ],
-      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.bayesian.bayesian_hierarchical_regression(df, \"Strength\", [\"Temperature\"], \"Line\")\nprint(result.summary)\nsdk.show(result)",
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.bayesian.bayesian_hierarchical_regression(df, \"Strength\", [\"Temperature\"], \"Machine\")\nprint(result.summary)\nsdk.show(result)",
       "see_also": [
         "bayesian-models",
         "regression",
@@ -7047,7 +7050,7 @@
         "Use the caterpillar plot to compare partially pooled group estimates with their raw means.",
         "Save the report or copy the generated Python to reproduce the sampling settings."
       ],
-      "example": "With a table that records units nested in production lines, choose Bayesian > Hierarchical Regression, set Response to Strength, Predictors to Temperature, and Group to Line. The caterpillar plot shows how each line's intercept is pulled toward the overall mean, and Variance Components reports the between-line SD and intraclass correlation."
+      "example": "With the Manufacturing sample, choose Bayesian > Hierarchical Regression, set Response to Strength, Predictors to Temperature, and Group to Machine. The caterpillar plot shows how each machine's intercept is pulled toward the overall mean, and Variance Components reports the between-machine SD and intraclass correlation."
     },
     {
       "id": "time-series",

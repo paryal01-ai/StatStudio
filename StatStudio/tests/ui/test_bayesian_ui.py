@@ -68,6 +68,8 @@ def test_bayesian_dialog_selectors_use_valid_column_types(sample_table):
     assert [hierarchical.response_combo.itemText(i) for i in range(hierarchical.response_combo.count())] == numeric
     assert [hierarchical.predictors.item(i).text() for i in range(hierarchical.predictors.count())] == numeric
     assert [hierarchical.group_combo.itemText(i) for i in range(hierarchical.group_combo.count())] == low_cardinality
+    assert hierarchical.response_combo.currentText() not in hierarchical.predictors.checked_items()
+    assert hierarchical.group_combo.currentText() not in hierarchical.predictors.checked_items()
     assert not hierarchical.random_slope.isChecked()
     hierarchical.deleteLater()
 

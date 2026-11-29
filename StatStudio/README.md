@@ -71,7 +71,7 @@ For a development checkout, see [Run from source](#run-from-source).
   unlimited CART depth
 - Bayesian linear/logistic regression, two-sample comparisons, one-way ANOVA,
   and hierarchical/multilevel regression with partially pooled random intercepts
-  and optional random slopes, with MCMC diagnostics and posterior/predictive
+  and optional random slopes, all with MCMC diagnostics and posterior/predictive
   plots (optional PyMC/ArviZ)
 - Time series summaries, ACF/PACF, stationarity tests, classical and STL
   decomposition, ARIMA, exponential smoothing, and forecasts

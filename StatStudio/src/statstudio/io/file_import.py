@@ -185,8 +185,8 @@ def read_clipboard() -> DataTable:
 
 def excel_sheet_names(path: str | Path) -> list[str]:
     try:
-        excel = pd.ExcelFile(path)
-        return list(excel.sheet_names)
+        with pd.ExcelFile(path) as excel:
+            return list(excel.sheet_names)
     except Exception:
         return []
 

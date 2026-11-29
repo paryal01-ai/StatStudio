@@ -3092,7 +3092,7 @@ class MainWindow(QMainWindow):
             "bayesian_two_sample",
             "bayesian_anova",
         }:
-            return ["bayes_trace", "bayes_posterior", "bayes_ppc"]
+            return ["bayes_trace", "bayes_forest", "bayes_posterior", "bayes_ppc"]
         if analysis_type == "bayesian_optimization":
             return ["contour", "bar"]
         return []

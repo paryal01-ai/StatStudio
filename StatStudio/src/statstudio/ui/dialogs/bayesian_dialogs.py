@@ -497,10 +497,13 @@ class BayesianHierarchicalRegressionDialog(_BayesianDialog):
         )
         numeric = numeric_columns(table)
         groups = low_cardinality_columns(table)
-        self.response_combo = self.add_combo("Response", numeric, default=numeric[-1] if numeric else None)
-        default = numeric[: min(3, max(0, len(numeric) - 1))]
-        self.predictors = self.add_multi("Predictors", numeric, default or numeric[: min(3, len(numeric))])
-        self.group_combo = self.add_combo("Group", groups, default=groups[0] if groups else None)
+        response_default = numeric[-1] if numeric else None
+        group_default = groups[0] if groups else None
+        self.response_combo = self.add_combo("Response", numeric, default=response_default)
+        predictor_columns = [column for column in numeric if column not in {response_default, group_default}]
+        default = predictor_columns[: min(3, len(predictor_columns))]
+        self.predictors = self.add_multi("Predictors", numeric, default or predictor_columns[:3])
+        self.group_combo = self.add_combo("Group", groups, default=group_default)
         self.group_combo.setToolTip("Grouping column for random intercepts (and optional random slopes).")
         self.random_slope = self.add_bool("Random slopes for predictors", False)
         self.random_slope.setToolTip("Let each group have its own predictor slopes, partially pooled around the overall effect.")

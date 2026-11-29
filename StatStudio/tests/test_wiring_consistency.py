@@ -91,6 +91,20 @@ def _plot_builder_keys() -> set[str]:
     return set(re.findall(r'"([a-z0-9_]+)"\s*:', block.group(1)))
 
 
+def _stats_registered_modules() -> set[str]:
+    tree = ast.parse((SRC / "stats" / "__init__.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign):
+            target = node.target
+        elif isinstance(node, ast.Assign) and node.targets:
+            target = node.targets[0]
+        else:
+            continue
+        if isinstance(target, ast.Name) and target.id == "_MODULES" and isinstance(node.value, ast.Set):
+            return {element.value for element in node.value.elts if isinstance(element, ast.Constant)}
+    raise AssertionError("stats._MODULES not found")
+
+
 def test_every_analysis_type_has_dialog_and_help_topic():
     produced = _produced_analysis_types()
     dialog_keys = _dialog_for_analysis_keys()
@@ -141,3 +155,16 @@ def test_every_emitted_plot_kind_has_a_builder():
     emitted = _emitted_plot_kinds()
     builders = _plot_builder_keys()
     assert emitted - builders == set(), f"plots without builders: {sorted(emitted - builders)}"
+
+
+def test_every_plot_definition_has_a_builder():
+    definitions = _dict_literal_keys(SRC / "plots" / "registry.py", "PLOT_DEFINITIONS")
+    builders = _plot_builder_keys()
+    assert definitions - builders == set(), f"defined plots without builders: {sorted(definitions - builders)}"
+
+
+def test_analysis_spec_modules_are_registered():
+    specs = _dict_literal_values(SRC / "core" / "scripting.py", "ANALYSIS_SPECS")
+    modules = {values[0] for values in specs.values() if values}
+    registered = _stats_registered_modules()
+    assert modules - registered == set(), f"spec modules not exposed by statstudio.stats: {sorted(modules - registered)}"
