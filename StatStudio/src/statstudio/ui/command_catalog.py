@@ -374,6 +374,13 @@ SPECS: tuple[HubCommandSpec, ...] = (
         ("quality", "spc", "control chart", "cpk", "gage r&r", "pareto"),
     ),
     HubCommandSpec(
+        "analyze.variance-components",
+        ("Analyze", "Quality & SPC", "Variance Components..."),
+        "Quality",
+        "Estimate variance components for crossed or nested random factors.",
+        ("variance components", "variance", "random effects", "nested", "crossed", "ems"),
+    ),
+    HubCommandSpec(
         "analyze.process-screening",
         ("Analyze", "Quality & SPC", "Process Screening..."),
         "Quality",

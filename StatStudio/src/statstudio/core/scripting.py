@@ -63,6 +63,7 @@ ANALYSIS_SPECS: dict[str, AnalysisSpec] = {
     "capability": AnalysisSpec("quality", "capability"),
     "process_screening": AnalysisSpec("quality", "process_screening"),
     "gage_rr": AnalysisSpec("quality", "gage_rr"),
+    "variance_components": AnalysisSpec("variance_components", "variance_components"),
     "attribute_agreement": AnalysisSpec("quality", "attribute_agreement"),
     "pareto": AnalysisSpec("quality", "pareto_chart"),
     "kaplan_meier": AnalysisSpec("survival", "kaplan_meier"),

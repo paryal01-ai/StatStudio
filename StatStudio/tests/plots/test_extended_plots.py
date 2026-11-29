@@ -17,6 +17,11 @@ def test_extended_plot_builders(sample_frame):
         PlotSpec("model_comparison", {"model": "Model", "score": "Score"}, data=pd.DataFrame({"Model": ["a", "b"], "Score": [0.8, 0.9]})),
         PlotSpec("interaction_grouped", {"x": "group", "y": "x", "group": "flag"}, data=sample_frame),
         PlotSpec("weibull_plot", {"time": [1, 2, 3, 4, 5], "censored": [False, False, True, False, False], "shape": 1.5, "scale": 3.0}),
+        PlotSpec(
+            "components_of_variation",
+            {"category": "Component", "value": "Contribution %"},
+            data=pd.DataFrame({"Component": ["A", "B", "Error"], "Contribution %": [50.0, 30.0, 20.0]}),
+        ),
     ]
     for spec in specs:
         assert build_figure(spec).axes

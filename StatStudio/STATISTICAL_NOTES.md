@@ -79,6 +79,12 @@ software before regulated or publication-critical use.
     matching R's `decompose` edge handling.
   - Nested and expanded Gage R&R use balanced nested part coding and pooled
     crossed-factorial mean squares.
+  - General variance-components analysis (`stats/variance_components.py`) uses
+    ANOVA expected mean squares for balanced crossed or nested random designs
+    with one to three factors. Negative estimates are zero-truncated in the
+    reported variance but retained as raw estimates. Approximate Satterthwaite
+    confidence intervals are shown only when effective degrees of freedom are at
+    least 2; unbalanced designs are rejected in favor of a mixed model.
   - Neural networks standardize predictors and the regression target; the
     hidden-layer activation (logistic, tanh, ReLU, or identity) and solver
     (LBFGS, Adam, or SGD) are configurable, defaulting to logistic/LBFGS.

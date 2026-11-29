@@ -80,7 +80,8 @@ For a development checkout, see [Run from source](#run-from-source).
   risks/cumulative incidence, Weibull/AFT reliability, interval-censored data,
   and zero-failure reliability
 - Control charts, process capability, Pareto charts, process screening, Gage R&R
-  (crossed/nested/expanded), attribute agreement, and power/sample-size tools
+  (crossed/nested/expanded), attribute agreement, general variance-components
+  analysis for crossed or nested random factors, and power/sample-size tools
 - Design of experiments: custom optimal designs with continuous, categorical,
   and blocking factors; D/A/I criteria; linear constraints; preview/evaluation;
   full and fractional factorials; Plackett-Burman screening; central composite;

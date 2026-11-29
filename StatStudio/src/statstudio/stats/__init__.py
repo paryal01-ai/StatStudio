@@ -24,6 +24,7 @@ _MODULES = {
     "survival",
     "timeseries",
     "tolerance",
+    "variance_components",
 }
 
 

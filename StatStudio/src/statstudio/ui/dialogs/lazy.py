@@ -96,6 +96,7 @@ _MODULES: dict[str, str] = {
     "ToleranceSampleSizeDialog": "advanced_dialogs",
     "TwoWayANOVADialog": "extended_dialogs",
     "UnstackDialog": "table_dialogs",
+    "VarianceComponentsDialog": "stats_dialogs",
     "WilcoxonDialog": "stats_dialogs",
     "WilcoxonOneDialog": "advanced_dialogs",
     "XGBoostDialog": "extended_dialogs",
@@ -212,6 +213,7 @@ ToleranceDialog = LazyDialog("ToleranceDialog")
 ToleranceSampleSizeDialog = LazyDialog("ToleranceSampleSizeDialog")
 TwoWayANOVADialog = LazyDialog("TwoWayANOVADialog")
 UnstackDialog = LazyDialog("UnstackDialog")
+VarianceComponentsDialog = LazyDialog("VarianceComponentsDialog")
 WilcoxonDialog = LazyDialog("WilcoxonDialog")
 WilcoxonOneDialog = LazyDialog("WilcoxonOneDialog")
 XGBoostDialog = LazyDialog("XGBoostDialog")

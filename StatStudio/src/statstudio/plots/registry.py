@@ -35,6 +35,7 @@ BUILDERS: dict[str, Callable[[PlotSpec], Figure]] = {
     "heatmap": advanced.heatmap,
     "mosaic": basic.mosaic,
     "pareto": basic.pareto,
+    "components_of_variation": basic.components_of_variation,
     "capability": basic.capability,
     "sixpack": basic.sixpack,
     "control_chart": basic.control_chart,

@@ -8073,6 +8073,145 @@
       "example": "With the Manufacturing sample, choose Process Capability, set Measurement to Strength, enter LSL and USL for the strength requirement, and keep Within sigma method at Moving range. The report shows Cp/Cpk, Ppk, PPM, and the six-pack."
     },
     {
+      "id": "variance-components",
+      "title": "Variance components analysis",
+      "category": "Analyze",
+      "summary": "Estimate variance components for one to three random factors in a balanced crossed or nested design using ANOVA expected mean squares.",
+      "menu_path": "Analyze > Quality and SPC > Variance Components",
+      "steps": [
+        "Select the data table that contains the response and the random factors.",
+        "Choose Analyze > Quality & SPC > Variance Components.",
+        "Set Response (numeric) to the measurement or outcome to decompose.",
+        "Set Random factor 1, and optionally Random factor 2 and Random factor 3; for nested designs the factors are entered from outermost to innermost.",
+        "Choose Design: Crossed when every factor level can occur with every other level, or Nested when each lower-level factor belongs to exactly one higher-level factor.",
+        "Keep Include interactions checked for crossed designs when factor combinations may interact, and set the Confidence level for approximate intervals.",
+        "Click OK to fit the ANOVA and open the Variance Components report.",
+        "Review the Design Summary, ANOVA, Variance Components table, and Components of Variation chart."
+      ],
+      "libraries": [
+        "statsmodels — ANOVA models and expected mean squares",
+        "SciPy — F and chi-square distributions",
+        "NumPy — variance-component algebra",
+        "pandas — balanced-layout validation and report tables",
+        "Matplotlib — components-of-variation chart"
+      ],
+      "capabilities": [
+        "One to three random factors in crossed or nested layouts.",
+        "ANOVA expected-mean-squares estimates for main effects, interactions, and error.",
+        "Variance, raw estimate, contribution %, standard deviation, study variation, and %Study Var.",
+        "Approximate confidence intervals using Satterthwaite degrees of freedom.",
+        "Components of Variation chart and balanced-design diagnostics."
+      ],
+      "limitations": [
+        "The ANOVA method requires a balanced, complete design with at least two replicates per cell.",
+        "Unbalanced or incomplete data should be analyzed with a mixed model instead.",
+        "Negative variance estimates are possible; the report shows zero-truncated variances and retains the raw ANOVA estimate.",
+        "Confidence intervals are approximate and are omitted when the effective degrees of freedom are below 2.",
+        "Crossed designs with three factors require replicated data to estimate the three-way interaction and error separately."
+      ],
+      "keywords": [
+        "variance components",
+        "components of variance",
+        "variance component analysis",
+        "random effects",
+        "random factor",
+        "crossed design",
+        "nested design",
+        "expected mean squares",
+        "ems",
+        "repeatability",
+        "reproducibility",
+        "intraclass correlation"
+      ],
+      "scripting": "df = sdk.dataset(\"Gage R&R\").analysis_df()\nresult = stats.variance_components.variance_components(df, \"Measurement\", [\"Part\", \"Operator\"], design=\"crossed\")",
+      "see_also": [
+        "quality-spc",
+        "measurement-systems",
+        "statistical-limitations"
+      ],
+      "aliases": [
+        "Variance Components",
+        "Variance Components Analysis",
+        "VCA",
+        "Components of Variance",
+        "random effects ANOVA",
+        "nested ANOVA"
+      ],
+      "prerequisites": [
+        "The response column is numeric and contains at least four complete observations.",
+        "Each random factor has at least two levels, and the response is not also used as a random factor.",
+        "For a crossed design, every factor combination occurs and has the same number of replicates.",
+        "For a nested design, each lower-level factor level belongs to exactly one higher-level factor and every nested unit has the same number of replicates.",
+        "At least two replicates per cell or nested unit are available to estimate the error variance."
+      ],
+      "field_notes": [
+        {
+          "field": "Response (numeric)",
+          "guidance": "Numeric outcome whose variation is decomposed into random-factor and error components."
+        },
+        {
+          "field": "Random factor 1",
+          "guidance": "Outermost random factor; its levels should be a random sample from a larger population."
+        },
+        {
+          "field": "Random factor 2 (optional)",
+          "guidance": "For crossed designs, a second crossed random factor; for nested designs, a factor nested within Random factor 1."
+        },
+        {
+          "field": "Random factor 3 (optional)",
+          "guidance": "A third crossed factor or a factor nested within Random factor 2 for nested designs."
+        },
+        {
+          "field": "Design",
+          "guidance": "Crossed fits main effects and interactions; Nested fits each factor within its parent factor."
+        },
+        {
+          "field": "Include interactions (crossed designs)",
+          "guidance": "Include all two-way and three-way interactions among the selected random factors."
+        },
+        {
+          "field": "Confidence level (%)",
+          "guidance": "Sets the approximate confidence level for variance-component intervals."
+        }
+      ],
+      "expected": [
+        "Design Summary reports the response, random factors, design, interaction setting, method, observations, replicates, factor levels, total variance, and largest component.",
+        "ANOVA reports degrees of freedom, sums of squares, mean squares, F tests using appropriate random-effect denominators, p-values, and expected mean squares.",
+        "Variance Components reports Variance, Raw Estimate, Contribution %, Std Dev, Study Var (6SD), %Study Var, approximate CI Low and CI High, and Expected MS.",
+        "The Components of Variation chart displays the percentage of total variation contributed by each random component and error.",
+        "The report summary names the largest variance component and its percentage of total variation."
+      ],
+      "troubleshooting": [
+        {
+          "problem": "The analysis reports that the crossed design is unbalanced.",
+          "fix": "Check for missing factor combinations or unequal replicate counts, or analyze the data with a mixed model that supports unbalanced data."
+        },
+        {
+          "problem": "The analysis reports that a second-level factor belongs to more than one first-level factor.",
+          "fix": "Choose Crossed if the factors are crossed, or relabel the nested factor so each level belongs to exactly one parent."
+        },
+        {
+          "problem": "A variance component is negative.",
+          "fix": "This can happen in small or noisy studies; the report shows zero variance in Variance and keeps the negative value in Raw Estimate for transparency."
+        },
+        {
+          "problem": "Confidence intervals are blank for some components.",
+          "fix": "The effective degrees of freedom are below 2, so the approximate Satterthwaite interval is not reported; collect more data or interpret the point estimate cautiously."
+        },
+        {
+          "problem": "The three-way crossed model cannot estimate all components.",
+          "fix": "Add replicates so the three-way interaction and error are separately estimable, or exclude interactions."
+        }
+      ],
+      "next_steps": [
+        "Compare the largest component with the error component to prioritize variation reduction.",
+        "Use Gage R&R when the components represent measurement repeatability and reproducibility.",
+        "Use a mixed model for unbalanced data or when fixed effects must be included.",
+        "Save the report or export the ANOVA and Variance Components tables."
+      ],
+      "example": "Open File > Open Sample Data > Gage R&R, choose Analyze > Quality & SPC > Variance Components, set Response to Measurement, Random factor 1 to Part, and Random factor 2 to Operator with Design at Crossed. The report partitions measurement variation into Part, Operator, their interaction, and error so you can see which source dominates."
+    },
+    {
       "id": "measurement-systems",
       "title": "Gage R&R and attribute agreement",
       "category": "Analyze",

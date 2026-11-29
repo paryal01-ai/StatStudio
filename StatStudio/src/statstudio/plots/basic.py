@@ -515,6 +515,35 @@ def pareto(spec: PlotSpec):
     return figure
 
 
+def components_of_variation(spec: PlotSpec):
+    data = frame(spec)
+    category = spec.params.get("category", "Component")
+    value = spec.params.get("value", "Contribution %")
+    work = pd.DataFrame(
+        {
+            "__category": data[category].fillna("(missing)").astype(str),
+            "__value": numeric(data, value).fillna(0.0),
+        }
+    ).sort_values("__value", ascending=True, kind="stable")
+    figure = new_figure()
+    ax = figure.add_subplot(111)
+    positions = np.arange(len(work), dtype=float)
+    ax.barh(positions, work["__value"].to_numpy(dtype=float), color=color(0), alpha=0.9)
+    ax.set_yticks(positions, work["__category"].tolist())
+    maximum = float(work["__value"].max()) if len(work) else 0.0
+    for position, amount in zip(positions, work["__value"].to_numpy(dtype=float), strict=False):
+        ax.text(amount, position, f" {amount:.1f}%", va="center", ha="left", fontsize=8, color="#263447")
+    if maximum > 0:
+        ax.set_xlim(0, maximum * 1.18)
+    style_axes(
+        ax,
+        spec.title or "Components of Variation",
+        spec.params.get("x_label") or "% of Total Variation",
+        spec.params.get("y_label") or str(category),
+    )
+    return figure
+
+
 def capability(spec: PlotSpec):
     data = frame(spec)
     name = spec.params["column"]

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pandas as pd
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractItemView, QTableWidget, QTableWidgetItem
+from PySide6.QtWidgets import QAbstractItemView, QLabel, QTableWidget, QTableWidgetItem
 
 from statstudio.core.table import DataTable
 from statstudio.stats import (
@@ -20,6 +20,7 @@ from statstudio.stats import (
     regression,
     survival,
     timeseries,
+    variance_components,
 )
 from statstudio.stats.results import AnalysisResult
 from statstudio.ui.dialogs.base import BaseDialog, combo_value, text_value
@@ -1667,6 +1668,107 @@ class QualityDialog(BaseDialog):
                 sample_size=sample_size,
                 sample_size_column=size_column,
                 rules=self.rules_spin.value(),
+            )
+        )
+
+
+class VarianceComponentsDialog(BaseDialog):
+    def help_topic(self) -> str:
+        return "variance-components"
+
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Variance Components", parent)
+        numeric = numeric_columns(table)
+        self.response_combo = self.add_combo("Response (numeric)", numeric)
+        response = combo_value(self.response_combo)
+        factor_choices = [name for name in all_columns(table) if name != response]
+        low = [name for name in low_cardinality_columns(table) if name != response]
+        first = low[0] if low else (factor_choices[0] if factor_choices else None)
+        second = low[1] if len(low) > 1 else None
+        third = low[2] if len(low) > 2 else None
+        self.design_combo = self.add_combo("Design", ["Crossed", "Nested"], default="Crossed")
+        self.factor1_combo = self.add_combo("Random factor 1", factor_choices, default=first)
+        self.factor2_combo = self.add_combo("Random factor 2 (optional)", factor_choices, allow_none=True, default=second)
+        self.factor3_combo = self.add_combo("Random factor 3 (optional)", factor_choices, allow_none=True, default=third)
+        self.interaction_check = self.add_bool("Include interactions (crossed designs)", True)
+        self.confidence_spin = self.add_float("Confidence level (%)", 95.0, 50.0, 99.9, 2)
+        note = QLabel(
+            "Nested designs treat Random factor 2 as nested within factor 1 and factor 3 as nested within factor 2. "
+            "Balanced, complete data are required; negative variance estimates are zero-truncated in the report."
+        )
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#5a6270;")
+        self.add_row("", note)
+        self.design_combo.currentTextChanged.connect(self._sync_controls)
+        self.factor1_combo.currentIndexChanged.connect(self._sync_controls)
+        self.factor2_combo.currentIndexChanged.connect(self._sync_controls)
+        self._sync_controls()
+
+    def _sync_controls(self, *_args) -> None:
+        design = combo_value(self.design_combo) or "Crossed"
+        self.interaction_check.setEnabled(design == "Crossed")
+        if design != "Crossed":
+            self.interaction_check.setChecked(False)
+        has_first = combo_value(self.factor1_combo) is not None
+        has_second = combo_value(self.factor2_combo) is not None
+        self.factor2_combo.setEnabled(has_first)
+        self.factor3_combo.setEnabled(has_first and has_second)
+        if not has_second:
+            self.factor3_combo.setCurrentIndex(self.factor3_combo.findData(None))
+
+    def apply_params(self, params: dict | None) -> None:
+        params = dict(params or {})
+        response = params.pop("response", None)
+        if response:
+            index = self.response_combo.findData(response)
+            if index >= 0:
+                self.response_combo.setCurrentIndex(index)
+        factors = list(params.pop("factors", []) or [])
+        for combo, value in zip(
+            (self.factor1_combo, self.factor2_combo, self.factor3_combo),
+            [*factors, None, None, None],
+            strict=False,
+        ):
+            index = combo.findData(value) if value is not None else combo.findData(None)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+        design = params.pop("design", None)
+        if design:
+            self.design_combo.setCurrentText(str(design).title())
+        interaction = params.pop("interaction", None)
+        if interaction is not None:
+            self.interaction_check.setChecked(bool(interaction))
+        alpha = params.pop("alpha", None)
+        if alpha is not None:
+            value = float(alpha)
+            if 0 < value < 1:
+                self.confidence_spin.setValue((1 - value) * 100)
+        self._sync_controls()
+        super().apply_params(params)
+
+    def compute(self) -> AnalysisResult:
+        response = combo_value(self.response_combo)
+        if not response:
+            raise ValueError("Choose a numeric response column.")
+        factors = [
+            value
+            for value in (
+                combo_value(self.factor1_combo),
+                combo_value(self.factor2_combo),
+                combo_value(self.factor3_combo),
+            )
+            if value
+        ]
+        design = (combo_value(self.design_combo) or "Crossed").lower()
+        interaction = self.interaction_check.isChecked() if design == "crossed" else False
+        return self.finish(
+            variance_components.variance_components(
+                self.df,
+                response,
+                factors,
+                design=design,
+                interaction=interaction,
+                alpha=1 - self.confidence_spin.value() / 100.0,
             )
         )
 

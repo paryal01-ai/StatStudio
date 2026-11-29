@@ -154,6 +154,7 @@ from statstudio.ui.dialogs.lazy import (
     ToleranceSampleSizeDialog,
     TwoWayANOVADialog,
     UnstackDialog,
+    VarianceComponentsDialog,
     WilcoxonDialog,
     WilcoxonOneDialog,
     XGBoostDialog,
@@ -594,6 +595,7 @@ class MainWindow(QMainWindow):
 
         quality_menu = analyze_menu.addMenu("Quality && SPC")
         self._add_action(quality_menu, "Quality / SPC...", lambda: self._open_stats(QualityDialog))
+        self._add_action(quality_menu, "Variance Components...", lambda: self._open_stats(VarianceComponentsDialog))
         self._add_action(quality_menu, "Process Screening...", lambda: self._open_stats(ProcessScreeningDialog))
         self._add_action(quality_menu, "Power and Sample Size...", lambda: self._open_stats(PowerDialog))
 
@@ -1540,6 +1542,7 @@ class MainWindow(QMainWindow):
             "control_chart": QualityDialog,
             "capability": QualityDialog,
             "gage_rr": QualityDialog,
+            "variance_components": VarianceComponentsDialog,
             "attribute_agreement": QualityDialog,
             "pareto": QualityDialog,
             "power_t": PowerDialog,
