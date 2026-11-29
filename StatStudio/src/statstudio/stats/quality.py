@@ -349,7 +349,7 @@ def spc_chart(
                 "UCL": h,
                 "LCL": -h,
             })
-            result.add_table("CUSUM Data", table)
+            result.add_table("CUSUM Data", table, include_in_report=False)
             result.add_plot("control_chart", {"x": "Observation", "value": "C+", "center": "Center", "ucl": "UCL", "lcl": "LCL"}, title="CUSUM C+", data=table)
             result.add_plot("control_chart", {"x": "Observation", "value": "C-", "center": "Center", "ucl": "UCL", "lcl": "LCL"}, title="CUSUM C-", data=table)
             result.summary = f"CUSUM target {center:.4g}, k = {cusum_k:.2f} sigma, h = {cusum_h:.2f} sigma."
@@ -374,7 +374,7 @@ def spc_chart(
             "LCL": lcl,
         })
         table["Status"] = _run_rules_arrays(table["EWMA"].to_numpy(dtype=float), table["Center"].to_numpy(dtype=float), table["UCL"].to_numpy(dtype=float), table["LCL"].to_numpy(dtype=float), rules=rules)
-        result.add_table("EWMA Data", table)
+        result.add_table("EWMA Data", table, include_in_report=False)
         result.add_plot("control_chart", {"x": "Observation", "value": "EWMA", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title="EWMA Chart", data=table)
         result.summary = f"EWMA target {center:.4g}, lambda = {lam:.2f}, sigma = {sigma:.4g}."
         return result
@@ -418,7 +418,7 @@ def spc_chart(
             "LCL": lcl,
         })
         table["Status"] = _run_rules_arrays(table[label].to_numpy(dtype=float), table["Center"].to_numpy(dtype=float), table["UCL"].to_numpy(dtype=float), table["LCL"].to_numpy(dtype=float), rules=rules)
-        result.add_table("Control Chart Data", table)
+        result.add_table("Control Chart Data", table, include_in_report=False)
         laney_label = "P'" if chart == "laney_p" else "U'"
         result.add_plot("control_chart", {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title=f"Laney {laney_label} Chart", data=table)
         result.summary = f"Laney chart center {center:.4g}; sigma inflation {sigma_z:.3f}."
@@ -493,7 +493,7 @@ def spc_chart(
         lcl = float(table["LCL"].iloc[0])
         sigma = float(np.nanmean(sigma_values)) if sigma_values else np.nan
         sizes = table["N"].astype(int)
-        result.add_table("Control Chart Data", table)
+        result.add_table("Control Chart Data", table, include_in_report=False)
         result.add_plot("control_chart", {"x": "Subgroup", "value": "Mean", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title=f"X-bar Chart ({chart.upper()})", data=table)
         second_col = "Range" if chart == "xbar_r" else "Std Dev"
         center_col = "R Center" if chart == "xbar_r" else "S Center"
@@ -545,7 +545,7 @@ def spc_chart(
             "LCL": lcls,
         })
         table["Status"] = _run_rules_arrays(values.astype(float), centers, ucls, lcls, rules=rules)
-        result.add_table("Control Chart Data", table)
+        result.add_table("Control Chart Data", table, include_in_report=False)
         result.add_plot("control_chart", {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title=f"{chart.upper()} Chart", data=table)
         result.summary = f"{chart.upper()} chart with p-bar {pbar:.4g} over {len(fractions)} samples."
         return result
@@ -586,7 +586,7 @@ def spc_chart(
             "LCL": lcls,
         })
         table["Status"] = _run_rules_arrays(table[label].to_numpy(dtype=float), centers, ucls, lcls, rules=rules)
-        result.add_table("Control Chart Data", table)
+        result.add_table("Control Chart Data", table, include_in_report=False)
         result.add_plot("control_chart", {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title=f"{chart.upper()} Chart", data=table)
         result.summary = f"{chart.upper()} chart center {center:.4g} over {len(counts)} samples."
         return result
@@ -641,7 +641,7 @@ def spc_chart(
             "MR Center": mrbar, "MR UCL": _D4[2] * mrbar, "MR LCL": 0.0,
         })
         table["Status"] = _run_rules(table["Value"].to_numpy(dtype=float), center, ucl, lcl, rules=rules)
-    result.add_table("Control Chart Data", table)
+    result.add_table("Control Chart Data", table, include_in_report=False)
     result.add_plot("control_chart", {"x": "Observation", "value": "Value", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"}, title="Individuals Chart", data=table)
     result.add_plot("control_chart", {"x": "Observation", "value": "Moving Range", "center": "MR Center", "ucl": "MR UCL", "lcl": "MR LCL"}, title="Moving Range Chart", data=table)
     result.summary = f"Center {center:.4g}, sigma {sigma:.4g}, UCL {ucl:.4g}, LCL {lcl:.4g}."

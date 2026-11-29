@@ -210,7 +210,7 @@ def decomposition(df: pd.DataFrame, column: str, period: int, model: str = "addi
         }
     )
     result = AnalysisResult(title=f"Seasonal Decomposition: {column}", analysis_type="decomposition", params={"column": column, "period": period, "model": model})
-    result.add_table("Components", table.head(200))
+    result.add_table("Components", table.head(200), include_in_report=False)
     result.add_plot("decomposition", {}, title=f"Seasonal Decomposition: {column}", data=table)
     result.summary = f"{model.title()} decomposition with period {period}."
     return result
@@ -355,7 +355,7 @@ def stl_decomposition(
     trend_strength = max(0.0, 1 - float(np.var(outcome.resid)) / float(np.var(outcome.trend + outcome.resid))) if np.var(outcome.trend + outcome.resid) else np.nan
     seasonal_strength = max(0.0, 1 - float(np.var(outcome.resid)) / float(np.var(outcome.seasonal + outcome.resid))) if np.var(outcome.seasonal + outcome.resid) else np.nan
     result = AnalysisResult(title=f"STL Decomposition: {column}", analysis_type="stl", params={"column": column, "period": period, "seasonal": seasonal, "robust": robust})
-    result.add_table("Components", table.head(500))
+    result.add_table("Components", table.head(500), include_in_report=False)
     result.add_table("Strengths", pd.DataFrame([{"Trend Strength": trend_strength, "Seasonal Strength": seasonal_strength, "Remainder SD": float(np.std(outcome.resid))}]))
     result.add_plot("decomposition", {}, title=f"STL Decomposition: {column}", data=table)
     result.summary = f"STL decomposition with period {period}; seasonal strength {seasonal_strength:.3f}."

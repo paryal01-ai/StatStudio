@@ -6639,17 +6639,17 @@
       "title": "Multivariate analysis",
       "category": "Analyze",
       "summary": "Explore or model several numeric variables with PCA, clustering, discriminant analysis, factor analysis, MANOVA, and canonical correlation.",
-      "menu_path": "Analyze > Regression and Multivariate > Multivariate",
+      "menu_path": "Analyze > Regression & Multivariate > Multivariate",
       "steps": [
         "Select the data table.",
-        "Choose Analyze > Regression & Multivariate > Multivariate.",
-        "Choose Analysis: PCA (default), K-Means, Hierarchical Clustering, Discriminant Analysis, Factor Analysis, MANOVA, or Canonical Correlation.",
+        "Choose Analyze > Regression & Multivariate > Multivariate, then pick PCA, K-Means Clustering, Hierarchical Clustering, Discriminant Analysis, Factor Analysis, MANOVA, or Canonical Correlation.",
+        "Only the controls relevant to the chosen method are shown.",
         "Check the Numeric variables to analyze.",
         "For Discriminant Analysis or MANOVA, set Class / factor to the grouping column.",
         "Set PCA components (2 default), Clusters (3 default), Linkage (ward default), Factor count (2 default), Discriminant method (LDA/QDA), or Canonical Y variables as appropriate.",
         "Keep Standardize variables checked when scales differ; uncheck it only when raw units should drive the result.",
         "Click OK to run the analysis.",
-        "Review the analysis-specific tables and plots and validate the components, clusters, or classification accuracy."
+        "Review the summary tables and plots; per-observation score and assignment tables are omitted from reports for large datasets."
       ],
       "libraries": [
         "scikit-learn \u2014 PCA, K-means, clustering, discriminant analysis",

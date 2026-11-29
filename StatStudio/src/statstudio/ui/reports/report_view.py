@@ -434,6 +434,8 @@ class ReportView(QWidget):
             self._append_content(summary)
         self._table_sections = {}
         for index, table in enumerate(self.result.tables):
+            if not table.include_in_report:
+                continue
             self._add_table(table, index)
         for plot in self.result.plots:
             self._add_plot(plot, defer=self.defer_plots)
@@ -1452,6 +1454,8 @@ class ReportView(QWidget):
             if self.result.summary:
                 blocks.append(("paragraph", self.result.summary))
             for table in self.result.tables:
+                if not table.include_in_report:
+                    continue
                 blocks.append(("heading", table.title))
                 if table.notes:
                     blocks.append(("paragraph", table.notes))

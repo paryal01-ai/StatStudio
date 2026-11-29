@@ -183,6 +183,18 @@ def test_analyze_regression_menu_structure(app):
         "Prediction Profiler...",
         "Multi-Response Optimization...",
     ]
+    multivariate_action = next(
+        action for action in modeling_action.menu().actions() if action.text() == "Multivariate"
+    )
+    assert [action.text() for action in multivariate_action.menu().actions()] == [
+        "PCA...",
+        "K-Means Clustering...",
+        "Hierarchical Clustering...",
+        "Discriminant Analysis...",
+        "Factor Analysis...",
+        "MANOVA...",
+        "Canonical Correlation...",
+    ]
     window.close()
 
 

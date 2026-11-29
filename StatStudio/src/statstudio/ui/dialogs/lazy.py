@@ -14,6 +14,7 @@ _MODULES: dict[str, str] = {
     "BayesianOptimizationDialog": "bayesian_optimization_dialog",
     "BayesianTwoSampleDialog": "bayesian_dialogs",
     "CARTDialog": "extended_dialogs",
+    "CanonicalCorrelationDialog": "stats_dialogs",
     "ChiSquareDialog": "stats_dialogs",
     "ColumnManagerDialog": "table_dialogs",
     "ColumnPropertiesDialog": "table_dialogs",
@@ -25,6 +26,7 @@ _MODULES: dict[str, str] = {
     "CSVOptionsDialog": "table_dialogs",
     "CustomDesignDialog": "custom_doe_dialog",
     "DescriptiveDialog": "stats_dialogs",
+    "DiscriminantAnalysisDialog": "stats_dialogs",
     "DistributionIDDialog": "advanced_dialogs",
     "DistributionSummaryDialog": "extended_dialogs",
     "DistributionDialog": "stats_dialogs",
@@ -32,6 +34,7 @@ _MODULES: dict[str, str] = {
     "DOEDesignDialog": "doe_dialogs",
     "DuplicateTableDialog": "table_dialogs",
     "EquivalentTestDialog": "advanced_dialogs",
+    "FactorAnalysisDialog": "stats_dialogs",
     "FilterDialog": "table_dialogs",
     "FindReplaceDialog": "table_dialogs",
     "FitYByXDialog": "extended_dialogs",
@@ -40,10 +43,13 @@ _MODULES: dict[str, str] = {
     "FrequencyDialog": "stats_dialogs",
     "FriedmanDialog": "advanced_dialogs",
     "GroupSummaryDialog": "stats_dialogs",
+    "HierarchicalClusteringDialog": "stats_dialogs",
     "ImportPreviewDialog": "table_dialogs",
     "JoinDialog": "table_dialogs",
+    "KMeansDialog": "stats_dialogs",
     "LeveneDialog": "stats_dialogs",
     "MannWhitneyDialog": "stats_dialogs",
+    "MANOVADialog": "stats_dialogs",
     "MissingDialog": "table_dialogs",
     "MoodMedianDialog": "advanced_dialogs",
     "MultiResponseDialog": "advanced_dialogs",
@@ -55,6 +61,7 @@ _MODULES: dict[str, str] = {
     "NormalityDialog": "stats_dialogs",
     "ODBCDialog": "odbc_dialog",
     "PasteDialog": "table_dialogs",
+    "PCADialog": "stats_dialogs",
     "PlotDialog": "plot_dialog",
     "PostHocDialog": "extended_dialogs",
     "PowerDialog": "stats_dialogs",
@@ -123,6 +130,7 @@ BayesianLogisticRegressionDialog = LazyDialog("BayesianLogisticRegressionDialog"
 BayesianOptimizationDialog = LazyDialog("BayesianOptimizationDialog")
 BayesianTwoSampleDialog = LazyDialog("BayesianTwoSampleDialog")
 CARTDialog = LazyDialog("CARTDialog")
+CanonicalCorrelationDialog = LazyDialog("CanonicalCorrelationDialog")
 ChiSquareDialog = LazyDialog("ChiSquareDialog")
 ColumnManagerDialog = LazyDialog("ColumnManagerDialog")
 ColumnPropertiesDialog = LazyDialog("ColumnPropertiesDialog")
@@ -134,6 +142,7 @@ CovarianceDialog = LazyDialog("CovarianceDialog")
 CSVOptionsDialog = LazyDialog("CSVOptionsDialog")
 CustomDesignDialog = LazyDialog("CustomDesignDialog")
 DescriptiveDialog = LazyDialog("DescriptiveDialog")
+DiscriminantAnalysisDialog = LazyDialog("DiscriminantAnalysisDialog")
 DistributionIDDialog = LazyDialog("DistributionIDDialog")
 DistributionSummaryDialog = LazyDialog("DistributionSummaryDialog")
 DistributionDialog = LazyDialog("DistributionDialog")
@@ -141,6 +150,7 @@ DOEAnalysisDialog = LazyDialog("DOEAnalysisDialog")
 DOEDesignDialog = LazyDialog("DOEDesignDialog")
 DuplicateTableDialog = LazyDialog("DuplicateTableDialog")
 EquivalentTestDialog = LazyDialog("EquivalentTestDialog")
+FactorAnalysisDialog = LazyDialog("FactorAnalysisDialog")
 FilterDialog = LazyDialog("FilterDialog")
 FindReplaceDialog = LazyDialog("FindReplaceDialog")
 FitYByXDialog = LazyDialog("FitYByXDialog")
@@ -149,10 +159,13 @@ FormulaDialog = LazyDialog("FormulaDialog")
 FrequencyDialog = LazyDialog("FrequencyDialog")
 FriedmanDialog = LazyDialog("FriedmanDialog")
 GroupSummaryDialog = LazyDialog("GroupSummaryDialog")
+HierarchicalClusteringDialog = LazyDialog("HierarchicalClusteringDialog")
 ImportPreviewDialog = LazyDialog("ImportPreviewDialog")
 JoinDialog = LazyDialog("JoinDialog")
+KMeansDialog = LazyDialog("KMeansDialog")
 LeveneDialog = LazyDialog("LeveneDialog")
 MannWhitneyDialog = LazyDialog("MannWhitneyDialog")
+MANOVADialog = LazyDialog("MANOVADialog")
 MissingDialog = LazyDialog("MissingDialog")
 MoodMedianDialog = LazyDialog("MoodMedianDialog")
 MultiResponseDialog = LazyDialog("MultiResponseDialog")
@@ -164,6 +177,7 @@ NewTableDialog = LazyDialog("NewTableDialog")
 NormalityDialog = LazyDialog("NormalityDialog")
 ODBCDialog = LazyDialog("ODBCDialog")
 PasteDialog = LazyDialog("PasteDialog")
+PCADialog = LazyDialog("PCADialog")
 PlotDialog = LazyDialog("PlotDialog")
 PostHocDialog = LazyDialog("PostHocDialog")
 PowerDialog = LazyDialog("PowerDialog")

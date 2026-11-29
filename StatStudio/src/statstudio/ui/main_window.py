@@ -72,6 +72,7 @@ from statstudio.ui.dialogs.lazy import (
     BayesianOptimizationDialog,
     BayesianTwoSampleDialog,
     CARTDialog,
+    CanonicalCorrelationDialog,
     CSVOptionsDialog,
     ChiSquareDialog,
     ColumnManagerDialog,
@@ -88,8 +89,10 @@ from statstudio.ui.dialogs.lazy import (
     DistributionDialog,
     DistributionIDDialog,
     DistributionSummaryDialog,
+    DiscriminantAnalysisDialog,
     DuplicateTableDialog,
     EquivalentTestDialog,
+    FactorAnalysisDialog,
     FilterDialog,
     FindReplaceDialog,
     FitYByXDialog,
@@ -98,10 +101,13 @@ from statstudio.ui.dialogs.lazy import (
     FrequencyDialog,
     FriedmanDialog,
     GroupSummaryDialog,
+    HierarchicalClusteringDialog,
     ImportPreviewDialog,
     JoinDialog,
+    KMeansDialog,
     LeveneDialog,
     MannWhitneyDialog,
+    MANOVADialog,
     MissingDialog,
     MoodMedianDialog,
     MultiResponseDialog,
@@ -113,6 +119,7 @@ from statstudio.ui.dialogs.lazy import (
     NormalityDialog,
     ODBCDialog,
     PasteDialog,
+    PCADialog,
     PlotDialog,
     PostHocDialog,
     PowerDialog,
@@ -559,7 +566,14 @@ class MainWindow(QMainWindow):
         self._add_action(predictive_menu, "Naive Bayes...", lambda: self._open_stats(NaiveBayesDialog))
         self._add_action(predictive_menu, "XGBoost...", lambda: self._open_stats(XGBoostDialog))
         self._add_action(predictive_menu, "Auto Model (Compare)...", lambda: self._open_stats(AutoModelDialog))
-        self._add_action(modeling_menu, "Multivariate...", lambda: self._open_stats(MultivariateDialog))
+        multivariate_menu = modeling_menu.addMenu("Multivariate")
+        self._add_action(multivariate_menu, "PCA...", lambda: self._open_stats(PCADialog))
+        self._add_action(multivariate_menu, "K-Means Clustering...", lambda: self._open_stats(KMeansDialog))
+        self._add_action(multivariate_menu, "Hierarchical Clustering...", lambda: self._open_stats(HierarchicalClusteringDialog))
+        self._add_action(multivariate_menu, "Discriminant Analysis...", lambda: self._open_stats(DiscriminantAnalysisDialog))
+        self._add_action(multivariate_menu, "Factor Analysis...", lambda: self._open_stats(FactorAnalysisDialog))
+        self._add_action(multivariate_menu, "MANOVA...", lambda: self._open_stats(MANOVADialog))
+        self._add_action(multivariate_menu, "Canonical Correlation...", lambda: self._open_stats(CanonicalCorrelationDialog))
         bayesian_menu = modeling_menu.addMenu("Bayesian")
         self._add_action(bayesian_menu, "Linear Regression...", lambda: self._open_stats(BayesianLinearRegressionDialog))
         self._add_action(bayesian_menu, "Logistic Regression...", lambda: self._open_stats(BayesianLogisticRegressionDialog))
@@ -1494,13 +1508,13 @@ class MainWindow(QMainWindow):
             "gee": RegressionDialog,
             "stepwise_regression": RegressionDialog,
             "multivariate": MultivariateDialog,
-            "pca": MultivariateDialog,
-            "kmeans": MultivariateDialog,
-            "hierarchical_clustering": MultivariateDialog,
-            "factor_analysis": MultivariateDialog,
-            "manova": MultivariateDialog,
-            "discriminant": MultivariateDialog,
-            "canonical_correlation": MultivariateDialog,
+            "pca": PCADialog,
+            "kmeans": KMeansDialog,
+            "hierarchical_clustering": HierarchicalClusteringDialog,
+            "factor_analysis": FactorAnalysisDialog,
+            "manova": MANOVADialog,
+            "discriminant": DiscriminantAnalysisDialog,
+            "canonical_correlation": CanonicalCorrelationDialog,
             "predictive": PredictiveDialog,
             "cart": CARTDialog,
             "random_forest": RandomForestDialog,
@@ -3087,6 +3101,9 @@ class MainWindow(QMainWindow):
             "xgboost": ["actual_predicted", "confusion", "importance"],
             "naive_bayes": ["confusion"],
             "automl": ["model_comparison", "actual_predicted", "confusion", "importance"],
+            "pca": ["pca_biplot", "scree"],
+            "kmeans": ["cluster_scatter"],
+            "hierarchical_clustering": ["dendrogram"],
             "bayesian_linear_regression": ["bayes_forest"],
             "bayesian_hierarchical_regression": ["bayes_caterpillar"],
             "bayesian_logistic_regression": ["bayes_forest"],

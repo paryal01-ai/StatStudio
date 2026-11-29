@@ -14,6 +14,7 @@ class ResultTable:
     title: str
     frame: pd.DataFrame
     notes: str = ""
+    include_in_report: bool = True
 
 
 @dataclass
@@ -66,8 +67,21 @@ class AnalysisResult:
         self.plots = [plot for index, plot in enumerate(original) if index in retained]
         self.deferred_plots.extend(plot for index, plot in enumerate(original) if index not in retained)
 
-    def add_table(self, title: str, frame: pd.DataFrame, notes: str = "") -> None:
-        self.tables.append(ResultTable(title=title, frame=frame, notes=notes))
+    def add_table(
+        self,
+        title: str,
+        frame: pd.DataFrame,
+        notes: str = "",
+        include_in_report: bool = True,
+    ) -> None:
+        self.tables.append(
+            ResultTable(
+                title=title,
+                frame=frame,
+                notes=notes,
+                include_in_report=include_in_report,
+            )
+        )
 
     def add_plot(
         self,
@@ -102,6 +116,8 @@ class AnalysisResult:
         if self.summary:
             body.append(f"<div class='summary'>{html.escape(self.summary)}</div>")
         for table in self.tables:
+            if not table.include_in_report:
+                continue
             body.append(f"<h2>{html.escape(table.title)}</h2>")
             if table.notes:
                 body.append(f"<div class='note'>{html.escape(table.notes)}</div>")

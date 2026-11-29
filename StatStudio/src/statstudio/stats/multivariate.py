@@ -61,7 +61,7 @@ def pca(df: pd.DataFrame, columns: Sequence[str] | None = None, n_components: in
     )
     result.add_table("Explained Variance", explained)
     result.add_table("Loadings", loadings.reset_index().rename(columns={"index": "Variable"}))
-    result.add_table("Component Scores (first rows)", score_frame.head(50))
+    result.add_table("Component Scores (first rows)", score_frame.head(50), include_in_report=False)
     result.add_plot("scree", {"eigenvalues": eigenvalues.tolist()}, title="Scree Plot")
     result.add_plot(
         "pca_biplot",
@@ -108,7 +108,7 @@ def kmeans_clustering(
     )
     result.add_table("Cluster Sizes", counts)
     result.add_table("Cluster Means", means)
-    result.add_table("Cluster Assignments", profile.head(200))
+    result.add_table("Cluster Assignments", profile.head(200), include_in_report=False)
     result.add_plot(
         "cluster_scatter",
         {"x": columns[0], "y": columns[1] if len(columns) > 1 else columns[0], "group": "Cluster"},
@@ -140,7 +140,7 @@ def hierarchical_clustering(
         params={"columns": list(columns), "n_clusters": n_clusters, "linkage_method": linkage_method},
     )
     result.add_table("Cluster Means", means)
-    result.add_table("Cluster Assignments", profile.head(200))
+    result.add_table("Cluster Assignments", profile.head(200), include_in_report=False)
     result.add_plot(
         "dendrogram",
         {"linkage": linkage_matrix.tolist()},
@@ -265,7 +265,7 @@ def factor_analysis(
         params={"columns": list(columns), "n_factors": n_factors, "rotation": rotation},
     )
     result.add_table("Loadings", loadings.reset_index().rename(columns={"index": "Variable"}))
-    result.add_table("Factor Scores (first rows)", scores.head(100))
+    result.add_table("Factor Scores (first rows)", scores.head(100), include_in_report=False)
     result.summary = f"Extracted {n_factors} factors from {len(columns)} variables ({len(frame)} rows)."
     return result
 

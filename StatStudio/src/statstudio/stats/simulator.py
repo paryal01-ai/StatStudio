@@ -82,7 +82,7 @@ def simulate_response(
         "Within Spec": yield_rate,
         "Expected PPM": (1 - yield_rate) * 1e6 if np.isfinite(yield_rate) else np.nan,
     }]))
-    table_result.add_table("Simulated Runs (first 200)", data.head(200))
+    table_result.add_table("Simulated Runs (first 200)", data.head(200), include_in_report=False)
     table_result.add_plot("histogram", {"column": "Simulated", "lsl": lsl, "usl": usl}, title=f"Simulated {response}", data=data)
     if lsl is not None or usl is not None:
         table_result.add_plot("capability", {"column": "Simulated", "lsl": lsl, "usl": usl}, title=f"Simulated Capability: {response}", data=data)

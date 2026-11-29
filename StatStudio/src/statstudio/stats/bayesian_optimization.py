@@ -534,7 +534,7 @@ def bayesian_optimize(
     result.add_table("Recommended Runs", recommendation_frame)
     result.add_table("Current Best", pd.DataFrame([best_row]))
     result.add_table("Surrogate Model", model_frame)
-    result.add_table("Observed Data", observed_frame.head(200))
+    result.add_table("Observed Data", observed_frame.head(200), include_in_report=False)
     result.add_plot(
         "actual_predicted",
         {"actual": "Observed", "predicted": "Predicted", "identity": True},

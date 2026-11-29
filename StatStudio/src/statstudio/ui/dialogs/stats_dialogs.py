@@ -941,6 +941,37 @@ class MultivariateDialog(BaseDialog):
         self.discriminant_method_combo = self.add_combo("Discriminant method", ["LDA", "QDA"], default="LDA")
         self.cv_check = self.add_bool("Cross-validate discriminant model", True)
         self.second_columns = self.add_multi("Canonical Y variables", numeric, numeric[-min(2, len(numeric)):])
+        self.type_combo.currentTextChanged.connect(self._update_model_controls)
+        self._update_model_controls()
+
+    def _set_visible(self, widget, visible: bool) -> None:
+        self._form.setRowVisible(widget, visible)
+
+    def _update_model_controls(self, *_args) -> None:
+        kind = combo_value(self.type_combo) or "PCA"
+        visible = {
+            "PCA": {"columns", "components_spin", "standardize_check"},
+            "K-Means": {"columns", "clusters_spin", "standardize_check"},
+            "Hierarchical Clustering": {"columns", "clusters_spin", "linkage_combo"},
+            "Discriminant Analysis": {"columns", "class_combo", "discriminant_method_combo", "cv_check"},
+            "Factor Analysis": {"columns", "factors_spin"},
+            "MANOVA": {"columns", "class_combo"},
+            "Canonical Correlation": {"columns", "second_columns"},
+        }.get(kind, set())
+        widgets = {
+            "columns": self.columns,
+            "class_combo": self.class_combo,
+            "components_spin": self.components_spin,
+            "factors_spin": self.factors_spin,
+            "clusters_spin": self.clusters_spin,
+            "linkage_combo": self.linkage_combo,
+            "standardize_check": self.standardize_check,
+            "discriminant_method_combo": self.discriminant_method_combo,
+            "cv_check": self.cv_check,
+            "second_columns": self.second_columns,
+        }
+        for name, widget in widgets.items():
+            self._set_visible(widget, name in visible)
 
     def apply_kind(self, kind: str) -> None:
         label = {
@@ -995,6 +1026,7 @@ class MultivariateDialog(BaseDialog):
             y_columns = list(params.get("y_columns") or [])
             self._set_checked(self.columns, x_columns + y_columns)
             self._set_checked(self.second_columns, y_columns)
+        self._update_model_controls()
 
     def _request(self):
         return {
@@ -1053,6 +1085,56 @@ class MultivariateDialog(BaseDialog):
 
     def compute(self) -> AnalysisResult:
         return self.finish(self._run_request(self._request()))
+
+
+class _FixedMultivariateDialog(MultivariateDialog):
+    MODEL = ""
+    TITLE = ""
+
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, parent)
+        self.setWindowTitle(self.TITLE or self.MODEL)
+        self.type_combo.setCurrentText(self.MODEL)
+        self.type_combo.setEnabled(False)
+        self._set_visible(self.type_combo, False)
+
+    def apply_kind(self, kind: str) -> None:
+        return None
+
+
+class PCADialog(_FixedMultivariateDialog):
+    MODEL = "PCA"
+    TITLE = "Principal Component Analysis"
+
+
+class KMeansDialog(_FixedMultivariateDialog):
+    MODEL = "K-Means"
+    TITLE = "K-Means Clustering"
+
+
+class HierarchicalClusteringDialog(_FixedMultivariateDialog):
+    MODEL = "Hierarchical Clustering"
+    TITLE = "Hierarchical Clustering"
+
+
+class DiscriminantAnalysisDialog(_FixedMultivariateDialog):
+    MODEL = "Discriminant Analysis"
+    TITLE = "Discriminant Analysis"
+
+
+class FactorAnalysisDialog(_FixedMultivariateDialog):
+    MODEL = "Factor Analysis"
+    TITLE = "Factor Analysis"
+
+
+class MANOVADialog(_FixedMultivariateDialog):
+    MODEL = "MANOVA"
+    TITLE = "MANOVA"
+
+
+class CanonicalCorrelationDialog(_FixedMultivariateDialog):
+    MODEL = "Canonical Correlation"
+    TITLE = "Canonical Correlation"
 
 
 class TimeSeriesDialog(BaseDialog):
