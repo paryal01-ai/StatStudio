@@ -1,6 +1,6 @@
 # StatStudio Wiring + Bayesian Hierarchical Roadmap
 
-Baseline: `v0.1.3`. Priority: fix cross-program wiring drift first, then add
+Baseline: `v0.1.4`. Priority: fix cross-program wiring drift first, then add
 Bayesian hierarchical (multilevel) regression on top of a guarded registry.
 
 Scope decision: add a dedicated dialog under

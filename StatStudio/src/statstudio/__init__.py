@@ -3,7 +3,7 @@
 
 """StatStudio: a statistical analysis desktop environment."""
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 __author__ = "P Aryal"
 __license__ = "GPL-3.0-or-later"
 __copyright__ = "Copyright (C) 2026 P Aryal"
