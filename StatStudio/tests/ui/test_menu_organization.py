@@ -160,3 +160,65 @@ def test_help_topics_use_grouped_menu_paths():
         "Tables > Combine / Reshape > Split Table",
     ]:
         assert new in text
+
+
+def test_quality_menu_is_split_into_platform_submenus(app):
+    window = MainWindow(Project())
+    try:
+        analyze = _top_menu(window, "Analyze")
+        quality = _submenu(analyze, "Quality")
+        assert _labels(quality) == [
+            "SPC",
+            "Capability",
+            "Gage R&&R",
+            "Pareto Chart...",
+            "Variance Components...",
+            "Power and Sample Size...",
+        ]
+        assert _labels(_submenu(quality, "SPC")) == ["Control Charts..."]
+        assert _labels(_submenu(quality, "Capability")) == [
+            "Process Capability...",
+            "Process Screening...",
+        ]
+        assert _labels(_submenu(quality, "Gage R&&R")) == [
+            "Gage R&&R...",
+            "Attribute Agreement...",
+        ]
+
+        assert window.commands["analyze.quality"].path == (
+            "Analyze",
+            "Quality",
+            "SPC",
+            "Control Charts...",
+        )
+        assert window.commands["analyze.capability"].path == (
+            "Analyze",
+            "Quality",
+            "Capability",
+            "Process Capability...",
+        )
+        assert window.commands["analyze.gage-rr"].path == (
+            "Analyze",
+            "Quality",
+            "Gage R&R",
+            "Gage R&R...",
+        )
+        assert window.commands["analyze.attribute-agreement"].path == (
+            "Analyze",
+            "Quality",
+            "Gage R&R",
+            "Attribute Agreement...",
+        )
+        assert window.commands["analyze.pareto"].path == (
+            "Analyze",
+            "Quality",
+            "Pareto Chart...",
+        )
+        assert window.commands["analyze.process-screening"].path == (
+            "Analyze",
+            "Quality",
+            "Capability",
+            "Process Screening...",
+        )
+    finally:
+        window.close()

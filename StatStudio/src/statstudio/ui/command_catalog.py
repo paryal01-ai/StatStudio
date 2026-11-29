@@ -368,28 +368,56 @@ SPECS: tuple[HubCommandSpec, ...] = (
     ),
     HubCommandSpec(
         "analyze.quality",
-        ("Analyze", "Quality & SPC", "Quality / SPC..."),
+        ("Analyze", "Quality", "SPC", "Control Charts..."),
         "Quality",
-        "Create control charts, capability studies, Gage R&R, and Pareto charts.",
-        ("quality", "spc", "control chart", "cpk", "gage r&r", "pareto"),
+        "Create individuals, subgrouped, attribute, CUSUM, EWMA, and Laney control charts.",
+        ("quality", "spc", "control chart", "xbar", "cusum", "ewma", "laney"),
     ),
     HubCommandSpec(
-        "analyze.variance-components",
-        ("Analyze", "Quality & SPC", "Variance Components..."),
+        "analyze.capability",
+        ("Analyze", "Quality", "Capability", "Process Capability..."),
         "Quality",
-        "Estimate variance components for crossed or nested random factors.",
-        ("variance components", "variance", "random effects", "nested", "crossed", "ems"),
+        "Calculate capability indices and inspect a process-capability report.",
+        ("capability", "process capability", "cp", "cpk", "pp", "ppk", "sigma level"),
     ),
     HubCommandSpec(
         "analyze.process-screening",
-        ("Analyze", "Quality & SPC", "Process Screening..."),
+        ("Analyze", "Quality", "Capability", "Process Screening..."),
         "Quality",
         "Screen many process columns for stability and capability.",
         ("process screening", "stability", "capability", "spc"),
     ),
     HubCommandSpec(
+        "analyze.gage-rr",
+        ("Analyze", "Quality", "Gage R&R", "Gage R&R..."),
+        "Quality",
+        "Run crossed, nested, or expanded Gage R&R measurement-system studies.",
+        ("gage r&r", "gage rr", "gauge r&r", "measurement system", "repeatability", "reproducibility", "ndc"),
+    ),
+    HubCommandSpec(
+        "analyze.attribute-agreement",
+        ("Analyze", "Quality", "Gage R&R", "Attribute Agreement..."),
+        "Quality",
+        "Evaluate attribute agreement and appraiser consistency.",
+        ("attribute agreement", "agreement", "kappa", "appraiser", "rating"),
+    ),
+    HubCommandSpec(
+        "analyze.pareto",
+        ("Analyze", "Quality", "Pareto Chart..."),
+        "Quality",
+        "Rank categories with a Pareto table and chart.",
+        ("pareto", "pareto chart", "categories", "ranking"),
+    ),
+    HubCommandSpec(
+        "analyze.variance-components",
+        ("Analyze", "Quality", "Variance Components..."),
+        "Quality",
+        "Estimate variance components for crossed or nested random factors.",
+        ("variance components", "variance", "random effects", "nested", "crossed", "ems"),
+    ),
+    HubCommandSpec(
         "analyze.power",
-        ("Analyze", "Quality & SPC", "Power and Sample Size..."),
+        ("Analyze", "Quality", "Power and Sample Size..."),
         "Quality",
         "Plan studies with power, sample size, and effect-size calculations.",
         ("power", "sample size", "effect size"),
@@ -519,7 +547,7 @@ def _category_for(path: tuple[str, ...]) -> str:
             return "Data"
         if section in {"Compare Means", "Contingency"}:
             return "Compare"
-        if section in {"Quality & SPC"}:
+        if section in {"Quality"}:
             return "Quality"
         return "Model"
     if top in {"File", "Tables"}:

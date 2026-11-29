@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QSizePolicy
 from statstudio.core.project import Project
 from statstudio.core.table import DataTable
 from statstudio.plots.registry import build_figure
+from statstudio.stats import quality
 from statstudio.stats.results import AnalysisResult, PlotSpec
 from statstudio.ui.dialogs.plot_dialog import PlotDialog, PlotEditDialog
 from statstudio.ui.main_window import MainWindow
@@ -282,6 +283,26 @@ def test_brush_uses_pixels_and_survives_rebuild(app):
         assert new.get_active()
     finally:
         view.deleteLater()
+
+
+def test_control_chart_keeps_paired_range_plot_visible(app):
+    frame = pd.DataFrame(
+        {
+            "Subgroup": [f"S{i // 3}" for i in range(12)],
+            "Measure": [10, 11, 9, 10, 12, 10, 9, 10, 11, 11, 13, 10],
+        }
+    )
+    table = DataTable(frame, "SPC")
+    result = quality.spc_chart(frame, "Measure", "xbar_r", subgroup="Subgroup")
+    result.source_table = table.name
+    window = MainWindow(Project())
+    try:
+        window._add_table(table)
+        view = window.show_result(result)
+        assert [plot.title for plot in view.result.plots] == ["X-bar Chart (XBAR_R)", "Range Chart"]
+        assert view.result.deferred_plots == []
+    finally:
+        window.close()
 
 
 def test_defer_extra_plots_keeps_preferred_primary():

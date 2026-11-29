@@ -593,10 +593,18 @@ class MainWindow(QMainWindow):
         self._add_action(reliability_menu, "Reliability / Weibull...", lambda: self._open_stats(ReliabilityDialog))
         self._add_action(reliability_menu, "Zero-Failure Reliability...", lambda: self._open_stats(ZeroFailureReliabilityDialog))
 
-        quality_menu = analyze_menu.addMenu("Quality && SPC")
-        self._add_action(quality_menu, "Quality / SPC...", lambda: self._open_stats(QualityDialog))
+        quality_menu = analyze_menu.addMenu("Quality")
+        spc_menu = quality_menu.addMenu("SPC")
+        self._add_action(spc_menu, "Control Charts...", lambda: self._open_quality("control_chart"))
+        capability_menu = quality_menu.addMenu("Capability")
+        self._add_action(capability_menu, "Process Capability...", lambda: self._open_quality("capability"))
+        self._add_action(capability_menu, "Process Screening...", lambda: self._open_stats(ProcessScreeningDialog))
+        gage_menu = quality_menu.addMenu("Gage R&&R")
+        self._add_action(gage_menu, "Gage R&&R...", lambda: self._open_quality("gage_rr"))
+        self._add_action(gage_menu, "Attribute Agreement...", lambda: self._open_quality("attribute_agreement"))
+        quality_menu.addSeparator()
+        self._add_action(quality_menu, "Pareto Chart...", lambda: self._open_quality("pareto"))
         self._add_action(quality_menu, "Variance Components...", lambda: self._open_stats(VarianceComponentsDialog))
-        self._add_action(quality_menu, "Process Screening...", lambda: self._open_stats(ProcessScreeningDialog))
         self._add_action(quality_menu, "Power and Sample Size...", lambda: self._open_stats(PowerDialog))
 
         doe_menu = menu_bar.addMenu("&DOE")
@@ -3066,6 +3074,12 @@ class MainWindow(QMainWindow):
             return
         self._open_stats_for(table, dialog_class)
 
+    def _open_quality(self, kind: str) -> None:
+        table = self._require_table()
+        if table is None:
+            return
+        self._open_stats_for(table, QualityDialog, kind=kind)
+
     def _open_prediction_profiler(self) -> None:
         table = self._require_table()
         if table is None:
@@ -3133,6 +3147,8 @@ class MainWindow(QMainWindow):
         }.get(analysis_type, [])
 
     def _profiler_keep_kinds(self, analysis_type: str) -> list[str]:
+        if analysis_type == "control_chart":
+            return ["control_chart"]
         if analysis_type in {
             "linear_regression",
             "logistic_regression",

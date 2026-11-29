@@ -1445,7 +1445,7 @@ class QualityDialog(BaseDialog):
         return "quality-spc"
 
     def __init__(self, table: DataTable, parent=None) -> None:
-        super().__init__(table, "Quality / SPC", parent)
+        super().__init__(table, "Quality", parent)
         self.type_combo = self.add_combo(
             "Analysis",
             [

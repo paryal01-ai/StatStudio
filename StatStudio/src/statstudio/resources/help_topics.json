@@ -174,7 +174,7 @@
         "For two categorical variables, use Analyze > Contingency > Contingency Analysis or Chi-Square Test.",
         "For a continuous outcome and one or more predictors, use Linear Regression; use Logistic Regression for a binary outcome.",
         "For time-to-event data with censoring, use Analyze > Survival & Reliability > Survival.",
-        "For process monitoring or specification conformance, use Analyze > Quality & SPC > Quality / SPC.",
+        "For process monitoring, use Analyze > Quality > SPC > Control Charts. For specification conformance, use Analyze > Quality > Capability > Process Capability.",
         "For planned changes to process factors, use DOE > Custom Design or a named factorial/response-surface design."
       ],
       "field_notes": [
@@ -467,7 +467,7 @@
       "title": "Monitor a process and check capability",
       "category": "Quick Start",
       "summary": "Build an individuals control chart and a process-capability report for a measured column.",
-      "menu_path": "Analyze > Quality & SPC > Quality / SPC",
+      "menu_path": "Analyze > Quality > SPC > Control Charts",
       "aliases": [
         "spc tutorial",
         "control chart example",
@@ -483,11 +483,11 @@
       ],
       "steps": [
         "Open File > Open Sample Data > Manufacturing.",
-        "Choose Analyze > Quality & SPC > Quality / SPC....",
+        "Choose Analyze > Quality > SPC > Control Charts.",
         "Set Analysis to Individuals / Moving Range and Measurement to Strength.",
         "Keep Within sigma method at Moving range and Nelson rules to apply at 8.",
         "Click OK and inspect the Individuals and Moving Range charts for out-of-control points.",
-        "Return to Quality / SPC, set Analysis to Process Capability, and keep Measurement at Strength.",
+        "Return to Analyze > Quality > Capability > Process Capability, keep Measurement at Strength, and enter the specification limits.",
         "Open Capability / Advanced, enter the LSL and USL from the requirement, leave the distribution at Normal, and click OK.",
         "Review Cp, Cpk, Pp, Ppk, PPM, Sigma Level, the capability histogram, and the six-pack."
       ],
@@ -7930,10 +7930,10 @@
       "title": "Quality and SPC",
       "category": "Analyze",
       "summary": "Create control charts, capability analyses, Pareto charts, and related process-quality summaries.",
-      "menu_path": "Analyze > Quality and SPC > Quality / SPC",
+      "menu_path": "Analyze > Quality > SPC > Control Charts",
       "steps": [
         "Select the data table.",
-        "Choose Analyze > Quality & SPC > Quality / SPC.",
+        "Choose Analyze > Quality > SPC > Control Charts.",
         "Choose Analysis: Individuals / Moving Range (default), X-bar / R Chart, X-bar / S Chart, an attribute chart, CUSUM, EWMA, Laney P' or Laney U', Process Capability, or Pareto Chart.",
         "Set Measurement to the numeric column being monitored.",
         "Set Subgroup (X-bar/R/S) when using subgrouped charts; leave it unset for individuals.",
@@ -8065,7 +8065,7 @@
         }
       ],
       "next_steps": [
-        "Run Analyze > Quality & SPC > Process Screening to compare several measurements.",
+        "Run Analyze > Quality > Capability > Process Screening to compare several measurements.",
         "Use Gage R&R to check whether measurement variation is acceptable.",
         "Open Analyze > Summary and Distributions > Distribution > Distribution Fit to check distributional assumptions.",
         "Save the report or export the Capability Indices and control-chart data."
@@ -8077,10 +8077,10 @@
       "title": "Variance components analysis",
       "category": "Analyze",
       "summary": "Estimate variance components for one to three random factors in a balanced crossed or nested design using ANOVA expected mean squares.",
-      "menu_path": "Analyze > Quality and SPC > Variance Components",
+      "menu_path": "Analyze > Quality > Variance Components",
       "steps": [
         "Select the data table that contains the response and the random factors.",
-        "Choose Analyze > Quality & SPC > Variance Components.",
+        "Choose Analyze > Quality > Variance Components.",
         "Set Response (numeric) to the measurement or outcome to decompose.",
         "Set Random factor 1, and optionally Random factor 2 and Random factor 3; for nested designs the factors are entered from outermost to innermost.",
         "Choose Design: Crossed when every factor level can occur with every other level, or Nested when each lower-level factor belongs to exactly one higher-level factor.",
@@ -8209,17 +8209,17 @@
         "Use a mixed model for unbalanced data or when fixed effects must be included.",
         "Save the report or export the ANOVA and Variance Components tables."
       ],
-      "example": "Open File > Open Sample Data > Gage R&R, choose Analyze > Quality & SPC > Variance Components, set Response to Measurement, Random factor 1 to Part, and Random factor 2 to Operator with Design at Crossed. The report partitions measurement variation into Part, Operator, their interaction, and error so you can see which source dominates."
+      "example": "Open File > Open Sample Data > Gage R&R, choose Analyze > Quality > Variance Components, set Response to Measurement, Random factor 1 to Part, and Random factor 2 to Operator with Design at Crossed. The report partitions measurement variation into Part, Operator, their interaction, and error so you can see which source dominates."
     },
     {
       "id": "measurement-systems",
       "title": "Gage R&R and attribute agreement",
       "category": "Analyze",
       "summary": "Evaluate measurement-system variation with crossed, nested, or expanded Gage R&R studies and appraiser agreement analysis.",
-      "menu_path": "Analyze > Quality and SPC > Quality / SPC > Gage R&R or Attribute Agreement",
+      "menu_path": "Analyze > Quality > Gage R&R > Gage R&R or Attribute Agreement",
       "steps": [
         "Select the data table.",
-        "Choose Analyze > Quality & SPC > Quality / SPC.",
+        "Choose Analyze > Quality > Gage R&R > Gage R&R or Attribute Agreement.",
         "Open the Gage / Agreement tab.",
         "For Gage R&R, set Measurement to the numeric result, Gage R&R: Part to the part identifier, and Gage R&R: Operator to the appraiser.",
         "Choose Gage R&R design: Crossed (default), Nested, or Expanded; for Expanded also set Gage R&R: Batch (expanded).",
@@ -8344,20 +8344,20 @@
       "next_steps": [
         "Investigate whether repeatability or reproducibility is the larger variance component.",
         "Improve the measurement procedure or operator training and re-run the study.",
-        "Use Quality / SPC > Process Capability after confirming the measurement system is adequate.",
+        "Use Analyze > Quality > Capability > Process Capability after confirming the measurement system is adequate.",
         "Save the report or export the Variance Components table."
       ],
-      "example": "Open File > Open Sample Data > Gage R&R, choose Quality / SPC, set Measurement to Measurement, Gage R&R: Part to Part, and Gage R&R: Operator to Operator, with Gage R&R design at Crossed. The summary reports %Study Var and ndc so you can judge whether the gauge is adequate."
+      "example": "Open File > Open Sample Data > Gage R&R, choose Analyze > Quality > Gage R&R > Gage R&R, set Measurement to Measurement, Gage R&R: Part to Part, and Gage R&R: Operator to Operator, with Gage R&R design at Crossed. The summary reports %Study Var and ndc so you can judge whether the gauge is adequate."
     },
     {
       "id": "process-screening",
       "title": "Process screening",
       "category": "Analyze",
       "summary": "Screen many measurement columns for stability and capability using common specification limits.",
-      "menu_path": "Analyze > Quality and SPC > Process Screening",
+      "menu_path": "Analyze > Quality > Capability > Process Screening",
       "steps": [
         "Select the data table.",
-        "Choose Analyze > Quality & SPC > Process Screening.",
+        "Choose Analyze > Quality > Capability > Process Screening.",
         "Check the Measurements columns to screen; the first six numeric columns are selected by default.",
         "Optionally enter Common LSL (optional) and Common USL (optional) to apply the same specification limits to every selected column.",
         "Leave the specification limits blank when you want only the stability and descriptive screen.",
@@ -8440,11 +8440,11 @@
         },
         {
           "problem": "A process is flagged unstable but has a high Cpk.",
-          "fix": "Investigate out-of-control signals with Quality / SPC control charts; capability should not be trusted for an unstable process."
+          "fix": "Investigate out-of-control signals with Analyze > Quality > SPC > Control Charts; capability should not be trusted for an unstable process."
         }
       ],
       "next_steps": [
-        "Open Quality / SPC > Process Capability for a detailed six-pack on a flagged column.",
+        "Open Analyze > Quality > Capability > Process Capability for a detailed six-pack on a flagged column.",
         "Use Distribution Fit to check the distributional assumption behind capability.",
         "Confirm the measurement system with Gage R&R before acting on capability results.",
         "Save the report or export the Process Screening table."
@@ -8456,10 +8456,10 @@
       "title": "Power and sample size",
       "category": "Analyze",
       "summary": "Calculate power, required sample size, or detectable effect for common study designs.",
-      "menu_path": "Analyze > Quality and SPC > Power and Sample Size",
+      "menu_path": "Analyze > Quality > Power and Sample Size",
       "steps": [
         "Select any table to open the analysis dialog.",
-        "Choose Analyze > Quality & SPC > Power and Sample Size.",
+        "Choose Analyze > Quality > Power and Sample Size.",
         "Choose Calculation: Sample size: t test (default), Power: t test, Sample size: paired t, Sample size: proportions, Sample size: ANOVA, Sample size: equivalence, Sample size: variance, or Power curve: t test.",
         "Enter Effect size (0.5 default), Alpha (0.05), Power (0.8), and Allocation ratio (1.0).",
         "For Power: t test, enter N per group (power) (30 default).",
@@ -13695,7 +13695,7 @@
         "graph-builder",
         "custom-doe"
       ],
-      "example": "Press Ctrl+Shift+A, type control chart, select Quality / SPC, and click Open Command to launch the quality workflow."
+      "example": "Press Ctrl+Shift+A, type control chart, select Control Charts, and click Open Command to launch the SPC workflow."
     },
     {
       "id": "appearance-toolbars",

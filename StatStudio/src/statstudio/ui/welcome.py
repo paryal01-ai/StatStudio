@@ -25,7 +25,7 @@ _QUICK_ACTIONS = (
     ("analyze.ttest", "analyze", "Compare Groups", "t tests, ANOVA, and nonparametric comparisons."),
     ("analyze.regression", "graph", "Fit a Model", "Simple or multiple regression models."),
     ("graph.builder", "graph", "Build a Graph", "Create linked, interactive graphs."),
-    ("analyze.quality", "quality", "Quality / SPC", "Control charts, capability, and Gage R&R."),
+    ("analyze.quality", "quality", "Control Charts", "Monitor processes with SPC control charts."),
     ("doe.custom", "doe", "Design DOE", "Create a custom or factorial experiment."),
 )
 
