@@ -514,6 +514,47 @@ def test_edit_dialog_manages_y1_series_and_label_sizes(app):
         dialog.deleteLater()
 
 
+def test_edit_dialog_manages_tick_sizes_and_rotation(app):
+    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 3.0, 4.0]})
+    dialog = PlotEditDialog(
+        PlotSpec("scatter", {"x": "x", "y": "y", "x_tick_rotation": 45}, data=frame)
+    )
+    try:
+        assert dialog.x_tick_rotation_spin.isEnabled()
+        assert dialog.x_tick_rotation_spin.value() == 45
+        dialog.x_tick_size_spin.setValue(13)
+        dialog.y_tick_size_spin.setValue(11)
+        dialog.x_tick_rotation_spin.setValue(-30)
+        dialog.accept()
+        params = dialog.result[1]
+        assert params["x_tick_size"] == 13
+        assert params["y_tick_size"] == 11
+        assert params["x_tick_rotation"] == -30
+    finally:
+        dialog.deleteLater()
+
+    automatic = PlotEditDialog(PlotSpec("scatter", {"x": "x", "y": "y"}, data=frame))
+    try:
+        assert automatic.x_tick_rotation_auto.isChecked()
+        assert not automatic.x_tick_rotation_spin.isEnabled()
+        automatic.x_tick_rotation_auto.setChecked(False)
+        automatic.x_tick_rotation_spin.setValue(0)
+        automatic.accept()
+        assert automatic.result[1]["x_tick_rotation"] == 0
+    finally:
+        automatic.deleteLater()
+
+    restored = PlotEditDialog(
+        PlotSpec("scatter", {"x": "x", "y": "y", "x_tick_rotation": 30}, data=frame)
+    )
+    try:
+        restored.x_tick_rotation_auto.setChecked(True)
+        restored.accept()
+        assert "x_tick_rotation" not in restored.result[1]
+    finally:
+        restored.deleteLater()
+
+
 def test_scatter_line_overlay_keeps_brush_selector(app, sample_table):
     window = MainWindow(Project())
     try:

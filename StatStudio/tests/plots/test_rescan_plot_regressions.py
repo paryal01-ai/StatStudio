@@ -203,6 +203,40 @@ def test_axis_title_sizes_apply_to_primary_and_secondary():
     assert figure.axes[1].yaxis.label.get_fontsize() == 15
 
 
+def test_tick_label_sizes_and_rotation_apply_to_all_axes():
+    frame = pd.DataFrame({"x": np.arange(4), "y": np.arange(4), "y2": np.arange(4) * 2})
+    figure = build_figure(
+        PlotSpec(
+            "scatter",
+            {
+                "x": "x",
+                "y": "y",
+                "y2": "y2",
+                "x_tick_size": 13,
+                "y_tick_size": 11,
+                "x_tick_rotation": 90,
+            },
+            data=frame,
+        )
+    )
+    for label in figure.axes[0].get_xticklabels():
+        assert label.get_fontsize() == 13
+        assert label.get_rotation() == 90
+        assert label.get_horizontalalignment() == "center"
+    for axis in figure.axes:
+        assert all(label.get_fontsize() == 11 for label in axis.get_yticklabels())
+
+
+def test_explicit_zero_tick_rotation_overrides_plot_default():
+    frame = pd.DataFrame({"y": np.arange(6), "group": ["a", "b"] * 3})
+    default = build_figure(PlotSpec("box", {"column": "y", "group": "group"}, data=frame))
+    assert all(label.get_rotation() == 45 for label in default.axes[0].get_xticklabels())
+    override = build_figure(
+        PlotSpec("box", {"column": "y", "group": "group", "x_tick_rotation": 0}, data=frame)
+    )
+    assert all(label.get_rotation() == 0 for label in override.axes[0].get_xticklabels())
+
+
 def test_bar_with_error_column_and_outside_legend_renders():
     frame = _frame()
     figure = build_figure(

@@ -7943,7 +7943,7 @@
         "Set Subgroup (X-bar/R/S) when using subgrouped charts; X-bar charts use this column as the x-axis and title.",
         "Set X-axis columns to the column or columns that identify the observations, such as run date and run number. The first selected column is the outer level when several are chosen.",
         "For attribute charts, enter Sample size (attribute charts) or choose a Sample-size column (variable N).",
-        "Set Nelson rules to apply (8 default); optional LSL and USL add reference lines to measurement-scale SPC charts.",
+        "Set Nelson rules to apply (8 default); optional LSL and USL add labeled, color-coded reference lines to measurement-scale SPC charts.",
         "For Process Capability, enter LSL (optional), USL (optional), Target (optional), choose the within sigma method, distribution (Normal or Box-Cox), and confidence (%).",
         "Click OK and review the control chart data and limits, capability indices and plots, or Pareto table and chart.",
         "Use print(result.summary) or sdk.show(result) to display the result in the console or as a report."
@@ -10211,6 +10211,10 @@
         {
           "field": "Bins, Distribution fit, Variability error bars",
           "guidance": "Bins live in the plot heading and Edit Plot, where 0 means automatic. Distribution fit and Variability error bars are in Edit Plot; distribution options are None, Normal, Lognormal, Weibull, Gamma, Exponential, Beta, and Uniform, and variability options are Standard deviation, Standard error, 95% CI, Range, and None."
+        },
+        {
+          "field": "X value size, Y value size, and X value rotation",
+          "guidance": "In Edit Plot for any graph. Value sizes change the tick-label font for the x and y axes; 0 keeps automatic sizing. X value rotation accepts Auto or an angle from -90 to 90 degrees and overrides the plot's default tick rotation."
         }
       ],
       "expected": [

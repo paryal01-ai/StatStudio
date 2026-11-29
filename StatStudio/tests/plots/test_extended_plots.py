@@ -113,8 +113,28 @@ def test_control_chart_nests_x_columns_and_draws_spec_limits():
         "2026-01-02 / 2",
     ]
     assert axis.get_xlabel() == "Run Date / Run"
-    labels = {line.get_label() for line in axis.get_lines()}
-    assert {"LSL", "USL"} <= labels
+    limits = sorted(
+        (line for line in axis.get_lines() if line.get_color() == "#2563eb"),
+        key=lambda line: line.get_ydata()[0],
+    )
+    assert len(limits) == 2
+    lsl_line, usl_line = limits
+    assert list(lsl_line.get_ydata()) == [0.5, 0.5]
+    assert list(usl_line.get_ydata()) == [4.5, 4.5]
+    assert lsl_line.get_ydata()[0] < usl_line.get_ydata()[0]
+    assert lsl_line.get_color() == "#2563eb"
+    assert usl_line.get_color() == "#2563eb"
+    assert lsl_line.get_linestyle() == "-"
+    assert usl_line.get_linestyle() == "-"
+    annotations = {text.get_text() for text in axis.texts}
+    assert {"LSL 0.5", "USL 4.5"} <= annotations
+    assert axis.get_legend() is None
+    ucl_line = next(line for line in axis.get_lines() if list(line.get_ydata()) == [5.0, 5.0])
+    lcl_line = next(line for line in axis.get_lines() if list(line.get_ydata()) == [0.0, 0.0])
+    assert ucl_line.get_color() == "#dc2626"
+    assert lcl_line.get_color() == "#dc2626"
+    assert ucl_line.get_linestyle() == "-"
+    assert lcl_line.get_linestyle() == "-"
 
 
 def test_control_chart_uses_a_single_x_column_for_positions():

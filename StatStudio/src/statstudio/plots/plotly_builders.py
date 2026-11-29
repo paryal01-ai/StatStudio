@@ -65,6 +65,14 @@ def _figure(spec: PlotSpec) -> go.Figure:
     return figure
 
 
+def _axis_size(value):
+    try:
+        size = float(value)
+    except (TypeError, ValueError):
+        return None
+    return size if size > 0 else None
+
+
 def _style_axes(figure: go.Figure, spec: PlotSpec) -> None:
     params = spec.params or {}
     x_label = params.get("x_label") or params.get("x") or params.get("column") or ""
@@ -85,6 +93,18 @@ def _style_axes(figure: go.Figure, spec: PlotSpec) -> None:
         figure.update_xaxes(title_font=dict(size=x_size))
     if y_size and y_size > 0:
         figure.update_yaxes(title_font=dict(size=y_size))
+    x_tick_size = _axis_size(params.get("x_tick_size"))
+    y_tick_size = _axis_size(params.get("y_tick_size"))
+    if x_tick_size is not None:
+        figure.update_xaxes(tickfont=dict(size=x_tick_size))
+    if y_tick_size is not None:
+        figure.update_yaxes(tickfont=dict(size=y_tick_size))
+    try:
+        rotation = float(params.get("x_tick_rotation"))
+    except (TypeError, ValueError):
+        rotation = None
+    if rotation is not None and -90.0 <= rotation <= 90.0:
+        figure.update_xaxes(tickangle=rotation)
     x_scale = params.get("x_scale") or ("log" if params.get("log_x") else None)
     y_scale = params.get("y_scale") or ("log" if params.get("log_y") else None)
     if x_scale in {"log", "linear"}:
@@ -139,6 +159,10 @@ def _style_scene_axes(figure: go.Figure, spec: PlotSpec) -> None:
         except Exception:
             continue
         scene[axis]["range"][0 if key.endswith("min") else 1] = float(value)
+    for key, axis in (("x_tick_size", "xaxis"), ("y_tick_size", "yaxis")):
+        size = _axis_size(params.get(key))
+        if size is not None:
+            scene.setdefault(axis, {})["tickfont"] = {"size": size}
     figure.update_layout(scene=scene)
 
 

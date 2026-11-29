@@ -805,6 +805,9 @@ class PlotEditDialog(IndependentDialog):
         "z_label",
         "x_label_size",
         "y_label_size",
+        "x_tick_size",
+        "y_tick_size",
+        "x_tick_rotation",
         "x_min",
         "x_max",
         "y_min",
@@ -901,6 +904,43 @@ class PlotEditDialog(IndependentDialog):
         self.y_label_size_spin.setRange(0, 40)
         self.y_label_size_spin.setSpecialValueText("Auto")
         self.y_label_size_spin.setValue(int(params.get("y_label_size", 0) or 0))
+        self.x_tick_size_spin = QSpinBox()
+        self.x_tick_size_spin.setRange(0, 40)
+        self.x_tick_size_spin.setSpecialValueText("Auto")
+        try:
+            x_tick_size = int(params.get("x_tick_size", 0) or 0)
+        except (TypeError, ValueError):
+            x_tick_size = 0
+        self.x_tick_size_spin.setValue(max(0, min(40, x_tick_size)))
+        self.y_tick_size_spin = QSpinBox()
+        self.y_tick_size_spin.setRange(0, 40)
+        self.y_tick_size_spin.setSpecialValueText("Auto")
+        try:
+            y_tick_size = int(params.get("y_tick_size", 0) or 0)
+        except (TypeError, ValueError):
+            y_tick_size = 0
+        self.y_tick_size_spin.setValue(max(0, min(40, y_tick_size)))
+        self.x_tick_rotation_spin = QSpinBox()
+        self.x_tick_rotation_spin.setRange(-90, 90)
+        self.x_tick_rotation_spin.setSuffix("\u00b0")
+        rotation_value = params.get("x_tick_rotation")
+        try:
+            rotation = int(round(float(rotation_value)))
+        except (TypeError, ValueError):
+            rotation = 0
+            rotation_value = None
+        self.x_tick_rotation_spin.setValue(max(-90, min(90, rotation)))
+        self.x_tick_rotation_auto = QCheckBox("Auto")
+        self.x_tick_rotation_auto.setChecked(rotation_value in (None, ""))
+        self.x_tick_rotation_spin.setEnabled(not self.x_tick_rotation_auto.isChecked())
+        self.x_tick_rotation_auto.toggled.connect(
+            lambda checked: self.x_tick_rotation_spin.setEnabled(not checked)
+        )
+        self.x_tick_rotation_row = QWidget()
+        rotation_layout = QHBoxLayout(self.x_tick_rotation_row)
+        rotation_layout.setContentsMargins(0, 0, 0, 0)
+        rotation_layout.addWidget(self.x_tick_rotation_spin, 1)
+        rotation_layout.addWidget(self.x_tick_rotation_auto)
         self.x_min_edit = QLineEdit("" if params.get("x_min") is None else str(params["x_min"]))
         self.x_max_edit = QLineEdit("" if params.get("x_max") is None else str(params["x_max"]))
         self.y_min_edit = QLineEdit("" if params.get("y_min") is None else str(params["y_min"]))
@@ -1039,6 +1079,9 @@ class PlotEditDialog(IndependentDialog):
             ("Z axis title", self.z_label_edit),
             ("X title size (0 = auto)", self.x_label_size_spin),
             ("Y title size (0 = auto)", self.y_label_size_spin),
+            ("X value size (0 = auto)", self.x_tick_size_spin),
+            ("Y value size (0 = auto)", self.y_tick_size_spin),
+            ("X value rotation", self.x_tick_rotation_row),
             ("X minimum (blank = auto)", self.x_min_edit),
             ("X maximum (blank = auto)", self.x_max_edit),
             ("Y minimum (blank = auto)", self.y_min_edit),
@@ -1158,6 +1201,10 @@ class PlotEditDialog(IndependentDialog):
             edit.clear()
         self.x_label_size_spin.setValue(0)
         self.y_label_size_spin.setValue(0)
+        self.x_tick_size_spin.setValue(0)
+        self.y_tick_size_spin.setValue(0)
+        self.x_tick_rotation_spin.setValue(0)
+        self.x_tick_rotation_auto.setChecked(True)
         self.x_scale_combo.setCurrentText("Auto")
         self.y_scale_combo.setCurrentText("Auto")
         self.legend_combo.setCurrentText("Best")
@@ -1214,6 +1261,12 @@ class PlotEditDialog(IndependentDialog):
             params["x_label_size"] = self.x_label_size_spin.value()
         if self.y_label_size_spin.value() > 0:
             params["y_label_size"] = self.y_label_size_spin.value()
+        if self.x_tick_size_spin.value() > 0:
+            params["x_tick_size"] = self.x_tick_size_spin.value()
+        if self.y_tick_size_spin.value() > 0:
+            params["y_tick_size"] = self.y_tick_size_spin.value()
+        if not self.x_tick_rotation_auto.isChecked():
+            params["x_tick_rotation"] = self.x_tick_rotation_spin.value()
         for key, edit in (
             ("x_min", self.x_min_edit),
             ("x_max", self.x_max_edit),

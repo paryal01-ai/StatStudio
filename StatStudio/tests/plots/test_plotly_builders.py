@@ -208,3 +208,28 @@ def test_plotly_series_styles_and_axis_title_sizes(sample_frame):
     assert secondary.marker.size == 8
     assert figure.layout.xaxis.title.font.size == 18
     assert figure.layout.yaxis.title.font.size == 16
+
+
+def test_plotly_tick_sizes_and_rotation(sample_frame):
+    figure = build_plotly_figure(
+        PlotSpec(
+            "scatter",
+            {"x": "x", "y": "y", "x_tick_size": 12, "y_tick_size": 10, "x_tick_rotation": 90},
+            data=sample_frame,
+        )
+    )
+    assert figure.layout.xaxis.tickfont.size == 12
+    assert figure.layout.yaxis.tickfont.size == 10
+    assert figure.layout.xaxis.tickangle == 90
+
+
+def test_plotly_3d_tick_sizes(sample_frame):
+    figure = build_plotly_figure(
+        PlotSpec(
+            "scatter3d",
+            {"x": "x", "y": "y", "z": "z", "x_tick_size": 12, "y_tick_size": 10},
+            data=sample_frame,
+        )
+    )
+    assert figure.layout.scene.xaxis.tickfont.size == 12
+    assert figure.layout.scene.yaxis.tickfont.size == 10

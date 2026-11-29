@@ -667,20 +667,35 @@ def control_chart(spec: PlotSpec):
     variable = center_series.nunique(dropna=True) > 1 or ucl_series.nunique(dropna=True) > 1
     if variable:
         ax.step(positions, center_series, where="mid", color="#2e7d32", linewidth=1.3)
-        ax.step(positions, ucl_series, where="mid", color=color(1), linestyle="--", linewidth=1.3)
-        ax.step(positions, lcl_series, where="mid", color=color(1), linestyle="--", linewidth=1.3)
+        ax.step(positions, ucl_series, where="mid", color="#dc2626", linestyle="-", linewidth=1.3)
+        ax.step(positions, lcl_series, where="mid", color="#dc2626", linestyle="-", linewidth=1.3)
     else:
         if np.isfinite(center):
             ax.axhline(center, color="#2e7d32", linewidth=1.3)
         if np.isfinite(ucl):
-            ax.axhline(ucl, color=color(1), linestyle="--", linewidth=1.3)
+            ax.axhline(ucl, color="#dc2626", linestyle="-", linewidth=1.3)
         if np.isfinite(lcl):
-            ax.axhline(lcl, color=color(1), linestyle="--", linewidth=1.3)
+            ax.axhline(lcl, color="#dc2626", linestyle="-", linewidth=1.3)
     legend_needed = False
-    for label, value in (("LSL", _finite_limit(spec.params.get("lsl"))), ("USL", _finite_limit(spec.params.get("usl")))):
-        if value is not None:
-            ax.axhline(value, color="#b45309", linestyle=":", linewidth=1.4, label=label)
-            legend_needed = True
+    for label, value in (
+        ("LSL", _finite_limit(spec.params.get("lsl"))),
+        ("USL", _finite_limit(spec.params.get("usl"))),
+    ):
+        if value is None:
+            continue
+        ax.axhline(value, color="#2563eb", linestyle="-", linewidth=1.4)
+        ax.annotate(
+            f"{label} {value:g}",
+            xy=(1.0, value),
+            xycoords=("axes fraction", "data"),
+            xytext=(-3, -4 if label == "LSL" else 4),
+            textcoords="offset points",
+            ha="right",
+            va="top" if label == "LSL" else "bottom",
+            fontsize=8,
+            color="#2563eb",
+            bbox={"boxstyle": "round,pad=0.15", "facecolor": "white", "edgecolor": "none", "alpha": 0.85},
+        )
     if "Phase" in data.columns:
         phases = data["Phase"].astype(str).to_numpy()
         for index in range(1, len(phases)):

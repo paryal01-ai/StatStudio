@@ -139,6 +139,43 @@ def _label_size(value):
     return size if size > 0 else None
 
 
+def _tick_rotation(value):
+    try:
+        rotation = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not (-90.0 <= rotation <= 90.0):
+        return None
+    return rotation
+
+
+def _apply_tick_formatting(figure: Figure, spec: PlotSpec) -> None:
+    params = spec.params
+    x_size = _label_size(params.get("x_tick_size"))
+    y_size = _label_size(params.get("y_tick_size"))
+    rotation = _tick_rotation(params.get("x_tick_rotation"))
+    for axis in figure.axes:
+        try:
+            if axis.get_label() == "<colorbar>":
+                continue
+        except Exception:
+            pass
+        if x_size is not None:
+            axis.tick_params(axis="x", labelsize=x_size)
+        if y_size is not None:
+            axis.tick_params(axis="y", labelsize=y_size)
+        if rotation is None or getattr(axis, "name", "") == "3d":
+            continue
+        for label in axis.get_xticklabels():
+            label.set_rotation(rotation)
+            if abs(rotation) >= 89.0 or rotation == 0:
+                label.set_horizontalalignment("center")
+            elif rotation > 0:
+                label.set_horizontalalignment("right")
+            else:
+                label.set_horizontalalignment("left")
+
+
 def _apply_labels_and_legend(figure: Figure, spec: PlotSpec) -> None:
     params = spec.params
     x_label = params.get("x_label")
@@ -242,6 +279,7 @@ def build_figure(spec: PlotSpec) -> Figure:
     apply_axis_scales(figure, spec)
     apply_data_limits(figure, spec)
     apply_axis_limits(figure, spec)
+    _apply_tick_formatting(figure, spec)
     return figure
 
 
