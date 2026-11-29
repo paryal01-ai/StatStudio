@@ -115,6 +115,7 @@ ANALYSIS_SPECS: dict[str, AnalysisSpec] = {
     "response_simulation": AnalysisSpec("simulator", "simulate_response", data="table"),
     "mixture_analysis": AnalysisSpec("optimal_doe", "analyze_mixture", data="table"),
     "bayesian_linear_regression": AnalysisSpec("bayesian", "bayesian_linear_regression"),
+    "bayesian_hierarchical_regression": AnalysisSpec("bayesian", "bayesian_hierarchical_regression"),
     "bayesian_logistic_regression": AnalysisSpec("bayesian", "bayesian_logistic_regression"),
     "bayesian_two_sample": AnalysisSpec("bayesian", "bayesian_two_sample"),
     "bayesian_anova": AnalysisSpec("bayesian", "bayesian_oneway_anova"),

@@ -486,3 +486,80 @@ class BayesianANOVADialog(_BayesianDialog):
                 **sampling,
             )
         )
+
+
+class BayesianHierarchicalRegressionDialog(_BayesianDialog):
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, "Bayesian Hierarchical Regression", parent)
+        self.add_label(
+            "Requires the optional PyMC and ArviZ backend. Group effects are partially pooled around the "
+            "overall intercept; each group needs at least two complete observations."
+        )
+        numeric = numeric_columns(table)
+        groups = low_cardinality_columns(table)
+        self.response_combo = self.add_combo("Response", numeric, default=numeric[-1] if numeric else None)
+        default = numeric[: min(3, max(0, len(numeric) - 1))]
+        self.predictors = self.add_multi("Predictors", numeric, default or numeric[: min(3, len(numeric))])
+        self.group_combo = self.add_combo("Group", groups, default=groups[0] if groups else None)
+        self.group_combo.setToolTip("Grouping column for random intercepts (and optional random slopes).")
+        self.random_slope = self.add_bool("Random slopes for predictors", False)
+        self.random_slope.setToolTip("Let each group have its own predictor slopes, partially pooled around the overall effect.")
+        self.add_page("Priors")
+        self.prior_scale = self.add_float("Coefficient prior SD", 2.5, 0.001, 1000.0, 3)
+        self.group_prior_scale = self.add_float("Group prior scale", 1.0, 0.001, 1000.0, 3)
+        self.sigma_prior = self.add_float("Residual sigma prior", 1.0, 0.001, 1000.0, 3)
+        self._sampling_page()
+
+    def _request(self):
+        response = combo_value(self.response_combo) or ""
+        group = combo_value(self.group_combo) or ""
+        if not group:
+            raise ValueError("Choose a grouping column.")
+        if group == response:
+            raise ValueError("The grouping column must be different from the response.")
+        predictors = [
+            name for name in self.predictors.checked_items() if name not in {response, group}
+        ]
+        if not predictors:
+            raise ValueError("Choose at least one predictor.")
+        return (
+            self.df,
+            response,
+            predictors,
+            group,
+            self.random_slope.isChecked(),
+            self.prior_scale.value(),
+            self.group_prior_scale.value(),
+            self.sigma_prior.value(),
+            self._sampling_kwargs(),
+        )
+
+    def make_job(self):
+        df, response, predictors, group, random_slope, prior_scale, group_prior_scale, sigma_prior, sampling = self._request()
+        return lambda token, progress: bayesian.bayesian_hierarchical_regression(
+            df,
+            response,
+            predictors,
+            group,
+            random_slope=random_slope,
+            prior_scale=prior_scale,
+            group_prior_scale=group_prior_scale,
+            sigma_prior=sigma_prior,
+            **sampling,
+        )
+
+    def compute(self) -> AnalysisResult:
+        df, response, predictors, group, random_slope, prior_scale, group_prior_scale, sigma_prior, sampling = self._request()
+        return self.finish(
+            bayesian.bayesian_hierarchical_regression(
+                df,
+                response,
+                predictors,
+                group,
+                random_slope=random_slope,
+                prior_scale=prior_scale,
+                group_prior_scale=group_prior_scale,
+                sigma_prior=sigma_prior,
+                **sampling,
+            )
+        )

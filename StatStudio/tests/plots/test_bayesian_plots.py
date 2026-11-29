@@ -17,6 +17,9 @@ def test_bayesian_plot_builders():
         }
     )
     forest = pd.DataFrame({"Term": ["A", "B"], "Mean": [1.0, 2.0], "HDI Low": [0.5, 1.2], "HDI High": [1.5, 2.8]})
+    caterpillar = pd.DataFrame(
+        {"Group": ["A", "B", "C"], "Mean": [2.0, 1.0, 3.0], "HDI Low": [1.5, 0.4, 2.4], "HDI High": [2.6, 1.5, 3.7]}
+    )
     ppc = pd.DataFrame(
         {
             "Index": [1, 2, 3, 4],
@@ -30,6 +33,7 @@ def test_bayesian_plot_builders():
         PlotSpec("bayes_trace", {"parameters": ["Mean"]}, data=trace),
         PlotSpec("bayes_posterior", {"parameters": ["Mean"]}, data=trace),
         PlotSpec("bayes_forest", {}, data=forest),
+        PlotSpec("bayes_caterpillar", {"reference": 2.0}, data=caterpillar),
         PlotSpec("bayes_ppc", {}, data=ppc),
     ]
     for spec in specs:

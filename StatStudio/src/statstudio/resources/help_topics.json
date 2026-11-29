@@ -6917,6 +6917,139 @@
       "example": "With the Manufacturing sample, choose Bayesian > Linear Regression, set Response to Strength and Predictors to Temperature and Pressure, and run with two chains. The MCMC Diagnostics and coefficient intervals summarize the posterior for those effects."
     },
     {
+      "id": "bayesian-hierarchical",
+      "title": "Bayesian hierarchical regression",
+      "category": "Analyze",
+      "summary": "Fit a Bayesian multilevel regression with partially pooled random intercepts and optional random slopes.",
+      "menu_path": "Analyze > Regression and Multivariate > Bayesian > Hierarchical Regression",
+      "steps": [
+        "Select the data table that contains the numeric response, the predictors, and the grouping column.",
+        "Choose Analyze > Regression & Multivariate > Bayesian > Hierarchical Regression.",
+        "Set Response to the numeric outcome and tick one or more numeric Predictors.",
+        "Choose Group; each level becomes a cluster with its own partially pooled intercept.",
+        "Tick Random slopes for predictors when the predictor effect should vary by group instead of being fixed.",
+        "Open the Priors tab and adjust the coefficient, group, and residual sigma prior scales if the defaults are not appropriate.",
+        "Open the MCMC / Inference tab and set draws, tuning steps, chains, target acceptance, seed, and credible interval mass.",
+        "Click OK; sampling runs in a background worker with progress and cooperative cancellation.",
+        "Check MCMC Diagnostics, then interpret fixed coefficients, group estimates, and variance components only if convergence is adequate."
+      ],
+      "libraries": [
+        "PyMC \u2014 probabilistic models and sampling (optional)",
+        "ArviZ \u2014 posterior summaries and diagnostics (optional)",
+        "NumPy \u2014 arrays",
+        "Matplotlib \u2014 Bayesian plots"
+      ],
+      "capabilities": [
+        "Partially pooled random intercepts for each level of the grouping column.",
+        "Optional random slopes so predictor effects can vary by group.",
+        "Fixed coefficients, group estimates, pairwise differences, and variance components including the intraclass correlation.",
+        "Trace, forest, caterpillar, posterior density, and posterior predictive plots.",
+        "Non-centered parameterization with standardized predictors for stable sampling."
+      ],
+      "limitations": [
+        "Requires the bayesian extra: PyMC and ArviZ.",
+        "Every group needs at least two complete observations, and the grouping column needs at least two levels.",
+        "Sampling can take much longer than a frequentist mixed model.",
+        "Convergence diagnostics must be checked; do not interpret an unconverged chain.",
+        "Group levels are sorted alphabetically; pairwise Bayesian differences are not adjusted for multiple comparisons.",
+        "Only numeric predictors are supported; encode categorical predictors before fitting."
+      ],
+      "keywords": [
+        "bayesian",
+        "hierarchical",
+        "multilevel",
+        "mixed effects",
+        "random intercept",
+        "random slope",
+        "partial pooling",
+        "intraclass correlation",
+        "pymc",
+        "mcmc"
+      ],
+      "scripting": "df = sdk.dataset(\"Manufacturing\").analysis_df()\nresult = stats.bayesian.bayesian_hierarchical_regression(df, \"Strength\", [\"Temperature\"], \"Line\")\nprint(result.summary)\nsdk.show(result)",
+      "see_also": [
+        "bayesian-models",
+        "regression",
+        "optional-libraries",
+        "statistical-limitations"
+      ],
+      "aliases": [
+        "Bayesian multilevel model",
+        "hierarchical model",
+        "random intercepts",
+        "random slopes",
+        "partial pooling",
+        "mixed effects Bayesian"
+      ],
+      "prerequisites": [
+        "The selected table has a numeric response, at least one numeric predictor, and a grouping column.",
+        "The grouping column has at least two levels and each level has at least two complete observations.",
+        "The optional Bayesian backend (PyMC and ArviZ) is installed; the packaged app may need a rebuild to see outside packages.",
+        "Enough observations and sampling settings are available to estimate the posterior and convergence diagnostics."
+      ],
+      "field_notes": [
+        {
+          "field": "Response",
+          "guidance": "Numeric outcome modeled with a Normal likelihood; missing or infinite values are dropped."
+        },
+        {
+          "field": "Predictors",
+          "guidance": "Numeric fixed effects, standardized internally and back-transformed for reporting."
+        },
+        {
+          "field": "Group",
+          "guidance": "Clustering column for random intercepts; levels are sorted alphabetically and partially pooled around the overall intercept."
+        },
+        {
+          "field": "Random slopes for predictors",
+          "guidance": "When enabled, each group gets its own predictor slopes, partially pooled around the overall effect; this adds parameters and sampling time."
+        },
+        {
+          "field": "Coefficient prior SD / Group prior scale / Residual sigma prior",
+          "guidance": "Weakly informative priors by default; changing them changes the posterior and should be justified by subject knowledge."
+        },
+        {
+          "field": "Credible interval mass",
+          "guidance": "Probability mass for reported intervals (0.95 default); it controls the HDI width and labels."
+        },
+        {
+          "field": "Draws per chain / Tuning steps / Chains / Target acceptance / Random seed",
+          "guidance": "Sampling controls; more draws and tuning improve stability, and at least two chains are needed for meaningful R-hat diagnostics."
+        }
+      ],
+      "expected": [
+        "Fixed Coefficients, Group Estimates, Pairwise Differences, Variance Components, Model Fit, MCMC Diagnostics, and Model Specification tables.",
+        "Variance Components include between-group SD, within-group sigma, intraclass correlation, and random-slope SD when random slopes are enabled.",
+        "Posterior Trace, Coefficient Intervals, Group Caterpillar, Posterior Densities, and Posterior Predictive Check plots.",
+        "Group Estimates are ordered by posterior mean and show credible intervals for each level."
+      ],
+      "troubleshooting": [
+        {
+          "problem": "The dialog reports that PyMC or ArviZ is unavailable.",
+          "fix": "Install the optional Bayesian extra and restart, or rebuild the packaged app with those packages included."
+        },
+        {
+          "problem": "MCMC Diagnostics show R-hat above about 1.01, low effective sample size, or divergent transitions.",
+          "fix": "Increase Tuning steps and Draws per chain, set a higher Target acceptance, simplify random slopes, or rescale predictors; re-run before interpreting results."
+        },
+        {
+          "problem": "The analysis rejects the grouping column.",
+          "fix": "Choose a column with at least two levels where every level has at least two complete observations on the response and predictors."
+        },
+        {
+          "problem": "Sampling is very slow or cancellation takes a long time.",
+          "fix": "Reduce Chains and Draws per chain, drop random slopes for exploration, or use fewer predictors; cancellation is cooperative and may wait for the current chain to finish."
+        }
+      ],
+      "next_steps": [
+        "Re-run with more Draws per chain and Tuning steps for final inference.",
+        "Compare the hierarchical estimates with a frequentist mixed model or a fixed-effects regression.",
+        "Use the caterpillar plot to compare partially pooled group estimates with their raw means.",
+        "Save the report or copy the generated Python to reproduce the sampling settings."
+      ],
+      "example": "With a table that records units nested in production lines, choose Bayesian > Hierarchical Regression, set Response to Strength, Predictors to Temperature, and Group to Line. The caterpillar plot shows how each line's intercept is pulled toward the overall mean, and Variance Components reports the between-line SD and intraclass correlation."
+    },
+    {
       "id": "time-series",
       "title": "Time series analysis",
       "category": "Analyze",

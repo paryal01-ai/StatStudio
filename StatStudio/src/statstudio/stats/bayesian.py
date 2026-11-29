@@ -187,6 +187,11 @@ def _flat(idata, name: str) -> np.ndarray:
     return values.reshape(-1, values.shape[-1])
 
 
+def _flat_nd(idata, name: str) -> np.ndarray:
+    values = np.asarray(idata.posterior[name].values, dtype=float)
+    return values.reshape((-1, *values.shape[2:]))
+
+
 def _hdi(values: Sequence[float], probability: float) -> tuple[float, float]:
     array = np.asarray(values, dtype=float).reshape(-1)
     array = array[np.isfinite(array)]
@@ -1101,5 +1106,297 @@ def bayesian_oneway_anova(
     result.notes = (
         "Group effects are deviations from the overall mean. Intervals are highest-density intervals. "
         "Group levels are sorted alphabetically; pairwise probabilities are unadjusted for multiple comparisons."
+    )
+    return result
+
+
+def bayesian_hierarchical_regression(
+    df: pd.DataFrame,
+    response: str,
+    predictors: Sequence[str],
+    group: str,
+    *,
+    random_slope: bool = False,
+    prior_scale: float = 2.5,
+    group_prior_scale: float = 1.0,
+    sigma_prior: float = 1.0,
+    hdi_prob: float = 0.95,
+    draws: int = 500,
+    tune: int = 500,
+    chains: int = 2,
+    target_accept: float = 0.9,
+    seed: int = 42,
+) -> AnalysisResult:
+    pm, az = _backend()
+    prior_scale = _check_positive(prior_scale, "Coefficient prior SD")
+    group_prior_scale = _check_positive(group_prior_scale, "Group prior scale")
+    sigma_prior = _check_positive(sigma_prior, "Sigma prior")
+    hdi_prob = _check_hdi(hdi_prob)
+    _check_sampling(draws, tune, chains, target_accept)
+
+    if group == response:
+        raise ValueError("The grouping column must be different from the response.")
+    predictors = [predictor for predictor in dict.fromkeys(predictors) if predictor not in {response, group}]
+    if not predictors:
+        raise ValueError("Select at least one predictor.")
+    columns = list(dict.fromkeys([response, *predictors, group]))
+    missing = [column for column in columns if column not in df.columns]
+    if missing:
+        raise KeyError(f"Missing columns: {', '.join(missing)}")
+
+    work = df.loc[:, columns].copy()
+    for column in [response, *predictors]:
+        work[column] = pd.to_numeric(work[column], errors="coerce")
+    work[group] = work[group].astype("string")
+    work = work.replace([np.inf, -np.inf], np.nan).dropna()
+    work[group] = work[group].astype(str)
+    if len(work) < 8:
+        raise ValueError("At least eight complete observations are required for a Bayesian model.")
+    levels = sorted(work[group].unique().tolist())
+    if len(levels) < 2:
+        raise ValueError("The grouping column needs at least two levels.")
+    counts = work[group].value_counts()
+    if int(counts.min()) < 2:
+        raise ValueError("Each group needs at least two complete observations.")
+    if work[response].std(ddof=0) == 0:
+        raise ValueError("The response column must vary.")
+    constant = [column for column in predictors if work[column].std(ddof=0) == 0]
+    if constant:
+        raise ValueError(f"Predictors must vary: {', '.join(constant)}")
+    work["__group_index__"] = work[group].map({level: index for index, level in enumerate(levels)}).astype(int)
+
+    x = work[predictors].to_numpy(dtype=float)
+    y = work[response].to_numpy(dtype=float)
+    group_index = work["__group_index__"].to_numpy(dtype=int)
+    x_mean = x.mean(axis=0)
+    x_sd = x.std(axis=0, ddof=0)
+    x_sd[x_sd == 0] = 1.0
+    y_mean = float(y.mean())
+    y_sd = float(y.std(ddof=0)) or 1.0
+    xs = (x - x_mean) / x_sd
+    ys = (y - y_mean) / y_sd
+    n_groups = len(levels)
+
+    with pm.Model() as model:
+        alpha = pm.Normal("alpha", mu=0.0, sigma=2.5)
+        beta = pm.Normal("beta", mu=0.0, sigma=prior_scale, shape=len(predictors))
+        group_sd = pm.HalfNormal("group_sd", sigma=group_prior_scale)
+        sigma = pm.HalfNormal("sigma", sigma=sigma_prior)
+        u_offset = pm.Normal("u_offset", mu=0.0, sigma=1.0, shape=n_groups)
+        u = pm.Deterministic("u", u_offset * group_sd)
+        mu = alpha + pm.math.dot(xs, beta) + u[group_index]
+        if random_slope:
+            slope_sd = pm.HalfNormal("slope_sd", sigma=group_prior_scale)
+            b_offset = pm.Normal("b_offset", mu=0.0, sigma=1.0, shape=(n_groups, len(predictors)))
+            b = pm.Deterministic("b", b_offset * slope_sd)
+            mu = mu + pm.math.sum(xs * b[group_index], axis=1)
+        pm.Normal("y", mu=mu, sigma=sigma, observed=ys)
+
+    idata = _sample(pm, model, draws, tune, chains, target_accept, seed)
+    variables = ["alpha", "beta", "group_sd", "sigma", "u"]
+    if random_slope:
+        variables += ["slope_sd", "b"]
+    summary = _summary(az, idata, variables, hdi_prob)
+
+    alpha_std = _flat(idata, "alpha")
+    beta_std = _flat(idata, "beta")
+    u_std = _flat(idata, "u")
+    group_sd_std = _flat(idata, "group_sd")
+    sigma_std = _flat(idata, "sigma")
+    beta_raw = beta_std * (y_sd / x_sd)
+    alpha_raw = y_mean + y_sd * (alpha_std - np.sum(beta_std * x_mean / x_sd, axis=1))
+    u_raw = u_std * y_sd
+    group_sd_raw = group_sd_std * y_sd
+    sigma_raw = sigma_std * y_sd
+    group_mu = alpha_raw[:, None] + u_raw
+    if random_slope:
+        slope_std = _flat_nd(idata, "b")
+        slope_sd_raw = _flat(idata, "slope_sd") * y_sd
+        slope_raw = slope_std * (y_sd / x_sd)
+    else:
+        slope_raw = None
+
+    y_hat = alpha_raw[:, None] + beta_raw @ x.T + u_raw[:, group_index]
+    if random_slope:
+        y_hat = y_hat + np.sum(slope_raw[:, group_index, :] * x[None, :, :], axis=2)
+    residual = y[None, :] - y_hat
+    r2 = 1.0 - np.var(residual, axis=1) / max(float(np.var(y)), 1e-12)
+    icc = group_sd_raw**2 / np.maximum(group_sd_raw**2 + sigma_raw**2, 1e-12)
+    low_label, high_label = _interval_labels(hdi_prob)
+
+    rows = [_coefficient_row("Intercept", alpha_raw, summary, "alpha", hdi_prob)]
+    rows.extend(
+        _coefficient_row(predictor, beta_raw[:, index], summary, f"beta[{index}]", hdi_prob)
+        for index, predictor in enumerate(predictors)
+    )
+    coefficient_frame = pd.DataFrame(rows).rename(columns={"HDI Low": low_label, "HDI High": high_label})
+
+    group_rows = []
+    for index, level in enumerate(levels):
+        low, high = _hdi(group_mu[:, index], hdi_prob)
+        group_rows.append(
+            {
+                "Group": level,
+                "Mean": float(np.mean(group_mu[:, index])),
+                "SD": float(np.std(group_mu[:, index], ddof=1)),
+                low_label: low,
+                high_label: high,
+                "R-hat": _summary_stat(summary, f"u[{index}]", "r_hat"),
+                "ESS Bulk": _summary_stat(summary, f"u[{index}]", "ess_bulk"),
+            }
+        )
+    group_frame = pd.DataFrame(group_rows)
+
+    pairwise_rows = []
+    for first in range(n_groups):
+        for second in range(first + 1, n_groups):
+            difference = group_mu[:, second] - group_mu[:, first]
+            low, high = _hdi(difference, hdi_prob)
+            pairwise_rows.append(
+                {
+                    "Comparison": f"{levels[second]} - {levels[first]}",
+                    "Mean": float(np.mean(difference)),
+                    "SD": float(np.std(difference, ddof=1)),
+                    low_label: low,
+                    high_label: high,
+                    "P(Difference > 0)": float(np.mean(difference > 0)),
+                }
+            )
+
+    variance_rows = [
+        {
+            "Component": "Between-group SD",
+            "Mean": float(np.mean(group_sd_raw)),
+            "SD": float(np.std(group_sd_raw, ddof=1)),
+            low_label: _hdi(group_sd_raw, hdi_prob)[0],
+            high_label: _hdi(group_sd_raw, hdi_prob)[1],
+        },
+        {
+            "Component": "Within-group sigma",
+            "Mean": float(np.mean(sigma_raw)),
+            "SD": float(np.std(sigma_raw, ddof=1)),
+            low_label: _hdi(sigma_raw, hdi_prob)[0],
+            high_label: _hdi(sigma_raw, hdi_prob)[1],
+        },
+        {
+            "Component": "Intraclass correlation",
+            "Mean": float(np.mean(icc)),
+            "SD": float(np.std(icc, ddof=1)),
+            low_label: _hdi(icc, hdi_prob)[0],
+            high_label: _hdi(icc, hdi_prob)[1],
+        },
+    ]
+    if random_slope:
+        variance_rows.append(
+            {
+                "Component": "Random-slope SD",
+                "Mean": float(np.mean(slope_sd_raw)),
+                "SD": float(np.std(slope_sd_raw, ddof=1)),
+                low_label: _hdi(slope_sd_raw, hdi_prob)[0],
+                high_label: _hdi(slope_sd_raw, hdi_prob)[1],
+            }
+        )
+    variance_frame = pd.DataFrame(variance_rows)
+
+    fit_frame = _fit_table(
+        az,
+        idata,
+        len(work),
+        len(predictors),
+        draws,
+        chains,
+        hdi_prob,
+        (
+            ("Posterior mean R-squared", float(np.mean(r2))),
+            ("Posterior mean sigma", float(np.mean(sigma_raw))),
+            ("Posterior mean between-group SD", float(np.mean(group_sd_raw))),
+            ("Posterior mean ICC", float(np.mean(icc))),
+            ("Groups", n_groups),
+            ("Random slope", "Yes" if random_slope else "No"),
+        ),
+    )
+    diagnostics = _diagnostics_table(idata, summary, variables)
+    specification_rows = [
+        "Normal(alpha + X_std beta + u_group" + (" + slope_group X_std" if random_slope else "") + ", sigma)",
+        "alpha ~ Normal(0, 2.5)",
+        f"beta ~ Normal(0, {prior_scale:g})",
+        f"group intercept ~ Normal(0, {group_prior_scale:g}), non-centered",
+        f"sigma ~ HalfNormal({sigma_prior:g})",
+        "X and y standardized; coefficients and SDs transformed back to original scales",
+    ]
+    if random_slope:
+        specification_rows.insert(4, f"group slope ~ Normal(0, {group_prior_scale:g}), non-centered")
+    specification = _specification_table(
+        specification_rows[0],
+        specification_rows[1:],
+    )
+
+    rng = np.random.default_rng(seed)
+    sample_index = rng.choice(len(alpha_raw), size=min(200, len(alpha_raw)), replace=False)
+    y_rep = rng.normal(y_hat[sample_index], sigma_raw[sample_index, None])
+    lower, upper = _interval(y_rep, hdi_prob)
+    ppc = _ppc_frame(y, np.mean(y_hat[sample_index], axis=0), lower, upper)
+
+    trace_arrays: list[tuple[str, np.ndarray]] = [
+        ("Intercept", alpha_raw),
+        *[(predictor, beta_raw[:, index]) for index, predictor in enumerate(predictors)],
+        *[(level, group_mu[:, index]) for index, level in enumerate(levels)],
+        ("Between-group SD", group_sd_raw),
+        ("Sigma", sigma_raw),
+    ]
+    if random_slope:
+        trace_arrays.append(("Slope SD", slope_sd_raw))
+    trace = _posterior_long(idata, trace_arrays)
+    trace_parameters = [label for label, _values in trace_arrays]
+    caterpillar = group_frame.rename(columns={low_label: "HDI Low", high_label: "HDI High"})
+
+    result = AnalysisResult(
+        title=f"Bayesian Hierarchical Regression: {response}",
+        analysis_type="bayesian_hierarchical_regression",
+        params={
+            "response": response,
+            "predictors": predictors,
+            "group": group,
+            "random_slope": random_slope,
+            "prior_scale": prior_scale,
+            "group_prior_scale": group_prior_scale,
+            "sigma_prior": sigma_prior,
+            "hdi_prob": hdi_prob,
+            "draws": draws,
+            "tune": tune,
+            "chains": chains,
+            "target_accept": target_accept,
+            "seed": seed,
+            "levels": levels,
+        },
+    )
+    result.add_table("Fixed Coefficients", coefficient_frame)
+    result.add_table("Group Estimates", group_frame)
+    result.add_table("Pairwise Differences", pd.DataFrame(pairwise_rows))
+    result.add_table("Variance Components", variance_frame)
+    result.add_table("Model Fit", fit_frame)
+    result.add_table("MCMC Diagnostics", diagnostics)
+    result.add_table("Model Specification", specification)
+    result.add_plot("bayes_trace", {"parameters": trace_parameters}, title="Posterior Trace", data=trace)
+    result.add_plot("bayes_forest", {}, title="Fixed Coefficient Intervals", data=_forest_frame(rows))
+    result.add_plot(
+        "bayes_caterpillar",
+        {"reference": float(np.mean(alpha_raw))},
+        title="Group Estimates (Partial Pooling)",
+        data=caterpillar,
+    )
+    result.add_plot("bayes_posterior", {"parameters": trace_parameters}, title="Posterior Densities", data=trace)
+    result.add_plot("bayes_ppc", {}, title="Posterior Predictive Check", data=ppc)
+    result.add_model("idata", idata)
+    result.summary = (
+        f"Bayesian hierarchical regression for {response} with {len(predictors)} predictor(s) "
+        f"and {n_groups} levels of {group}; posterior mean between-group SD = "
+        f"{float(np.mean(group_sd_raw)):.3f}, ICC = {float(np.mean(icc)):.3f}."
+    )
+    result.notes = (
+        "Random intercepts use a non-centered parameterization, so group estimates are partially pooled "
+        "toward the overall mean. Coefficients and variance components are transformed back to the "
+        "original scales. Intervals are highest-density intervals. ICC uses the between-group intercept "
+        "variance and is approximate when random slopes are included."
     )
     return result

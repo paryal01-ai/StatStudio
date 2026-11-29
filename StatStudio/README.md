@@ -69,8 +69,10 @@ For a development checkout, see [Run from source](#run-from-source).
   for cp, mtry, neural decay/iterations, XGBoost sampling/regularization,
   SVM C/gamma, holdouts up to 99.9% when enough training data remains, and
   unlimited CART depth
-- Bayesian linear/logistic regression, two-sample comparisons, and one-way ANOVA
-  with MCMC diagnostics and posterior/predictive plots (optional PyMC/ArviZ)
+- Bayesian linear/logistic regression, two-sample comparisons, one-way ANOVA,
+  and hierarchical/multilevel regression with partially pooled random intercepts
+  and optional random slopes, with MCMC diagnostics and posterior/predictive
+  plots (optional PyMC/ArviZ)
 - Time series summaries, ACF/PACF, stationarity tests, classical and STL
   decomposition, ARIMA, exponential smoothing, and forecasts
 - Kaplan-Meier survival, log-rank tests, Cox proportional hazards, competing

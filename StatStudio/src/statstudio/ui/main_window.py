@@ -65,6 +65,7 @@ from statstudio.ui.dialogs.lazy import (
     ANOVADialog,
     AppendDialog,
     BayesianANOVADialog,
+    BayesianHierarchicalRegressionDialog,
     BayesianLinearRegressionDialog,
     BayesianLogisticRegressionDialog,
     BayesianOptimizationDialog,
@@ -550,6 +551,7 @@ class MainWindow(QMainWindow):
         self._add_action(bayesian_menu, "Logistic Regression...", lambda: self._open_stats(BayesianLogisticRegressionDialog))
         self._add_action(bayesian_menu, "Two-Sample Comparison...", lambda: self._open_stats(BayesianTwoSampleDialog))
         self._add_action(bayesian_menu, "One-Way ANOVA...", lambda: self._open_stats(BayesianANOVADialog))
+        self._add_action(bayesian_menu, "Hierarchical Regression...", lambda: self._open_stats(BayesianHierarchicalRegressionDialog))
 
         ts_menu = analyze_menu.addMenu("Time Series")
         self._add_action(ts_menu, "Time Series...", lambda: self._open_stats(TimeSeriesDialog))
@@ -1425,6 +1427,10 @@ class MainWindow(QMainWindow):
     def _dialog_for_analysis(self, kind: str):
         from statstudio.ui.dialogs.lazy import LazyDialog
 
+        # Keys such as "cox", "survival", "time_series", "multivariate", and
+        # "predictive" are legacy aliases kept so older saved reports can still
+        # be re-run even though the stats layer now emits the more specific
+        # analysis_type values.
         dialog = {
             "descriptive": DescriptiveDialog,
             "plot": PlotDialog,
@@ -1532,6 +1538,7 @@ class MainWindow(QMainWindow):
             "interval_censored_weibull": SurvivalDialog,
             "reliability_zero_failures": ZeroFailureReliabilityDialog,
             "bayesian_linear_regression": BayesianLinearRegressionDialog,
+            "bayesian_hierarchical_regression": BayesianHierarchicalRegressionDialog,
             "bayesian_logistic_regression": BayesianLogisticRegressionDialog,
             "bayesian_two_sample": BayesianTwoSampleDialog,
             "bayesian_anova": BayesianANOVADialog,
@@ -3060,6 +3067,7 @@ class MainWindow(QMainWindow):
             "distribution_id": ["histogram", "density"],
             "predictive": ["importance", "actual_predicted"],
             "bayesian_linear_regression": ["bayes_forest"],
+            "bayesian_hierarchical_regression": ["bayes_caterpillar"],
             "bayesian_logistic_regression": ["bayes_forest"],
             "bayesian_two_sample": ["bayes_forest"],
             "bayesian_anova": ["bayes_forest"],
@@ -3079,6 +3087,7 @@ class MainWindow(QMainWindow):
             return ["profiler"]
         if analysis_type in {
             "bayesian_linear_regression",
+            "bayesian_hierarchical_regression",
             "bayesian_logistic_regression",
             "bayesian_two_sample",
             "bayesian_anova",

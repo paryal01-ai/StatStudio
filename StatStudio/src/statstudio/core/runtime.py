@@ -296,6 +296,8 @@ class AutomationSession:
         if not ok or not isinstance(namespace.get("result"), AnalysisResult):
             raise RuntimeError(output or f"Analysis failed: {analysis_type}")
         analysis = namespace["result"]
+        if not analysis.source_table:
+            analysis.source_table = table_name
         if self.recording:
             self.project.add_report(
                 ReportRecord(

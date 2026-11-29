@@ -8,6 +8,7 @@ from statstudio.io.sample_data import load_sample
 from statstudio.stats.results import AnalysisResult
 from statstudio.ui.dialogs.bayesian_dialogs import (
     BayesianANOVADialog,
+    BayesianHierarchicalRegressionDialog,
     BayesianLinearRegressionDialog,
     BayesianLogisticRegressionDialog,
     BayesianTwoSampleDialog,
@@ -27,6 +28,7 @@ def test_bayesian_dialogs_and_tabs(sample_table):
         BayesianLogisticRegressionDialog,
         BayesianTwoSampleDialog,
         BayesianANOVADialog,
+        BayesianHierarchicalRegressionDialog,
     ]:
         dialog = dialog_class(sample_table)
         assert dialog._tabs.count() == 3
@@ -61,6 +63,13 @@ def test_bayesian_dialog_selectors_use_valid_column_types(sample_table):
     assert [anova.response_combo.itemText(i) for i in range(anova.response_combo.count())] == numeric
     assert [anova.factor_combo.itemText(i) for i in range(anova.factor_combo.count())] == low_cardinality
     anova.deleteLater()
+
+    hierarchical = BayesianHierarchicalRegressionDialog(sample_table)
+    assert [hierarchical.response_combo.itemText(i) for i in range(hierarchical.response_combo.count())] == numeric
+    assert [hierarchical.predictors.item(i).text() for i in range(hierarchical.predictors.count())] == numeric
+    assert [hierarchical.group_combo.itemText(i) for i in range(hierarchical.group_combo.count())] == low_cardinality
+    assert not hierarchical.random_slope.isChecked()
+    hierarchical.deleteLater()
 
 
 def test_bayesian_two_sample_group_excludes_response():
@@ -214,6 +223,7 @@ def test_bayesian_menu_and_report_mapping():
         "Logistic Regression...",
         "Two-Sample Comparison...",
         "One-Way ANOVA...",
+        "Hierarchical Regression...",
         "Parametric",
         "Nonparametric",
         "Distribution",
@@ -224,6 +234,9 @@ def test_bayesian_menu_and_report_mapping():
     assert window._dialog_for_analysis("bayesian_logistic_regression") is BayesianLogisticRegressionDialog
     assert window._dialog_for_analysis("bayesian_two_sample") is BayesianTwoSampleDialog
     assert window._dialog_for_analysis("bayesian_anova") is BayesianANOVADialog
+    assert window._dialog_for_analysis("bayesian_hierarchical_regression") is BayesianHierarchicalRegressionDialog
+    assert window._primary_plot_kinds("bayesian_hierarchical_regression") == ["bayes_caterpillar"]
+    assert "bayes_ppc" in window._profiler_keep_kinds("bayesian_hierarchical_regression")
     assert window._primary_plot_kinds("bayesian_linear_regression") == ["bayes_forest"]
     assert "bayes_ppc" in window._profiler_keep_kinds("bayesian_linear_regression")
     assert window._primary_plot_kinds("bayesian_optimization") == ["actual_predicted"]

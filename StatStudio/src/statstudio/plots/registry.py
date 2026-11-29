@@ -70,6 +70,7 @@ BUILDERS: dict[str, Callable[[PlotSpec], Figure]] = {
     "bayes_trace": bayesian_plots.bayes_trace,
     "bayes_posterior": bayesian_plots.bayes_posterior,
     "bayes_forest": bayesian_plots.bayes_forest,
+    "bayes_caterpillar": bayesian_plots.bayes_caterpillar,
     "bayes_ppc": bayesian_plots.bayes_ppc,
 }
 

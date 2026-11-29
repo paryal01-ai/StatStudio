@@ -77,6 +77,31 @@ def bayes_forest(spec: PlotSpec):
     return figure
 
 
+def bayes_caterpillar(spec: PlotSpec):
+    data = frame(spec)
+    required = {"Group", "Mean", "HDI Low", "HDI High"}
+    if data.empty or not required.issubset(data.columns):
+        return new_figure()
+    ordered = data.assign(_mean=numeric(data, "Mean").to_numpy(dtype=float)).sort_values("_mean")
+    groups = ordered["Group"].astype(str).tolist()
+    means = numeric(ordered, "Mean").to_numpy(dtype=float)
+    lows = numeric(ordered, "HDI Low").to_numpy(dtype=float)
+    highs = numeric(ordered, "HDI High").to_numpy(dtype=float)
+    reference = spec.params.get("reference")
+    if reference is None:
+        reference = float(np.nanmean(means)) if len(means) else 0.0
+    figure = new_figure(7.0, max(2.5, 0.5 * len(groups) + 1.6))
+    ax = figure.add_subplot(111)
+    positions = np.arange(len(groups))
+    errors = np.vstack([means - lows, highs - means])
+    ax.errorbar(means, positions, xerr=errors, fmt="o", color=color(0), ecolor=color(0), capsize=4, markersize=6)
+    ax.axvline(float(reference), color="#777777", linestyle="--", linewidth=1)
+    ax.set_yticks(positions)
+    ax.set_yticklabels(groups)
+    style_axes(ax, spec.title or "Group Estimates", "Estimate", "")
+    return figure
+
+
 def bayes_ppc(spec: PlotSpec):
     data = frame(spec)
     index = numeric(data, "Index")

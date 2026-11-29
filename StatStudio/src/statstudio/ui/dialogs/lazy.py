@@ -7,6 +7,7 @@ _MODULES: dict[str, str] = {
     "ANOVADialog": "stats_dialogs",
     "AppendDialog": "table_dialogs",
     "BayesianANOVADialog": "bayesian_dialogs",
+    "BayesianHierarchicalRegressionDialog": "bayesian_dialogs",
     "BayesianLinearRegressionDialog": "bayesian_dialogs",
     "BayesianLogisticRegressionDialog": "bayesian_dialogs",
     "BayesianOptimizationDialog": "bayesian_optimization_dialog",
@@ -108,6 +109,7 @@ class LazyDialog:
 ANOVADialog = LazyDialog("ANOVADialog")
 AppendDialog = LazyDialog("AppendDialog")
 BayesianANOVADialog = LazyDialog("BayesianANOVADialog")
+BayesianHierarchicalRegressionDialog = LazyDialog("BayesianHierarchicalRegressionDialog")
 BayesianLinearRegressionDialog = LazyDialog("BayesianLinearRegressionDialog")
 BayesianLogisticRegressionDialog = LazyDialog("BayesianLogisticRegressionDialog")
 BayesianOptimizationDialog = LazyDialog("BayesianOptimizationDialog")

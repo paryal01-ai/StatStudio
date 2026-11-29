@@ -85,6 +85,9 @@ software before regulated or publication-critical use.
     optimizer; coefficients and variance components are reported directly.
   - Bayesian one-way ANOVA uses an explicit half-normal between-group SD with
     centered group effects; ICC = between-SD^2 / (between-SD^2 + sigma^2).
+  - Bayesian hierarchical regression uses non-centered random intercepts with
+    optional random slopes and standardized predictors; group effects are
+    partially pooled, and ICC = between-SD^2 / (between-SD^2 + sigma^2).
   - Bayesian optimization uses a Gaussian-process surrogate with an ARD Matern
     kernel and EI/PI/UCB acquisition. Recommendations are bounded by the stated
     factor ranges and levels and are not guaranteed global optima.
