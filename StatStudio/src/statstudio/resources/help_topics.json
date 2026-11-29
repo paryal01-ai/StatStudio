@@ -6465,14 +6465,14 @@
       "menu_path": "Analyze > Regression and Multivariate > Predictive Modeling",
       "steps": [
         "Select the data table.",
-        "Choose Analyze > Regression & Multivariate > Predictive Modeling.",
-        "Choose Model: CART (default), Random Forest, Neural Network, SVM, Naive Bayes, XGBoost, or Auto Model.",
+        "Choose Analyze > Regression & Multivariate > Predictive Modeling, then choose a model from the submenu.",
+        "Each submenu item opens a dialog dedicated to that model; the model selector is fixed by the submenu.",
         "Set Response and check the Predictors to use.",
         "Set Criterion to Auto (default), Regression, or Classification to control the task.",
         "Set Validation holdout (%) (20 default) and Random seed (42).",
-        "Adjust the model settings shown for the selected model, including tree depth, leaf size, complexity parameter (cp), predictors per split (mtry), trees, hidden units, weight decay, maximum iterations, boosting rounds, learning rate, XGBoost subsampling and regularization, SVM cost C and gamma, or CV folds (Auto Model).",
+        "Adjust the model settings shown for the selected model, including tree depth, leaf size, complexity parameter (cp), predictors per split (mtry), split criterion, trees, hidden units, weight decay, maximum iterations, activation and solver, boosting rounds, learning rate, XGBoost subsampling and regularization, SVM cost C and gamma, Naive Bayes variance smoothing, or CV folds (Auto Model).",
         "Click OK to train the model or compare candidates.",
-        "Review Model Summary, Variable Importance, confusion/ROC outputs, predictions, and for Auto Model the Model Comparison and Cross-Validation tables."
+        "Review Model Summary, Variable Importance, confusion/ROC plots, the Actual vs Predicted plot, and for Auto Model the Model Comparison and Cross-Validation tables."
       ],
       "libraries": [
         "scikit-learn \u2014 trees, forests, SVM, neural networks, naive Bayes, preprocessing, validation",
@@ -6533,7 +6533,7 @@
       "field_notes": [
         {
           "field": "Model",
-          "guidance": "Each model shows only its relevant controls; Auto Model trains several candidates and selects the best by cross-validated score."
+          "guidance": "Each submenu item opens a dedicated dialog with only that model's controls; Auto Model trains several candidates and selects the best by cross-validated score."
         },
         {
           "field": "Response",
@@ -6557,7 +6557,7 @@
         },
         {
           "field": "Max tree depth",
-          "guidance": "Deeper trees fit more detail but can overfit; used by CART, XGBoost, and Auto Model. Select Unlimited max depth for unconstrained CART and Auto Model trees."
+          "guidance": "Deeper trees fit more detail but can overfit; used by CART, Random Forest, XGBoost, and Auto Model. Select Unlimited max depth for unconstrained CART, Random Forest, and Auto Model trees."
         },
         {
           "field": "Trees (forest)",
@@ -6572,16 +6572,28 @@
           "guidance": "Maximum features considered at each split for Random Forest and the forest candidate in Auto Model. Use 0 for all predictors; large values cover wide datasets."
         },
         {
+          "field": "Split criterion (Random Forest)",
+          "guidance": "Optional split rule for the forest: Auto keeps the scikit-learn default, while Gini/Entropy apply to classification and Squared error/Absolute error apply to regression. Incompatible choices fall back to the default."
+        },
+        {
           "field": "Weight decay / Max iterations",
           "guidance": "L2 regularization strength and iteration limit for the neural network, including the neural candidate in Auto Model."
         },
         {
+          "field": "Activation / Solver (neural)",
+          "guidance": "Activation is Logistic, Tanh, Relu, or Identity; solver is Lbfgs, Adam, or Sgd. These apply to the neural network and its Auto Model candidate."
+        },
+        {
+          "field": "Variance smoothing (Naive Bayes)",
+          "guidance": "Additive smoothing on feature variances for Gaussian Naive Bayes; larger values stabilize the fit when columns are nearly constant."
+        },
+        {
           "field": "XGBoost sampling and regularization",
-          "guidance": "Row subsample, column subsample, minimum child weight, L2, and L1 penalties control boosting stochasticity and overfitting."
+          "guidance": "Row subsample, column subsample, minimum child weight, L2, and L1 penalties control boosting stochasticity and overfitting; they also apply to the XGBoost candidate in Auto Model."
         },
         {
           "field": "SVM cost C / Gamma",
-          "guidance": "C controls margin violations; Gamma controls the influence radius. Scale divides by the number of features and their variance, while Auto uses 1 / features."
+          "guidance": "C controls margin violations; Gamma controls the influence radius. Enter Scale or Auto, or a positive number for a fixed gamma."
         },
         {
           "field": "Boosting depth (Auto Model)",
@@ -6591,8 +6603,9 @@
       "expected": [
         "A Model Summary table with train and test metrics, the evaluation label (Test holdout or Training), and the number of encoded predictors.",
         "A Variable Importance table and plot for models that expose importance.",
-        "Classification outputs including a Confusion Matrix, ROC curve, Threshold / Cost Table, Lift / Gain, and a Predictions table.",
-        "Regression outputs including Actual vs Predicted and a Predictions table.",
+        "Classification outputs including a Confusion Matrix, ROC curve, Threshold / Cost Table, and Lift / Gain plot.",
+        "Regression outputs including the Actual vs Predicted plot.",
+        "Row-level prediction tables are not included; metrics and plots summarize the fit without materializing thousands of rows.",
         "Auto Model adds a Model Comparison table, Cross-Validation table, and a best-model summary."
       ],
       "troubleshooting": [

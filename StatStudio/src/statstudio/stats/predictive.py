@@ -165,28 +165,8 @@ def _importance(model, feature_names: list[str], X: np.ndarray, y: np.ndarray) -
     return frame.sort_values("Importance", ascending=False).reset_index(drop=True)
 
 
-def _predictions_frame(frame: pd.DataFrame, y_true: np.ndarray, y_pred: np.ndarray, classification: bool, probability: np.ndarray | None, label_map: dict[int, str] | None) -> pd.DataFrame:
-    prediction = pd.DataFrame(
-        {
-            "Row": np.arange(1, len(y_true) + 1),
-            "Actual": y_true,
-            "Predicted": y_pred,
-        }
-    )
-    if classification:
-        if label_map:
-            prediction["Actual"] = [label_map.get(int(v), v) for v in y_true]
-            prediction["Predicted"] = [label_map.get(int(v), v) for v in y_pred]
-    else:
-        prediction["Residual"] = prediction["Actual"] - prediction["Predicted"]
-    if probability is not None:
-        prediction["Probability"] = probability
-    return prediction.head(500)
-
-
 def _add_common_outputs(
     result: AnalysisResult,
-    frame: pd.DataFrame,
     y_true: np.ndarray,
     y_pred: np.ndarray,
     classification: bool,
@@ -205,12 +185,9 @@ def _add_common_outputs(
             {"labels": [display.get(int(v), v) for v in labels], "matrix": matrix.tolist()},
             title="Confusion Matrix",
         )
-        prediction = _predictions_frame(frame, y_true, y_pred, True, probability, display)
     else:
-        prediction = _predictions_frame(frame, y_true, y_pred, False, None, None)
         plot_frame = pd.DataFrame({"Actual": y_true, "Predicted": y_pred})
         result.add_plot("actual_predicted", {"actual": "Actual", "predicted": "Predicted", "identity": True}, title="Actual vs Predicted", data=plot_frame)
-    result.add_table("Predictions", prediction)
     if classification and probability is not None:
         threshold_rows = []
         for threshold in np.linspace(0.05, 0.95, 19):
@@ -268,28 +245,43 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
         common = dict(
             n_estimators=params.get("trees", 100),
             max_features=params.get("mtry"),
+            max_depth=params.get("max_depth"),
             min_samples_leaf=params.get("min_leaf", 1),
             random_state=params.get("seed", 42),
             n_jobs=-1,
         )
+        split_criterion = params.get("split_criterion")
+        allowed = (
+            {"gini", "entropy", "log_loss"}
+            if classification
+            else {"squared_error", "friedman_mse", "absolute_error", "poisson"}
+        )
+        if split_criterion in allowed:
+            common["criterion"] = split_criterion
         return RandomForestClassifier(**common) if classification else RandomForestRegressor(**common)
     if kind == "svm":
-        common = dict(C=params.get("c", 1.0), gamma=params.get("gamma", "scale"), random_state=params.get("seed", 42))
+        gamma = params.get("gamma", "scale")
+        if isinstance(gamma, (int, float)) and (not np.isfinite(gamma) or gamma <= 0):
+            raise ValueError("SVM gamma must be a positive finite number or Scale/Auto.")
+        common = dict(C=params.get("c", 1.0), gamma=gamma, random_state=params.get("seed", 42))
         if classification:
             return SVC(**common, probability=True)
         return SVR(C=common["C"], gamma=common["gamma"])
     if kind == "naive_bayes":
         if not classification:
             raise ValueError("Naive Bayes is available for classification responses only.")
-        return GaussianNB()
+        var_smoothing = float(params.get("var_smoothing", 1e-9))
+        if not np.isfinite(var_smoothing) or var_smoothing <= 0:
+            raise ValueError("Variance smoothing must be a positive finite number.")
+        return GaussianNB(var_smoothing=var_smoothing)
     if kind == "neural":
         common = dict(
             hidden_layer_sizes=(params.get("hidden", 10),),
             alpha=params.get("decay", 0.0001),
             max_iter=max(200, int(params.get("max_iter", 500))),
             random_state=params.get("seed", 42),
-            activation="logistic",
-            solver="lbfgs",
+            activation=params.get("activation", "logistic"),
+            solver=params.get("solver", "lbfgs"),
         )
         scaler = StandardScaler()
         if classification:
@@ -382,7 +374,7 @@ def _run_model(
         result.add_table("Cross-Validation", pd.DataFrame([{"Folds": folds, "Metric": scoring, "Score": cv_value, "Std Dev": float(np.std(scores))}]))
     except Exception:
         pass
-    _add_common_outputs(result, evaluation_frame, evaluation_y, y_pred, classification, probability, label_map)
+    _add_common_outputs(result, evaluation_y, y_pred, classification, probability, label_map)
     metric_text = ", ".join(f"{key} = {value:.4g}" for key, value in (test_metrics or train_metrics).items())
     evaluation_label = "held-out test" if len(X_test) else "training"
     result.summary = f"{title} on {len(evaluation_frame)} {evaluation_label} rows ({len(feature_names)} encoded predictors). {metric_text}."
@@ -411,10 +403,12 @@ def random_forest(
     trees: int = 100,
     mtry: int | None = None,
     min_leaf: int = 1,
+    max_depth: int | None = None,
+    split_criterion: str | None = None,
     validation: float = 20.0,
     seed: int = 42,
 ) -> AnalysisResult:
-    return _run_model("random_forest", f"Random Forest: {response}", df, response, predictors, criterion, validation, seed, {"trees": trees, "mtry": mtry, "min_leaf": min_leaf}, {"Trees": trees})
+    return _run_model("random_forest", f"Random Forest: {response}", df, response, predictors, criterion, validation, seed, {"trees": trees, "mtry": mtry, "min_leaf": min_leaf, "max_depth": max_depth, "split_criterion": split_criterion}, {"Trees": trees})
 
 
 def neural_network(
@@ -425,10 +419,12 @@ def neural_network(
     hidden: int = 10,
     decay: float = 0.0001,
     max_iter: int = 500,
+    activation: str = "logistic",
+    solver: str = "lbfgs",
     validation: float = 20.0,
     seed: int = 42,
 ) -> AnalysisResult:
-    return _run_model("neural", f"Neural Network: {response}", df, response, predictors, criterion, validation, seed, {"hidden": hidden, "decay": decay, "max_iter": max_iter}, {"Hidden Units": hidden})
+    return _run_model("neural", f"Neural Network: {response}", df, response, predictors, criterion, validation, seed, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver}, {"Hidden Units": hidden})
 
 
 def xgboost_model(
@@ -489,6 +485,13 @@ def automl(
     hidden: int = 10,
     decay: float = 0.0001,
     max_iter: int = 500,
+    subsample: float = 1.0,
+    colsample: float = 1.0,
+    min_child_weight: float = 1.0,
+    reg_lambda: float = 1.0,
+    reg_alpha: float = 0.0,
+    activation: str = "logistic",
+    solver: str = "lbfgs",
 ) -> AnalysisResult:
     frame, X, y, classification, feature_names, label_map = _prepare(df, response, predictors, criterion)
     train_idx, test_idx = _split_indices(len(X), y, validation, seed, classification)
@@ -496,10 +499,24 @@ def automl(
     candidates = {
         "CART": _model_wrapper("cart", classification, {"max_depth": max_depth, "cp": cp, "seed": seed}),
         "Random Forest": _model_wrapper("random_forest", classification, {"trees": rf_trees, "mtry": rf_mtry, "min_leaf": rf_min_leaf, "seed": seed}),
-        "Neural Network": _model_wrapper("neural", classification, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "seed": seed}),
+        "Neural Network": _model_wrapper("neural", classification, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver, "seed": seed}),
     }
     try:
-        candidates["XGBoost"] = _model_wrapper("xgboost", classification, {"rounds": rounds, "max_depth": boost_depth, "learning_rate": learning_rate, "seed": seed})
+        candidates["XGBoost"] = _model_wrapper(
+            "xgboost",
+            classification,
+            {
+                "rounds": rounds,
+                "max_depth": boost_depth,
+                "learning_rate": learning_rate,
+                "subsample": subsample,
+                "colsample": colsample,
+                "min_child_weight": min_child_weight,
+                "reg_lambda": reg_lambda,
+                "reg_alpha": reg_alpha,
+                "seed": seed,
+            },
+        )
     except Exception:
         pass
     if folds < 2:
@@ -586,6 +603,13 @@ def automl(
             "hidden": hidden,
             "decay": decay,
             "max_iter": max_iter,
+            "subsample": subsample,
+            "colsample": colsample,
+            "min_child_weight": min_child_weight,
+            "reg_lambda": reg_lambda,
+            "reg_alpha": reg_alpha,
+            "activation": activation,
+            "solver": solver,
         },
     )
     result.add_table("Model Comparison", comparison)
@@ -609,7 +633,7 @@ def automl(
     if not importance.empty:
         result.add_table("Variable Importance", importance)
         result.add_plot("importance", {"variable": "Variable", "importance": "Importance"}, title="Variable Importance", data=importance)
-    _add_common_outputs(result, evaluation_frame, evaluation_y, y_pred, classification, probability, label_map)
+    _add_common_outputs(result, evaluation_y, y_pred, classification, probability, label_map)
     result.add_plot("model_comparison", {"model": "Model", "score": f"CV {scoring}"}, title="Model Comparison", data=comparison)
     result.summary = f"Best model: {best_name} with CV {scoring} = {best_score:.4g} across {folds} folds."
     return result
@@ -621,7 +645,7 @@ def svm_model(
     predictors: Sequence[str] | None = None,
     criterion: str = "auto",
     c: float = 1.0,
-    gamma: str = "scale",
+    gamma: float | str = "scale",
     validation: float = 20.0,
     seed: int = 42,
 ) -> AnalysisResult:
@@ -633,7 +657,8 @@ def naive_bayes(
     response: str,
     predictors: Sequence[str] | None = None,
     criterion: str = "classification",
+    var_smoothing: float = 1e-9,
     validation: float = 20.0,
     seed: int = 42,
 ) -> AnalysisResult:
-    return _run_model("naive_bayes", f"Naive Bayes: {response}", df, response, predictors, criterion, validation, seed, {}, {})
+    return _run_model("naive_bayes", f"Naive Bayes: {response}", df, response, predictors, criterion, validation, seed, {"var_smoothing": var_smoothing}, {})

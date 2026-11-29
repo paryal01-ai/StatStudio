@@ -64,12 +64,14 @@ from statstudio.ui.console import PythonConsole
 from statstudio.ui.dialogs.lazy import (
     ANOVADialog,
     AppendDialog,
+    AutoModelDialog,
     BayesianANOVADialog,
     BayesianHierarchicalRegressionDialog,
     BayesianLinearRegressionDialog,
     BayesianLogisticRegressionDialog,
     BayesianOptimizationDialog,
     BayesianTwoSampleDialog,
+    CARTDialog,
     CSVOptionsDialog,
     ChiSquareDialog,
     ColumnManagerDialog,
@@ -104,6 +106,8 @@ from statstudio.ui.dialogs.lazy import (
     MoodMedianDialog,
     MultiResponseDialog,
     MultivariateDialog,
+    NaiveBayesDialog,
+    NeuralNetworkDialog,
     NewColumnDialog,
     NewTableDialog,
     NormalityDialog,
@@ -117,6 +121,7 @@ from statstudio.ui.dialogs.lazy import (
     ProfilerDialog,
     ProportionDialog,
     QualityDialog,
+    RandomForestDialog,
     RecodeDialog,
     RegressionDialog,
     RegressionMultiResponseDialog,
@@ -127,6 +132,7 @@ from statstudio.ui.dialogs.lazy import (
     ReportComposerDialog,
     RunsTestDialog,
     STLDialog,
+    SVMDialog,
     SignTestDialog,
     SimulationDialog,
     SortDialog,
@@ -143,6 +149,7 @@ from statstudio.ui.dialogs.lazy import (
     UnstackDialog,
     WilcoxonDialog,
     WilcoxonOneDialog,
+    XGBoostDialog,
     ZeroFailureReliabilityDialog,
 )
 from statstudio.ui.plot_interaction import filtered_plot_data
@@ -544,7 +551,14 @@ class MainWindow(QMainWindow):
             "Multi-Response Optimization...",
             lambda: self._open_stats(RegressionMultiResponseDialog),
         )
-        self._add_action(modeling_menu, "Predictive Modeling...", lambda: self._open_stats(PredictiveDialog))
+        predictive_menu = modeling_menu.addMenu("Predictive Modeling")
+        self._add_action(predictive_menu, "CART (Decision Tree)...", lambda: self._open_stats(CARTDialog))
+        self._add_action(predictive_menu, "Random Forest...", lambda: self._open_stats(RandomForestDialog))
+        self._add_action(predictive_menu, "Neural Network...", lambda: self._open_stats(NeuralNetworkDialog))
+        self._add_action(predictive_menu, "Support Vector Machine...", lambda: self._open_stats(SVMDialog))
+        self._add_action(predictive_menu, "Naive Bayes...", lambda: self._open_stats(NaiveBayesDialog))
+        self._add_action(predictive_menu, "XGBoost...", lambda: self._open_stats(XGBoostDialog))
+        self._add_action(predictive_menu, "Auto Model (Compare)...", lambda: self._open_stats(AutoModelDialog))
         self._add_action(modeling_menu, "Multivariate...", lambda: self._open_stats(MultivariateDialog))
         bayesian_menu = modeling_menu.addMenu("Bayesian")
         self._add_action(bayesian_menu, "Linear Regression...", lambda: self._open_stats(BayesianLinearRegressionDialog))
@@ -1488,13 +1502,13 @@ class MainWindow(QMainWindow):
             "discriminant": MultivariateDialog,
             "canonical_correlation": MultivariateDialog,
             "predictive": PredictiveDialog,
-            "cart": PredictiveDialog,
-            "random_forest": PredictiveDialog,
-            "neural": PredictiveDialog,
-            "xgboost": PredictiveDialog,
-            "svm": PredictiveDialog,
-            "naive_bayes": PredictiveDialog,
-            "automl": PredictiveDialog,
+            "cart": CARTDialog,
+            "random_forest": RandomForestDialog,
+            "neural": NeuralNetworkDialog,
+            "xgboost": XGBoostDialog,
+            "svm": SVMDialog,
+            "naive_bayes": NaiveBayesDialog,
+            "automl": AutoModelDialog,
             "time_series": TimeSeriesDialog,
             "ts_summary": TimeSeriesDialog,
             "acf_pacf": TimeSeriesDialog,
@@ -3066,6 +3080,13 @@ class MainWindow(QMainWindow):
             "distribution_fit": ["histogram", "density", "box"],
             "distribution_id": ["histogram", "density"],
             "predictive": ["importance", "actual_predicted"],
+            "cart": ["actual_predicted", "confusion", "importance"],
+            "random_forest": ["actual_predicted", "confusion", "importance"],
+            "neural": ["actual_predicted", "confusion", "importance"],
+            "svm": ["actual_predicted", "confusion", "importance"],
+            "xgboost": ["actual_predicted", "confusion", "importance"],
+            "naive_bayes": ["confusion"],
+            "automl": ["model_comparison", "actual_predicted", "confusion", "importance"],
             "bayesian_linear_regression": ["bayes_forest"],
             "bayesian_hierarchical_regression": ["bayes_caterpillar"],
             "bayesian_logistic_regression": ["bayes_forest"],

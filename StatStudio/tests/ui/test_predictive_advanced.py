@@ -3,10 +3,22 @@ from __future__ import annotations
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from statstudio.core.project import Project
 from statstudio.stats import predictive
 from statstudio.stats.results import AnalysisResult
-from statstudio.ui.dialogs.extended_dialogs import PredictiveDialog
+from statstudio.ui.command_catalog import build_catalog
+from statstudio.ui.dialogs.extended_dialogs import (
+    AutoModelDialog,
+    CARTDialog,
+    NaiveBayesDialog,
+    NeuralNetworkDialog,
+    PredictiveDialog,
+    RandomForestDialog,
+    SVMDialog,
+    XGBoostDialog,
+)
 from statstudio.ui.dialogs.help_topics import analysis_help_topic
+from statstudio.ui.main_window import MainWindow
 
 
 @pytest.fixture(scope="module")
@@ -24,19 +36,36 @@ def test_predictive_dialog_exposes_advanced_controls(app, sample_table):
     try:
         for name in ("cp_spin",):
             assert _visible(dialog, name)
-        for name in ("mtry_spin", "decay_spin", "max_iter_spin", "subsample_spin", "c_spin", "gamma_combo"):
+        for name in (
+            "mtry_spin",
+            "decay_spin",
+            "max_iter_spin",
+            "subsample_spin",
+            "c_spin",
+            "gamma_combo",
+            "rf_criterion_combo",
+            "var_smoothing_spin",
+            "activation_combo",
+            "solver_combo",
+        ):
             assert not _visible(dialog, name)
 
         dialog.type_combo.setCurrentText("Random Forest")
-        assert _visible(dialog, "mtry_spin")
+        for name in ("mtry_spin", "depth_spin", "unlimited_depth_check", "rf_criterion_combo"):
+            assert _visible(dialog, name)
 
         dialog.type_combo.setCurrentText("Neural Network")
         assert _visible(dialog, "decay_spin")
         assert _visible(dialog, "max_iter_spin")
+        assert _visible(dialog, "activation_combo")
+        assert _visible(dialog, "solver_combo")
 
         dialog.type_combo.setCurrentText("SVM")
         assert _visible(dialog, "c_spin")
         assert _visible(dialog, "gamma_combo")
+
+        dialog.type_combo.setCurrentText("Naive Bayes")
+        assert _visible(dialog, "var_smoothing_spin")
 
         dialog.type_combo.setCurrentText("XGBoost")
         for name in (
@@ -49,7 +78,20 @@ def test_predictive_dialog_exposes_advanced_controls(app, sample_table):
             assert _visible(dialog, name)
 
         dialog.type_combo.setCurrentText("Auto Model")
-        for name in ("cp_spin", "mtry_spin", "decay_spin", "max_iter_spin", "boost_depth_spin"):
+        for name in (
+            "cp_spin",
+            "mtry_spin",
+            "decay_spin",
+            "max_iter_spin",
+            "boost_depth_spin",
+            "activation_combo",
+            "solver_combo",
+            "subsample_spin",
+            "colsample_spin",
+            "min_child_weight_spin",
+            "reg_lambda_spin",
+            "reg_alpha_spin",
+        ):
             assert _visible(dialog, name)
         assert _visible(dialog, "depth_spin")
     finally:
@@ -77,6 +119,10 @@ def test_predictive_dialog_restores_all_saved_parameters(app, sample_table):
                 "c": 2.5,
                 "gamma": "auto",
                 "boost_depth": 4,
+                "split_criterion": "entropy",
+                "var_smoothing": 0.0001,
+                "activation": "relu",
+                "solver": "adam",
                 "validation": 15,
                 "seed": 7,
             }
@@ -95,6 +141,10 @@ def test_predictive_dialog_restores_all_saved_parameters(app, sample_table):
         assert dialog.c_spin.value() == pytest.approx(2.5)
         assert dialog.gamma_combo.currentText() == "Auto"
         assert dialog.boost_depth_spin.value() == 4
+        assert dialog.rf_criterion_combo.currentText() == "Entropy"
+        assert dialog.var_smoothing_spin.value() == pytest.approx(0.0001)
+        assert dialog.activation_combo.currentText() == "Relu"
+        assert dialog.solver_combo.currentText() == "Adam"
         assert dialog.validation_spin.value() == pytest.approx(15)
         assert dialog.seed_spin.value() == 7
 
@@ -143,6 +193,10 @@ def test_predictive_dialog_passes_advanced_parameters(app, sample_table, monkeyp
                 "reg_alpha": 0.5,
                 "c": 1.5,
                 "gamma": "auto",
+                "split_criterion": "entropy",
+                "var_smoothing": 0.001,
+                "activation": "tanh",
+                "solver": "adam",
                 "validation": 10,
                 "seed": 11,
             }
@@ -161,6 +215,8 @@ def test_predictive_dialog_passes_advanced_parameters(app, sample_table, monkeyp
         assert values["trees"] == 120
         assert values["mtry"] == 2
         assert values["min_leaf"] == 3
+        assert values["max_depth"] == 5
+        assert values["split_criterion"] == "entropy"
 
         dialog.type_combo.setCurrentText("Neural Network")
         PredictiveDialog._run_request(dialog._request())
@@ -168,12 +224,19 @@ def test_predictive_dialog_passes_advanced_parameters(app, sample_table, monkeyp
         assert values["hidden"] == 12
         assert values["decay"] == pytest.approx(0.01)
         assert values["max_iter"] == 600
+        assert values["activation"] == "tanh"
+        assert values["solver"] == "adam"
 
         dialog.type_combo.setCurrentText("SVM")
         PredictiveDialog._run_request(dialog._request())
         values = captured["svm_model"]
         assert values["c"] == pytest.approx(1.5)
         assert values["gamma"] == "auto"
+
+        dialog.type_combo.setCurrentText("Naive Bayes")
+        PredictiveDialog._run_request(dialog._request())
+        values = captured["naive_bayes"]
+        assert values["var_smoothing"] == pytest.approx(0.001)
 
         dialog.type_combo.setCurrentText("XGBoost")
         PredictiveDialog._run_request(dialog._request())
@@ -202,6 +265,13 @@ def test_predictive_dialog_passes_advanced_parameters(app, sample_table, monkeyp
         assert values["hidden"] == 12
         assert values["decay"] == pytest.approx(0.01)
         assert values["max_iter"] == 600
+        assert values["subsample"] == pytest.approx(0.9)
+        assert values["colsample"] == pytest.approx(0.8)
+        assert values["min_child_weight"] == pytest.approx(3.0)
+        assert values["reg_lambda"] == pytest.approx(2.0)
+        assert values["reg_alpha"] == pytest.approx(0.5)
+        assert values["activation"] == "tanh"
+        assert values["solver"] == "adam"
     finally:
         dialog.deleteLater()
 
@@ -220,8 +290,9 @@ def test_predictive_dialog_unlimited_depth_and_wide_ranges(app, sample_table):
         assert values["max_depth"] is None
 
         dialog.type_combo.setCurrentText("Random Forest")
-        assert not _visible(dialog, "unlimited_depth_check")
-        assert dialog.depth_spin.isEnabled()
+        assert _visible(dialog, "unlimited_depth_check")
+        assert not dialog.depth_spin.isEnabled()
+        assert dialog._request()["max_depth"] is None
 
         dialog.type_combo.setCurrentText("XGBoost")
         values = dialog._request()
@@ -267,7 +338,7 @@ def test_predictive_dialog_restores_unlimited_depth(app, sample_table):
         dialog.deleteLater()
 
 
-def test_predictive_dialog_forwards_unlimited_depth_only_for_cart_and_auto(app, sample_table, monkeypatch):
+def test_predictive_dialog_forwards_unlimited_depth_for_tree_models(app, sample_table, monkeypatch):
     dialog = PredictiveDialog(sample_table)
     captured: dict[str, dict] = {}
 
@@ -278,7 +349,7 @@ def test_predictive_dialog_forwards_unlimited_depth_only_for_cart_and_auto(app, 
 
         return run
 
-    for name in ("cart", "xgboost_model", "automl"):
+    for name in ("cart", "random_forest", "xgboost_model", "automl"):
         monkeypatch.setattr(predictive, name, capture(name))
 
     try:
@@ -288,6 +359,10 @@ def test_predictive_dialog_forwards_unlimited_depth_only_for_cart_and_auto(app, 
         dialog.type_combo.setCurrentText("CART")
         PredictiveDialog._run_request(dialog._request())
         assert captured["cart"]["max_depth"] is None
+
+        dialog.type_combo.setCurrentText("Random Forest")
+        PredictiveDialog._run_request(dialog._request())
+        assert captured["random_forest"]["max_depth"] is None
 
         dialog.type_combo.setCurrentText("XGBoost")
         PredictiveDialog._run_request(dialog._request())
@@ -299,3 +374,71 @@ def test_predictive_dialog_forwards_unlimited_depth_only_for_cart_and_auto(app, 
         assert captured["automl"]["boost_depth"] == dialog.boost_depth_spin.value()
     finally:
         dialog.deleteLater()
+
+
+def test_predictive_submenu_dialogs_and_catalog(app):
+    window = MainWindow(Project())
+    try:
+        analyze = next(action for action in window.menuBar().actions() if action.text().replace("&", "") == "Analyze")
+        modeling = next(action for action in analyze.menu().actions() if action.text() == "Regression && Multivariate")
+        predictive_menu = next(action for action in modeling.menu().actions() if action.text() == "Predictive Modeling")
+        labels = [action.text() for action in predictive_menu.menu().actions() if not action.isSeparator()]
+        assert labels == [
+            "CART (Decision Tree)...",
+            "Random Forest...",
+            "Neural Network...",
+            "Support Vector Machine...",
+            "Naive Bayes...",
+            "XGBoost...",
+            "Auto Model (Compare)...",
+        ]
+        expected = {
+            "cart": CARTDialog,
+            "random_forest": RandomForestDialog,
+            "neural": NeuralNetworkDialog,
+            "svm": SVMDialog,
+            "naive_bayes": NaiveBayesDialog,
+            "xgboost": XGBoostDialog,
+            "automl": AutoModelDialog,
+        }
+        for kind, dialog_class in expected.items():
+            assert window._dialog_for_analysis(kind) is dialog_class
+        catalog = build_catalog(window.menuBar())
+        for command_id in (
+            "analyze.predictive-cart",
+            "analyze.predictive-forest",
+            "analyze.predictive-neural",
+            "analyze.predictive-svm",
+            "analyze.predictive-naive-bayes",
+            "analyze.predictive-xgboost",
+            "analyze.predictive-auto",
+        ):
+            assert command_id in catalog, command_id
+    finally:
+        window.close()
+
+
+def test_fixed_predictive_dialogs_lock_model(app, sample_table):
+    for dialog_class, kind in [
+        (CARTDialog, "CART"),
+        (RandomForestDialog, "Random Forest"),
+        (NeuralNetworkDialog, "Neural Network"),
+        (SVMDialog, "SVM"),
+        (NaiveBayesDialog, "Naive Bayes"),
+        (XGBoostDialog, "XGBoost"),
+        (AutoModelDialog, "Auto Model"),
+    ]:
+        dialog = dialog_class(sample_table)
+        try:
+            assert dialog.windowTitle()
+            assert dialog.type_combo.currentText() == kind
+            assert not dialog.type_combo.isEnabled()
+            assert dialog._request()["kind"] == kind
+            if dialog_class is RandomForestDialog:
+                assert dialog.unlimited_depth_check.isChecked()
+                assert dialog._request()["max_depth"] is None
+            elif dialog_class is CARTDialog:
+                assert not dialog.unlimited_depth_check.isChecked()
+                assert dialog._request()["max_depth"] == dialog.depth_spin.value()
+        finally:
+            dialog.deleteLater()

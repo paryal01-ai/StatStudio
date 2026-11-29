@@ -6,12 +6,14 @@ from typing import Any
 _MODULES: dict[str, str] = {
     "ANOVADialog": "stats_dialogs",
     "AppendDialog": "table_dialogs",
+    "AutoModelDialog": "extended_dialogs",
     "BayesianANOVADialog": "bayesian_dialogs",
     "BayesianHierarchicalRegressionDialog": "bayesian_dialogs",
     "BayesianLinearRegressionDialog": "bayesian_dialogs",
     "BayesianLogisticRegressionDialog": "bayesian_dialogs",
     "BayesianOptimizationDialog": "bayesian_optimization_dialog",
     "BayesianTwoSampleDialog": "bayesian_dialogs",
+    "CARTDialog": "extended_dialogs",
     "ChiSquareDialog": "stats_dialogs",
     "ColumnManagerDialog": "table_dialogs",
     "ColumnPropertiesDialog": "table_dialogs",
@@ -46,6 +48,8 @@ _MODULES: dict[str, str] = {
     "MoodMedianDialog": "advanced_dialogs",
     "MultiResponseDialog": "advanced_dialogs",
     "MultivariateDialog": "stats_dialogs",
+    "NaiveBayesDialog": "extended_dialogs",
+    "NeuralNetworkDialog": "extended_dialogs",
     "NewColumnDialog": "table_dialogs",
     "NewTableDialog": "table_dialogs",
     "NormalityDialog": "stats_dialogs",
@@ -59,6 +63,7 @@ _MODULES: dict[str, str] = {
     "ProfilerDialog": "advanced_dialogs",
     "ProportionDialog": "stats_dialogs",
     "QualityDialog": "stats_dialogs",
+    "RandomForestDialog": "extended_dialogs",
     "RecodeDialog": "table_dialogs",
     "RegressionDialog": "stats_dialogs",
     "RegressionMultiResponseDialog": "stats_dialogs",
@@ -75,6 +80,7 @@ _MODULES: dict[str, str] = {
     "StackDialog": "table_dialogs",
     "StandardizeDialog": "table_dialogs",
     "STLDialog": "extended_dialogs",
+    "SVMDialog": "extended_dialogs",
     "SubsetColumnsDialog": "table_dialogs",
     "SurvivalDialog": "stats_dialogs",
     "TTestDialog": "stats_dialogs",
@@ -85,6 +91,7 @@ _MODULES: dict[str, str] = {
     "UnstackDialog": "table_dialogs",
     "WilcoxonDialog": "stats_dialogs",
     "WilcoxonOneDialog": "advanced_dialogs",
+    "XGBoostDialog": "extended_dialogs",
     "ZeroFailureReliabilityDialog": "extended_dialogs",
 }
 
@@ -108,12 +115,14 @@ class LazyDialog:
 
 ANOVADialog = LazyDialog("ANOVADialog")
 AppendDialog = LazyDialog("AppendDialog")
+AutoModelDialog = LazyDialog("AutoModelDialog")
 BayesianANOVADialog = LazyDialog("BayesianANOVADialog")
 BayesianHierarchicalRegressionDialog = LazyDialog("BayesianHierarchicalRegressionDialog")
 BayesianLinearRegressionDialog = LazyDialog("BayesianLinearRegressionDialog")
 BayesianLogisticRegressionDialog = LazyDialog("BayesianLogisticRegressionDialog")
 BayesianOptimizationDialog = LazyDialog("BayesianOptimizationDialog")
 BayesianTwoSampleDialog = LazyDialog("BayesianTwoSampleDialog")
+CARTDialog = LazyDialog("CARTDialog")
 ChiSquareDialog = LazyDialog("ChiSquareDialog")
 ColumnManagerDialog = LazyDialog("ColumnManagerDialog")
 ColumnPropertiesDialog = LazyDialog("ColumnPropertiesDialog")
@@ -148,6 +157,8 @@ MissingDialog = LazyDialog("MissingDialog")
 MoodMedianDialog = LazyDialog("MoodMedianDialog")
 MultiResponseDialog = LazyDialog("MultiResponseDialog")
 MultivariateDialog = LazyDialog("MultivariateDialog")
+NaiveBayesDialog = LazyDialog("NaiveBayesDialog")
+NeuralNetworkDialog = LazyDialog("NeuralNetworkDialog")
 NewColumnDialog = LazyDialog("NewColumnDialog")
 NewTableDialog = LazyDialog("NewTableDialog")
 NormalityDialog = LazyDialog("NormalityDialog")
@@ -161,6 +172,7 @@ ProcessScreeningDialog = LazyDialog("ProcessScreeningDialog")
 ProfilerDialog = LazyDialog("ProfilerDialog")
 ProportionDialog = LazyDialog("ProportionDialog")
 QualityDialog = LazyDialog("QualityDialog")
+RandomForestDialog = LazyDialog("RandomForestDialog")
 RecodeDialog = LazyDialog("RecodeDialog")
 RegressionDialog = LazyDialog("RegressionDialog")
 RegressionMultiResponseDialog = LazyDialog("RegressionMultiResponseDialog")
@@ -177,6 +189,7 @@ SplitDialog = LazyDialog("SplitDialog")
 StackDialog = LazyDialog("StackDialog")
 StandardizeDialog = LazyDialog("StandardizeDialog")
 STLDialog = LazyDialog("STLDialog")
+SVMDialog = LazyDialog("SVMDialog")
 SubsetColumnsDialog = LazyDialog("SubsetColumnsDialog")
 SurvivalDialog = LazyDialog("SurvivalDialog")
 TTestDialog = LazyDialog("TTestDialog")
@@ -187,6 +200,7 @@ TwoWayANOVADialog = LazyDialog("TwoWayANOVADialog")
 UnstackDialog = LazyDialog("UnstackDialog")
 WilcoxonDialog = LazyDialog("WilcoxonDialog")
 WilcoxonOneDialog = LazyDialog("WilcoxonOneDialog")
+XGBoostDialog = LazyDialog("XGBoostDialog")
 ZeroFailureReliabilityDialog = LazyDialog("ZeroFailureReliabilityDialog")
 
 __all__ = sorted(_MODULES)

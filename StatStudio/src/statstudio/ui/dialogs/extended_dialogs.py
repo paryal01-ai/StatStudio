@@ -280,6 +280,15 @@ class PredictiveDialog(BaseDialog):
         self.reg_alpha_spin = self.add_float("L1 regularization (XGBoost)", 0.0, 0.0, 1e6, 4)
         self.c_spin = self.add_float("Cost C (SVM)", 1.0, 0.0001, 1e6, 4)
         self.gamma_combo = self.add_combo("Gamma (SVM)", ["Scale", "Auto"], default="Scale")
+        self.gamma_combo.setEditable(True)
+        self.rf_criterion_combo = self.add_combo(
+            "Split criterion (Random Forest)",
+            ["Auto", "Gini", "Entropy", "Squared error", "Absolute error"],
+            default="Auto",
+        )
+        self.var_smoothing_spin = self.add_float("Variance smoothing (Naive Bayes)", 1e-9, 1e-12, 1.0, 12)
+        self.activation_combo = self.add_combo("Activation (neural)", ["Logistic", "Tanh", "Relu", "Identity"], default="Logistic")
+        self.solver_combo = self.add_combo("Solver (neural)", ["Lbfgs", "Adam", "Sgd"], default="Lbfgs")
         self.boost_depth_spin = self.add_int("Boosting depth (Auto Model)", 3, 1, 50)
         self.cp_spin.setSingleStep(0.01)
         self.decay_spin.setSingleStep(0.0001)
@@ -295,7 +304,7 @@ class PredictiveDialog(BaseDialog):
 
     def _update_depth_control(self, *_args) -> None:
         model = combo_value(self.type_combo) or "CART"
-        unlimited = model in {"CART", "Auto Model"} and self.unlimited_depth_check.isChecked()
+        unlimited = model in {"CART", "Random Forest", "Auto Model"} and self.unlimited_depth_check.isChecked()
         self.depth_spin.setEnabled(not unlimited)
 
     def _set_visible(self, widget, visible: bool) -> None:
@@ -305,10 +314,18 @@ class PredictiveDialog(BaseDialog):
         model = combo_value(self.type_combo) or "CART"
         visible = {
             "CART": {"criterion_combo", "depth_spin", "unlimited_depth_check", "leaf_spin", "cp_spin"},
-            "Random Forest": {"criterion_combo", "leaf_spin", "trees_spin", "mtry_spin"},
-            "Neural Network": {"criterion_combo", "hidden_spin", "decay_spin", "max_iter_spin"},
+            "Random Forest": {
+                "criterion_combo",
+                "depth_spin",
+                "unlimited_depth_check",
+                "leaf_spin",
+                "trees_spin",
+                "mtry_spin",
+                "rf_criterion_combo",
+            },
+            "Neural Network": {"criterion_combo", "hidden_spin", "decay_spin", "max_iter_spin", "activation_combo", "solver_combo"},
             "SVM": {"criterion_combo", "c_spin", "gamma_combo"},
-            "Naive Bayes": set(),
+            "Naive Bayes": {"var_smoothing_spin"},
             "XGBoost": {
                 "criterion_combo",
                 "depth_spin",
@@ -335,6 +352,13 @@ class PredictiveDialog(BaseDialog):
                 "cp_spin",
                 "decay_spin",
                 "max_iter_spin",
+                "activation_combo",
+                "solver_combo",
+                "subsample_spin",
+                "colsample_spin",
+                "min_child_weight_spin",
+                "reg_lambda_spin",
+                "reg_alpha_spin",
             },
         }.get(model, set())
         widgets = {
@@ -359,6 +383,10 @@ class PredictiveDialog(BaseDialog):
             "reg_alpha_spin": self.reg_alpha_spin,
             "c_spin": self.c_spin,
             "gamma_combo": self.gamma_combo,
+            "rf_criterion_combo": self.rf_criterion_combo,
+            "var_smoothing_spin": self.var_smoothing_spin,
+            "activation_combo": self.activation_combo,
+            "solver_combo": self.solver_combo,
         }
         for name, widget in widgets.items():
             self._set_visible(widget, name in visible)
@@ -371,7 +399,27 @@ class PredictiveDialog(BaseDialog):
             self.criterion_combo.setCurrentText({"auto": "Auto", "regression": "Regression", "classification": "Classification"}.get(str(criterion).lower(), str(criterion).title()))
         gamma = params.pop("gamma", None)
         if gamma is not None:
-            self.gamma_combo.setCurrentText("Auto" if str(gamma).lower() == "auto" else "Scale")
+            text = str(gamma)
+            lowered = text.lower()
+            self.gamma_combo.setCurrentText("Auto" if lowered == "auto" else "Scale" if lowered == "scale" else text)
+        for key in ("split_criterion", "rf_criterion"):
+            if key in params:
+                value = params.pop(key)
+                label = {
+                    "gini": "Gini",
+                    "entropy": "Entropy",
+                    "squared_error": "Squared error",
+                    "absolute_error": "Absolute error",
+                }.get(str(value).lower(), "Auto")
+                self.rf_criterion_combo.setCurrentText(label)
+                break
+        for key, combo, labels in (
+            ("activation", self.activation_combo, {"logistic": "Logistic", "tanh": "Tanh", "relu": "Relu", "identity": "Identity"}),
+            ("solver", self.solver_combo, {"lbfgs": "Lbfgs", "adam": "Adam", "sgd": "Sgd"}),
+        ):
+            if key in params:
+                value = params.pop(key)
+                combo.setCurrentText(labels.get(str(value).lower(), str(value).title()))
         for key in ("mtry", "rf_mtry"):
             if key in params:
                 value = params.pop(key)
@@ -401,6 +449,7 @@ class PredictiveDialog(BaseDialog):
             "c": self.c_spin,
             "folds": self.folds_spin,
             "validation": self.validation_spin,
+            "var_smoothing": self.var_smoothing_spin,
         }
         for key, widget in aliases.items():
             if params.get(key) is not None:
@@ -426,7 +475,24 @@ class PredictiveDialog(BaseDialog):
         predictors = [p for p in self.predictors.checked_items() if p != response]
         criterion = {"Auto": "auto", "Regression": "regression", "Classification": "classification"}.get(combo_value(self.criterion_combo) or "Auto", "auto")
         kind = combo_value(self.type_combo)
-        unlimited_depth = self.unlimited_depth_check.isChecked() and kind in {"CART", "Auto Model"}
+        unlimited_depth = self.unlimited_depth_check.isChecked() and kind in {"CART", "Random Forest", "Auto Model"}
+        rf_criterion = {
+            "Auto": None,
+            "Gini": "gini",
+            "Entropy": "entropy",
+            "Squared error": "squared_error",
+            "Absolute error": "absolute_error",
+        }.get(combo_value(self.rf_criterion_combo) or "Auto")
+        gamma_text = (self.gamma_combo.currentText() or "scale").strip().lower()
+        if gamma_text in {"scale", "auto"}:
+            gamma: float | str = gamma_text
+        else:
+            try:
+                gamma = float(gamma_text)
+            except ValueError:
+                gamma = "scale"
+        activation = (combo_value(self.activation_combo) or "Logistic").lower()
+        solver = (combo_value(self.solver_combo) or "Lbfgs").lower()
         return {
             "df": self.df,
             "response": response,
@@ -452,8 +518,12 @@ class PredictiveDialog(BaseDialog):
             "reg_lambda": self.reg_lambda_spin.value(),
             "reg_alpha": self.reg_alpha_spin.value(),
             "c": self.c_spin.value(),
-            "gamma": (combo_value(self.gamma_combo) or "scale").lower(),
+            "gamma": gamma,
             "folds": self.folds_spin.value(),
+            "rf_criterion": rf_criterion,
+            "var_smoothing": self.var_smoothing_spin.value(),
+            "activation": activation,
+            "solver": solver,
         }
 
     @staticmethod
@@ -486,6 +556,8 @@ class PredictiveDialog(BaseDialog):
                 trees=values["trees"],
                 mtry=values["mtry"],
                 min_leaf=values["leaf"],
+                max_depth=values["max_depth"],
+                split_criterion=values["rf_criterion"],
                 validation=validation,
                 seed=seed,
             )
@@ -498,6 +570,8 @@ class PredictiveDialog(BaseDialog):
                 hidden=values["hidden"],
                 decay=values["decay"],
                 max_iter=values["max_iter"],
+                activation=values["activation"],
+                solver=values["solver"],
                 validation=validation,
                 seed=seed,
             )
@@ -518,6 +592,7 @@ class PredictiveDialog(BaseDialog):
                 response=response,
                 predictors=predictors,
                 criterion="classification",
+                var_smoothing=values["var_smoothing"],
                 validation=validation,
                 seed=seed,
             )
@@ -557,6 +632,13 @@ class PredictiveDialog(BaseDialog):
             hidden=values["hidden"],
             decay=values["decay"],
             max_iter=values["max_iter"],
+            subsample=values["subsample"],
+            colsample=values["colsample"],
+            min_child_weight=values["min_child_weight"],
+            reg_lambda=values["reg_lambda"],
+            reg_alpha=values["reg_alpha"],
+            activation=values["activation"],
+            solver=values["solver"],
         )
 
     def make_job(self):
@@ -565,6 +647,60 @@ class PredictiveDialog(BaseDialog):
 
     def compute(self) -> AnalysisResult:
         return self.finish(self._run_request(self._request()))
+
+
+class _FixedPredictiveDialog(PredictiveDialog):
+    MODEL = ""
+    TITLE = ""
+
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, parent)
+        self.setWindowTitle(self.TITLE or self.MODEL)
+        self.type_combo.setCurrentText(self.MODEL)
+        self.type_combo.setEnabled(False)
+        self._set_visible(self.type_combo, False)
+
+    def apply_kind(self, kind: str) -> None:
+        return None
+
+
+class CARTDialog(_FixedPredictiveDialog):
+    MODEL = "CART"
+    TITLE = "CART (Decision Tree)"
+
+
+class RandomForestDialog(_FixedPredictiveDialog):
+    MODEL = "Random Forest"
+    TITLE = "Random Forest"
+
+    def __init__(self, table: DataTable, parent=None) -> None:
+        super().__init__(table, parent)
+        self.unlimited_depth_check.setChecked(True)
+
+
+class NeuralNetworkDialog(_FixedPredictiveDialog):
+    MODEL = "Neural Network"
+    TITLE = "Neural Network"
+
+
+class SVMDialog(_FixedPredictiveDialog):
+    MODEL = "SVM"
+    TITLE = "Support Vector Machine"
+
+
+class NaiveBayesDialog(_FixedPredictiveDialog):
+    MODEL = "Naive Bayes"
+    TITLE = "Naive Bayes"
+
+
+class XGBoostDialog(_FixedPredictiveDialog):
+    MODEL = "XGBoost"
+    TITLE = "XGBoost"
+
+
+class AutoModelDialog(_FixedPredictiveDialog):
+    MODEL = "Auto Model"
+    TITLE = "Auto Model (Compare)"
 
 
 class GageRRDialog(BaseDialog):

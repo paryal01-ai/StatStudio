@@ -149,8 +149,10 @@ def test_multilevel_factorial():
 def test_predictive_classification_labels(sample_frame):
     frame = sample_frame.assign(label=(sample_frame["y"] > sample_frame["y"].median()).map({True: "high", False: "low"}))
     result = predictive.random_forest(frame, "label", ["x", "z"], criterion="classification", trees=25, validation=20)
-    prediction = [table for table in result.tables if table.title == "Predictions"][0].frame
-    assert set(prediction["Predicted"].unique()) <= {"high", "low"}
+    confusion = [table for table in result.tables if table.title == "Confusion Matrix"][0].frame
+    labels = set(confusion.columns) - {"Actual"}
+    assert {"high", "low"} <= labels | set(confusion["Actual"].astype(str))
+    assert not any(table.title == "Predictions" for table in result.tables)
     assert any(plot.kind == "roc" for plot in result.plots)
 
 

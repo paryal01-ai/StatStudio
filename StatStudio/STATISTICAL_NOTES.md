@@ -79,8 +79,16 @@ software before regulated or publication-critical use.
     matching R's `decompose` edge handling.
   - Nested and expanded Gage R&R use balanced nested part coding and pooled
     crossed-factorial mean squares.
-  - Neural networks standardize predictors and the regression target, and use
-    a logistic hidden layer with an LBFGS solver.
+  - Neural networks standardize predictors and the regression target; the
+    hidden-layer activation (logistic, tanh, ReLU, or identity) and solver
+    (LBFGS, Adam, or SGD) are configurable, defaulting to logistic/LBFGS.
+  - Random forests can bound tree depth (unlimited by default) and choose a
+    split criterion (Gini/entropy for classification, squared/absolute error
+    for regression); splitting uses `mtry` predictors per node.
+  - Naive Bayes adds a variance-smoothing term to feature variances
+    (default 1e-9) for numerical stability.
+  - Auto Model's XGBoost candidate tunes row/column subsampling, minimum child
+    weight, and L1/L2 regularization alongside rounds, depth, and learning rate.
   - Mixed models use effect coding for nominal fixed effects and a CG REML
     optimizer; coefficients and variance components are reported directly.
   - Bayesian one-way ANOVA uses an explicit half-normal between-group SD with

@@ -63,12 +63,13 @@ For a development checkout, see [Run from source](#run-from-source).
   multi-response optimization
 - PCA, factor analysis, k-means and hierarchical clustering, discriminant
   analysis (LDA/QDA), canonical correlation, and MANOVA
-- Predictive modeling with CART, Random Forest, Neural Network, SVM, Naive
-  Bayes, XGBoost, and Auto Model; holdout/cross-validation, performance metrics,
-  feature importance, confusion matrices, ROC plots, and model-specific tuning
-  for cp, mtry, neural decay/iterations, XGBoost sampling/regularization,
-  SVM C/gamma, holdouts up to 99.9% when enough training data remains, and
-  unlimited CART depth
+- Predictive modeling submenu with dedicated dialogs for CART, Random Forest,
+  Neural Network, SVM, Naive Bayes, XGBoost, and Auto Model; holdout/cross-validation,
+  performance metrics, feature importance, confusion matrices, ROC and Actual vs
+  Predicted plots, and model-specific tuning for cp, mtry, split criterion,
+  random-forest depth, neural decay/iterations/activation/solver, XGBoost
+  sampling/regularization, SVM C/gamma, Naive Bayes variance smoothing, holdouts
+  up to 99.9% when enough training data remains, and unlimited tree depth
 - Bayesian linear/logistic regression, two-sample comparisons, one-way ANOVA,
   and hierarchical/multilevel regression with partially pooled random intercepts
   and optional random slopes, all with MCMC diagnostics and posterior/predictive

@@ -445,7 +445,8 @@ def test_predictive_dialog_shows_relevant_inputs(app, sample_table):
         assert visible("criterion_combo")
         assert visible("leaf_spin")
         assert visible("trees_spin")
-        assert not visible("depth_spin")
+        assert visible("depth_spin")
+        assert visible("unlimited_depth_check")
 
         dialog.type_combo.setCurrentText("Neural Network")
         assert visible("criterion_combo")

@@ -19,18 +19,44 @@ from statstudio.stats.results import AnalysisResult
         ),
         (
             "random_forest",
-            {"response": "y", "predictors": ["x"], "trees": 250, "mtry": 3, "min_leaf": 2},
-            ("trees=250", "mtry=3", "min_leaf=2"),
+            {
+                "response": "y",
+                "predictors": ["x"],
+                "trees": 250,
+                "mtry": 3,
+                "min_leaf": 2,
+                "max_depth": 4,
+                "split_criterion": "entropy",
+            },
+            ("trees=250", "mtry=3", "min_leaf=2", "max_depth=4", "split_criterion='entropy'"),
         ),
         (
             "neural",
-            {"response": "y", "predictors": ["x"], "hidden": 8, "decay": 0.01, "max_iter": 700},
-            ("hidden=8", "decay=0.01", "max_iter=700"),
+            {
+                "response": "y",
+                "predictors": ["x"],
+                "hidden": 8,
+                "decay": 0.01,
+                "max_iter": 700,
+                "activation": "tanh",
+                "solver": "adam",
+            },
+            ("hidden=8", "decay=0.01", "max_iter=700", "activation='tanh'", "solver='adam'"),
         ),
         (
             "svm",
             {"response": "y", "predictors": ["x"], "c": 2.0, "gamma": "auto"},
             ("c=2.0", "gamma='auto'"),
+        ),
+        (
+            "svm",
+            {"response": "y", "predictors": ["x"], "c": 2.0, "gamma": 0.5},
+            ("c=2.0", "gamma=0.5"),
+        ),
+        (
+            "naive_bayes",
+            {"response": "y", "predictors": ["x"], "var_smoothing": 0.001},
+            ("var_smoothing=0.001",),
         ),
         (
             "xgboost",
@@ -94,6 +120,13 @@ def test_automl_result_and_replay_preserve_all_candidate_parameters():
         hidden=4,
         decay=0.01,
         max_iter=200,
+        subsample=0.8,
+        colsample=0.7,
+        min_child_weight=3.0,
+        reg_lambda=2.0,
+        reg_alpha=0.5,
+        activation="tanh",
+        solver="adam",
     )
     assert result.params["rf_min_leaf"] == 4
     assert result.params["max_depth"] is None
@@ -110,5 +143,12 @@ def test_automl_result_and_replay_preserve_all_candidate_parameters():
         "hidden=4",
         "decay=0.01",
         "max_iter=200",
+        "subsample=0.8",
+        "colsample=0.7",
+        "min_child_weight=3.0",
+        "reg_lambda=2.0",
+        "reg_alpha=0.5",
+        "activation='tanh'",
+        "solver='adam'",
     ):
         assert fragment in code
