@@ -111,7 +111,7 @@ def _infer_modeling_type(series: pd.Series) -> str:
 
 
 def infer_specs(df: pd.DataFrame, specs: dict[str, ColumnSpec] | None = None) -> dict[str, ColumnSpec]:
-    specs = dict(specs or {})
+    specs = {key: ColumnSpec.from_dict(value.to_dict()) for key, value in (specs or {}).items()}
     for column in df.columns:
         if column in specs:
             specs[column].name = str(column)
@@ -126,6 +126,35 @@ def infer_specs(df: pd.DataFrame, specs: dict[str, ColumnSpec] | None = None) ->
 
 
 ROW_COLORS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#999999"]
+
+def _encode_row_key(value: Any) -> str:
+    if isinstance(value, (bool, np.bool_)):
+        return f"bool:{bool(value)}"
+    if isinstance(value, (int, np.integer)):
+        return f"int:{int(value)}"
+    if isinstance(value, (float, np.floating)):
+        return f"float:{float(value)!r}"
+    return f"str:{value}"
+
+
+def _decode_row_key(value: str) -> Any | None:
+    if value.startswith("int:"):
+        try:
+            return int(value[4:])
+        except ValueError:
+            return None
+    if value.startswith("float:"):
+        try:
+            return float(value[6:])
+        except ValueError:
+            return None
+    if value.startswith("bool:"):
+        return value[5:] == "True"
+    if value.startswith("str:"):
+        return value[4:]
+    return None
+
+
 ROW_MARKERS = ["circle", "square", "diamond", "triangle", "cross", "x"]
 
 
@@ -151,6 +180,7 @@ class DataTable:
         formula_errors: dict[str, str] | None = None,
     ) -> None:
         df = df.copy()
+        original_names = [str(column) for column in df.columns]
         names: list[str] = []
         used: set[str] = set()
         for index, column in enumerate(df.columns):
@@ -163,6 +193,12 @@ class DataTable:
             used.add(col_name)
             names.append(col_name)
         df.columns = names
+        if specs:
+            specs = {
+                new_name: specs[original]
+                for original, new_name in zip(original_names, names)
+                if original in specs
+            }
         if df.index.has_duplicates:
             df = df.reset_index(drop=True)
         self._df = df
@@ -376,6 +412,8 @@ class DataTable:
                 modeling_type=_infer_modeling_type(series),
                 formula=formula,
             )
+        else:
+            spec = ColumnSpec.from_dict(spec.to_dict())
         spec.name = name
         if formula is not None:
             spec.formula = formula
@@ -415,6 +453,8 @@ class DataTable:
                 data_type=_infer_data_type(series),
                 modeling_type=_infer_modeling_type(series),
             )
+        else:
+            spec = ColumnSpec.from_dict(spec.to_dict())
         spec.name = name
         self.specs[name] = spec
         self.modified = True
@@ -527,6 +567,7 @@ class DataTable:
         if old in self.hidden_columns:
             self.hidden_columns.discard(old)
             self.hidden_columns.add(new)
+        self.sort_spec = [(new if column == old else column, ascending) for column, ascending in self.sort_spec]
         self.modified = True
 
     def set_excluded(self, row_ids: Iterable[Any], excluded: bool = True) -> None:
@@ -718,9 +759,9 @@ class DataTable:
             "excluded_rows": list(self.excluded_rows),
             "hidden_columns": sorted(self.hidden_columns),
             "hidden_rows": list(self.hidden_rows),
-            "row_labels": {str(k): v for k, v in self.row_labels.items()},
-            "row_colors": {str(k): v for k, v in self.row_colors.items()},
-            "row_markers": {str(k): v for k, v in self.row_markers.items()},
+            "row_labels": {_encode_row_key(k): v for k, v in self.row_labels.items()},
+            "row_colors": {_encode_row_key(k): v for k, v in self.row_colors.items()},
+            "row_markers": {_encode_row_key(k): v for k, v in self.row_markers.items()},
             "scripts": [script.to_dict() for script in self.scripts],
             "formula_errors": self.formula_errors,
         }
@@ -735,13 +776,24 @@ class DataTable:
             if not isinstance(value, dict):
                 raise ValueError(f"Invalid column specification for {key!r}.")
             specs[str(key)] = ColumnSpec.from_dict(value)
-        index_map = {str(row_id): row_id for row_id in df.index}
+        encoded_map = {_encode_row_key(row_id): row_id for row_id in df.index}
+        legacy_map = {str(row_id): row_id for row_id in df.index}
 
         def restore_ids(values: Iterable[Any]) -> list[Any]:
-            return [index_map.get(str(v), v) for v in values or []]
+            return [legacy_map.get(str(v), v) for v in values or []]
 
         def restore_map(mapping: dict[str, Any]) -> dict[Any, Any]:
-            return {index_map.get(str(k), k): v for k, v in (mapping or {}).items()}
+            restored = {}
+            for key, value in (mapping or {}).items():
+                if key in encoded_map:
+                    restored[encoded_map[key]] = value
+                    continue
+                decoded = _decode_row_key(key)
+                if decoded is not None and _encode_row_key(decoded) in encoded_map:
+                    restored[encoded_map[_encode_row_key(decoded)]] = value
+                else:
+                    restored[legacy_map.get(str(key), key)] = value
+            return restored
 
         return cls(
             df,

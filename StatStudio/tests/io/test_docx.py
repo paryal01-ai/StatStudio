@@ -27,3 +27,21 @@ def test_write_docx(tmp_path):
         document = archive.read("word/document.xml").decode("utf-8")
         assert "Test Report" in document
         assert "Section" in document
+
+
+def test_write_docx_strips_illegal_xml_control_characters(tmp_path):
+    from xml.etree import ElementTree
+
+    path = write_docx(
+        tmp_path / "control.docx",
+        "Title\x00\x08\x0b",
+        [("paragraph", "bad\x01text"), ("table", pd.DataFrame({"A": ["x\x02y"]}))],
+    )
+    with zipfile.ZipFile(path) as archive:
+        document = archive.read("word/document.xml")
+    ElementTree.fromstring(document)
+    text = document.decode("utf-8")
+    assert "Title" in text
+    assert "badtext" in text
+    assert "xy" in text
+    assert "\x00" not in text

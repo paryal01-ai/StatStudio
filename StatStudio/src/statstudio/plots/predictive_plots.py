@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 from matplotlib.colors import to_rgba
 
 from statstudio.plots.common import color, frame, new_figure, numeric, rotate_labels, style_axes
@@ -64,7 +65,7 @@ def interaction_grouped(spec: PlotSpec):
     if group_name and group_name in data.columns:
         for index, (label, chunk) in enumerate(data.groupby(group_name, dropna=False, sort=True)):
             means = numeric(chunk, y_name).groupby(chunk[x_name]).mean()
-            ax.plot([str(v) for v in means.index], means.to_numpy(), marker="o", linewidth=2, color=color(index), label=str(label))
+            ax.plot([str(v) for v in means.index], means.to_numpy(), marker="o", linewidth=2, color=color(index), label="Missing" if pd.isna(label) else str(label))
         ax.legend(title=str(group_name), frameon=False, fontsize=8)
     else:
         means = numeric(data, y_name).groupby(data[x_name]).mean()

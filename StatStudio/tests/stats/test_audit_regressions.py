@@ -366,3 +366,48 @@ def test_acf_pacf_requires_at_least_three_observations():
     with pytest.raises(ValueError):
         timeseries.acf_pacf(pd.DataFrame({"x": [1.0]}), "x")
 
+
+
+def test_linear_regression_drops_constant_predictors():
+    from statstudio.stats import regression
+
+    frame = pd.DataFrame({"y": [1.0, 2.0, 3.0, 4.0, 5.0], "x": [1.0] * 5, "z": [1.0, 2.0, 1.0, 2.0, 3.0]})
+    result = regression.linear_regression(frame, "y", ["x", "z"])
+    assert result.params["dropped_constant"] == ["x"]
+    assert "x" not in result.params["predictors"]
+
+
+def test_polynomial_regression_rejects_constant_predictor():
+    from statstudio.stats import regression
+
+    frame = pd.DataFrame({"y": [1.0, 2.0, 3.0], "x": [2.0, 2.0, 2.0]})
+    with pytest.raises(ValueError, match="constant"):
+        regression.polynomial_regression(frame, "y", "x")
+
+
+def test_logistic_regression_allows_explicit_positive_class():
+    from statstudio.stats import regression
+
+    frame = pd.DataFrame({"y": ["No", "No", "Yes", "Yes"] * 5, "x": list(range(20))})
+    result = regression.logistic_regression(frame, "y", ["x"], positive="No")
+    assert result.params["positive"] == "No"
+
+
+def test_logistic_regression_rejects_separated_data():
+    from statstudio.stats import regression
+
+    frame = pd.DataFrame({"y": [0, 0, 0, 1, 1, 1], "x": [-3, -2, -1, 1, 2, 3]})
+    with pytest.raises(ValueError, match="converge|non-finite"):
+        regression.logistic_regression(frame, "y", ["x"])
+
+
+def test_exponential_two_parameter_fit_does_not_use_lilliefors():
+    from statstudio.stats import distributions
+
+    rng = np.random.default_rng(7)
+    frame = pd.DataFrame({"x": rng.exponential(scale=2.0, size=80) + 5.0})
+    result = distributions.fit_distribution(frame, "x", "expon", bootstrap_ks=True, seed=123)
+    metrics = next(table.frame for table in result.tables if "Metric" in table.frame.columns)
+    labels = metrics["Metric"].astype(str).tolist()
+    assert "KS p-value (Lilliefors)" not in labels
+    assert "KS p-value (parametric bootstrap)" in labels

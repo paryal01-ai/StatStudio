@@ -54,38 +54,47 @@ class PluginRegistry:
         self._lock = threading.RLock()
 
     def register_analysis(self, plugin: AnalysisPlugin) -> AnalysisPlugin:
-        if plugin.id in self.analyses:
-            raise ValueError(f"Duplicate analysis plugin: {plugin.id}")
-        self.analyses[plugin.id] = plugin
-        return plugin
+        with self._lock:
+            if plugin.id in self.analyses:
+                raise ValueError(f"Duplicate analysis plugin: {plugin.id}")
+            self.analyses[plugin.id] = plugin
+            return plugin
 
     def register_plot(self, plugin: PlotPlugin) -> PlotPlugin:
-        if plugin.kind in self.plots:
-            raise ValueError(f"Duplicate plot plugin: {plugin.kind}")
-        self.plots[plugin.kind] = plugin
-        return plugin
+        with self._lock:
+            if plugin.kind in self.plots:
+                raise ValueError(f"Duplicate plot plugin: {plugin.kind}")
+            self.plots[plugin.kind] = plugin
+            return plugin
 
     def discover(self) -> None:
         with self._lock:
             if self.discovered or self._discovering:
                 return
             self._discovering = True
+            self.errors.clear()
+            had_error = False
             try:
-                for group, register in (
-                    ("statstudio.analyses", self.register_analysis),
-                    ("statstudio.plots", self.register_plot),
+                for group, register, target, key_name in (
+                    ("statstudio.analyses", self.register_analysis, self.analyses, "id"),
+                    ("statstudio.plots", self.register_plot, self.plots, "kind"),
                 ):
                     try:
                         entry_points = importlib.metadata.entry_points(group=group)
                     except Exception as exc:  # pragma: no cover - metadata backend failures
                         self.errors.append(f"{group}: {exc}")
+                        had_error = True
                         continue
                     for entry_point in entry_points:
                         try:
-                            register(entry_point.load())
+                            plugin = entry_point.load()
+                            if getattr(plugin, key_name, None) in target:
+                                continue
+                            register(plugin)
                         except Exception as exc:
                             self.errors.append(f"{entry_point.name}: {exc}")
-                self.discovered = True
+                            had_error = True
+                self.discovered = not had_error
             finally:
                 self._discovering = False
 

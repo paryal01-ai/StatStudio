@@ -147,6 +147,7 @@ def sync_tables(project: Project, namespace: dict[str, object], original_table: 
             if not isinstance(candidate, DataTable):
                 continue
             desired.add(str(name))
+            desired.add(str(candidate.name))
             existing = project.find_table(name)
             if existing is None:
                 candidate.name = str(name)

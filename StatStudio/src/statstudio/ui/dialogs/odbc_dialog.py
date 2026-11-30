@@ -311,7 +311,7 @@ class ODBCDialog(IndependentDialog):
         start_job(
             self,
             "Previewing Query",
-            lambda token, progress: odbc.preview_query(profile, query, limit),
+            lambda token, progress: odbc.preview_query(profile, query, limit, cancel=token.is_cancelled),
             on_result=self._show_preview,
             on_error=lambda message, details: QMessageBox.critical(self, "Preview failed", f"{message}\n\n{details}".strip()),
         )
@@ -336,7 +336,7 @@ class ODBCDialog(IndependentDialog):
         start_job(
             self,
             "Importing from ODBC",
-            lambda token, progress: odbc.import_query(profile, query, table_name),
+            lambda token, progress: odbc.import_query(profile, query, table_name, cancel=token.is_cancelled),
             on_result=finished,
             on_error=lambda message, details: QMessageBox.critical(self, "Import failed", f"{message}\n\n{details}".strip()),
         )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import warnings
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -83,10 +84,27 @@ def _convert_date_columns(frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
+def _detect_encoding(path: Path) -> str | None:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(4)
+    except OSError:
+        return None
+    if head.startswith(b"\xff\xfe") or head.startswith(b"\xfe\xff"):
+        return "utf-16"
+    if head.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+    return None
+
+
 def _read_csv(path: Path, options: CSVOptions) -> pd.DataFrame:
-    encodings = [options.encoding] if options.encoding else ["utf-8-sig", "utf-8", "latin-1"]
+    if options.encoding:
+        encodings = [options.encoding]
+    else:
+        detected = _detect_encoding(path)
+        encodings = [detected] if detected else ["utf-8-sig", "utf-8", "cp1252"]
     last_error: Exception | None = None
-    for encoding in encodings:
+    for index, encoding in enumerate(encodings):
         if encoding is None:
             continue
         try:
@@ -112,11 +130,19 @@ def _read_csv(path: Path, options: CSVOptions) -> pd.DataFrame:
                 frame.columns = [f"Column {i + 1}" for i in range(frame.shape[1])]
             else:
                 frame = pd.read_csv(path, **kwargs)
+            if index:
+                warnings.warn(
+                    f"Could not decode {path.name} as UTF-8; falling back to {encoding}.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
             return _convert_date_columns(frame)
-        except Exception as exc:  # pragma: no cover - encoding fallbacks
+        except UnicodeError as exc:
             last_error = exc
             continue
-    raise FileImportError(f"Could not read {path.name}: {last_error}")
+        except Exception as exc:
+            raise FileImportError(f"Could not read {path.name}: {exc}") from exc
+    raise FileImportError(f"Could not decode {path.name}: {last_error}")
 
 
 def read_file(path: str | Path, options: CSVOptions | None = None, sheet_name: str | int = 0) -> DataTable:
@@ -191,7 +217,10 @@ def parse_clipboard_frame(text: str, delimiter: str | None = None, header: bool 
 
 
 def read_clipboard() -> DataTable:
-    frame = pd.read_clipboard()
+    try:
+        frame = pd.read_clipboard()
+    except Exception as exc:
+        raise FileImportError(f"Could not read the clipboard: {exc}") from exc
     return DataTable(_clean_frame(frame), name="Clipboard", source="Clipboard")
 
 

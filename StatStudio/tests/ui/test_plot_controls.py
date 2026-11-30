@@ -761,3 +761,18 @@ def test_legacy_spc_plot_params_still_include_paired_range_chart(app):
         assert [plot.title for plot in result.plots] == ["X-bar Chart (XBAR_R)", "Range Chart"]
     finally:
         window.close()
+
+
+def test_rebuild_plot_clears_stale_png_cache(app):
+    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]})
+    result = AnalysisResult(title="Scatter", analysis_type="plot", source_table="T")
+    plot = PlotSpec("scatter", {"x": "x", "y": "y"}, data=frame, row_ids=[0, 1, 2])
+    plot.png_cache = "stale"
+    result.plots.append(plot)
+    view = ReportView(result)
+    try:
+        view._rebuild_plot_view(plot)
+        assert plot.png_cache != "stale"
+        assert plot.png_cache and plot.png_cache.startswith("iVBOR")
+    finally:
+        view.deleteLater()

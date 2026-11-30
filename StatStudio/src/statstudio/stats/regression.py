@@ -59,6 +59,44 @@ def _clean(df: pd.DataFrame, response: str, predictors: Sequence[str]) -> pd.Dat
     return frame.dropna()
 
 
+def _constant_predictors(frame: pd.DataFrame, predictors: Sequence[str]) -> list[str]:
+    return [name for name in predictors if frame[name].dropna().nunique() <= 1]
+
+
+def _resolve_positive(values: Sequence[Any], positive: Any | None) -> Any:
+    unique = list(pd.unique(values))
+    if positive is not None:
+        if positive not in unique:
+            raise ValueError(f"Positive value {positive!r} is not present in the response.")
+        return positive
+    if set(unique) == {0, 1}:
+        return 1
+    if all(isinstance(value, (bool, np.bool_)) for value in unique):
+        return True
+    try:
+        return max(unique)
+    except TypeError:
+        return sorted(unique, key=str)[-1]
+
+
+def _check_convergence(result: Any, label: str) -> None:
+    retvals = getattr(result, "mle_retvals", None)
+    converged = None
+    if isinstance(retvals, dict) and "converged" in retvals:
+        converged = bool(retvals["converged"])
+    elif hasattr(result, "converged"):
+        converged = bool(result.converged)
+    if converged is False:
+        raise ValueError(
+            f"{label} did not converge. The data may be separated, collinear, or poorly scaled."
+        )
+    parameters = np.asarray(getattr(result, "params", []), dtype=float)
+    if parameters.size and not np.isfinite(parameters).all():
+        raise ValueError(
+            f"{label} produced non-finite coefficients. The data may be separated, collinear, or poorly scaled."
+        )
+
+
 def _coefficient_table(result, exponential: bool = False, exponential_label: str = "Odds Ratio") -> pd.DataFrame:
     conf = np.asarray(result.conf_int())
     parameters = np.asarray(result.params)
@@ -425,6 +463,11 @@ def linear_regression(
         frame = frame.dropna(subset=[weight])
         if (frame[weight] < 0).any():
             raise ValueError("Weights cannot be negative.")
+    dropped_constant = _constant_predictors(frame, predictors)
+    if dropped_constant:
+        predictors = [name for name in predictors if name not in dropped_constant]
+        if not predictors:
+            raise ValueError("All predictors are constant; there is nothing to estimate.")
     formula = _formula(response, predictors, frame, interactions)
     model = smf.wls(formula, data=frame, weights=frame[weight]).fit() if weight else smf.ols(formula, data=frame).fit()
     design = np.asarray(model.model.exog, dtype=float)
@@ -437,7 +480,7 @@ def linear_regression(
     result = AnalysisResult(
         title=f"Linear Regression: {response}",
         analysis_type="linear_regression",
-        params={"response": response, "predictors": list(predictors), "interactions": interactions, "robust": robust, "formula": formula, "weight": weight, "test_size": test_size},
+        params={"response": response, "predictors": list(predictors), "interactions": interactions, "robust": robust, "formula": formula, "weight": weight, "test_size": test_size, "dropped_constant": dropped_constant},
     )
     result.add_table("Coefficients", _coefficient_table(result_fit))
     result.add_table("Model Metrics", _metrics(result_fit, response, frame, "OLS" + (" (robust HC3)" if robust else "")))
@@ -481,6 +524,8 @@ def linear_regression(
         f"R² = {model.rsquared:.4f}, adjusted R² = {model.rsquared_adj:.4f}, "
         f"F = {model.fvalue:.4g}, p = {model.f_pvalue:.4g}, N = {int(model.nobs)}. Formula: {display_formula(formula)}"
     )
+    if dropped_constant:
+        result.summary += f" Constant predictor(s) dropped: {', '.join(dropped_constant)}."
     _attach_prediction_profiler(
         result,
         FittedRegression(model=model, frame=frame, response=response, predictors=list(predictors), kind="linear"),
@@ -492,6 +537,8 @@ def polynomial_regression(df: pd.DataFrame, response: str, predictor: str, degre
     if degree < 1 or degree > 8:
         raise ValueError("Degree must be between 1 and 8.")
     frame = _clean(df, response, [predictor])
+    if frame[predictor].nunique() <= 1:
+        raise ValueError(f"Predictor {predictor!r} is constant; polynomial regression cannot be estimated.")
     terms = [f'Q("{predictor}")'] + [f'I(Q("{predictor}")**{power})' for power in range(2, degree + 1)]
     formula = f'Q("{response}") ~ ' + " + ".join(terms)
     model = smf.ols(formula, data=frame).fit()
@@ -518,7 +565,13 @@ def polynomial_regression(df: pd.DataFrame, response: str, predictor: str, degre
     return result
 
 
-def logistic_regression(df: pd.DataFrame, response: str, predictors: Sequence[str], interactions: bool = False) -> AnalysisResult:
+def logistic_regression(
+    df: pd.DataFrame,
+    response: str,
+    predictors: Sequence[str],
+    interactions: bool = False,
+    positive: Any | None = None,
+) -> AnalysisResult:
     if not predictors:
         raise ValueError("Choose at least one predictor.")
     columns = [response] + [p for p in predictors if p != response]
@@ -529,13 +582,14 @@ def logistic_regression(df: pd.DataFrame, response: str, predictors: Sequence[st
     values = pd.unique(frame[response])
     if len(values) != 2:
         raise ValueError("Logistic regression requires a binary response with exactly two observed values.")
-    positive = max(values)
+    positive = _resolve_positive(values, positive)
     frame[response] = (frame[response] == positive).astype(int)
     formula = _formula(response, predictors, frame, interactions)
     try:
         model = smf.logit(formula, data=frame).fit(disp=0)
     except Exception as exc:
         raise ValueError(f"Logistic model failed: {exc}") from exc
+    _check_convergence(model, "Logistic model")
     result = AnalysisResult(
         title=f"Logistic Regression: {response}",
         analysis_type="logistic_regression",
@@ -599,6 +653,7 @@ def glm_regression(
     interactions: bool = False,
     link: str | None = None,
     test_size: float = 0.0,
+    positive: Any | None = None,
 ) -> AnalysisResult:
     if not predictors:
         raise ValueError("Choose at least one predictor.")
@@ -628,21 +683,23 @@ def glm_regression(
         raise ValueError(f"Unknown family: {family}")
     if link and link not in links:
         raise ValueError(f"Unknown link: {link}")
+    chosen_positive = None
     if family == "binomial":
         values = pd.unique(frame[response])
         if len(values) == 2:
-            positive = max(values)
-            frame[response] = (frame[response] == positive).astype(int)
+            chosen_positive = _resolve_positive(values, positive)
+            frame[response] = (frame[response] == chosen_positive).astype(int)
     formula = _formula(response, predictors, frame, interactions)
     try:
         family_instance = families[family](link=links[link]()) if link else families[family]()
         model = smf.glm(formula, data=frame, family=family_instance).fit()
     except Exception as exc:
         raise ValueError(f"GLM failed: {exc}") from exc
+    _check_convergence(model, f"GLM {family}")
     result = AnalysisResult(
         title=f"GLM ({family}{' / ' + link if link else ''}): {response}",
         analysis_type="glm",
-        params={"response": response, "predictors": list(predictors), "family": family, "interactions": interactions, "formula": formula, "link": link, "test_size": test_size},
+        params={"response": response, "predictors": list(predictors), "family": family, "interactions": interactions, "formula": formula, "link": link, "test_size": test_size, "positive": str(chosen_positive) if chosen_positive is not None else None},
     )
     link_name = link or ("logit" if family == "binomial" else "log" if family in {"poisson", "negative_binomial"} else "identity")
     exponential_label = None

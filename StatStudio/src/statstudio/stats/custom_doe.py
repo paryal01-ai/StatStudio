@@ -853,7 +853,7 @@ def build_custom_design(spec: CustomDesignSpec) -> DataTable:
         )
     rng = np.random.default_rng(spec.seed)
     candidates = _candidate_rows(spec, rng)
-    moment_candidates = _candidate_rows(spec, rng, MOMENT_LEVELS)
+    moment_candidates = _candidate_rows(spec, np.random.default_rng(spec.seed + 1), MOMENT_LEVELS)
     block_name, block_levels = _block_spec(spec, total_requested)
     moment = _moment_matrix(
         moment_candidates,
@@ -1067,8 +1067,7 @@ def evaluate_custom_design(table: DataTable) -> dict[str, Any]:
         if block_name and block_values
         else None
     )
-    rng = np.random.default_rng(spec.seed)
-    candidates = _candidate_rows(spec, rng, MOMENT_LEVELS)
+    candidates = _candidate_rows(spec, np.random.default_rng(spec.seed + 1), MOMENT_LEVELS)
     return _evaluate_rows(
         rows,
         spec.factors,

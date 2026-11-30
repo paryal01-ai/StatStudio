@@ -67,24 +67,23 @@ class DataTableView(QTableView):
         header.column_double_clicked.connect(self._header_double_clicked)
         self.setModel(self.data_model)
         saved_sort = list(table.sort_spec)
-        had_sort = bool(saved_sort)
         was_modified = table.modified
         self.setSortingEnabled(True)
-        if had_sort:
-            table.sort_spec = saved_sort
-            table.modified = was_modified
-            column, ascending = saved_sort[0]
-            if column in self.data_model._columns:
+        header.blockSignals(True)
+        try:
+            if saved_sort and saved_sort[0][0] in self.data_model._columns:
+                column, ascending = saved_sort[0]
                 header.setSortIndicator(
                     self.data_model._columns.index(column),
                     Qt.SortOrder.AscendingOrder if ascending else Qt.SortOrder.DescendingOrder,
                 )
-            self.data_model.refresh()
-        else:
-            table.sort_spec = []
-            table.modified = was_modified
-            header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
-            self.data_model.refresh()
+            else:
+                header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        finally:
+            header.blockSignals(False)
+        table.sort_spec = saved_sort
+        table.modified = was_modified
+        self.data_model.refresh()
         self.setSelectionBehavior(QTableView.SelectionBehavior.SelectItems)
         self.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         self.selectionModel().selectionChanged.connect(self._emit_selection_changed)
@@ -262,12 +261,12 @@ class DataTableView(QTableView):
             menu.addAction("Copy Selection", self.copy_selection)
             menu.addAction("Copy Selection with Headers", lambda: self.copy_selection(include_headers=True))
             menu.addSeparator()
-        menu.addAction("Find && Replace...", self.find_replace_requested.emit)
-        menu.addAction("Unhide All Columns", self.unhide_columns_requested.emit)
+        menu.addAction("Find && Replace...", lambda: self.find_replace_requested.emit())
+        menu.addAction("Unhide All Columns", lambda: self.unhide_columns_requested.emit())
         menu.addSeparator()
         rows = self.selected_row_ids()
         if rows:
-            menu.addAction("Create Subset from Selected Rows", self.create_subset_requested.emit)
+            menu.addAction("Create Subset from Selected Rows", lambda: self.create_subset_requested.emit())
             menu.addSeparator()
             menu.addAction("Duplicate Selected Rows", lambda: self.duplicate_rows_requested.emit(rows))
             menu.addAction("Delete Selected Rows", lambda: self.delete_rows_requested.emit(rows))
@@ -292,5 +291,5 @@ class DataTableView(QTableView):
                 markers.addAction(marker.title(), lambda m=marker, r=rows: self.marker_rows_requested.emit(r, m))
             markers.addAction("Clear", lambda r=rows: self.marker_rows_requested.emit(r, ""))
         menu.addSeparator()
-        menu.addAction("Clear All Row States", self.clear_row_states_requested.emit)
+        menu.addAction("Clear All Row States", lambda: self.clear_row_states_requested.emit())
         menu.exec(self.viewport().mapToGlobal(position))

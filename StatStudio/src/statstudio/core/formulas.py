@@ -81,7 +81,9 @@ def _where(condition: Any, when_true: Any, when_false: Any) -> Any:
         if not _is_series(when_false):
             when_false = pd.Series(when_false, index=condition.index)
         return when_true.where(condition, when_false)
-    return when_true if condition else when_false
+    if pd.isna(condition):
+        return np.nan
+    return when_true if bool(condition) else when_false
 
 
 def _safe_round(value: Any, decimals: int = 0) -> Any:

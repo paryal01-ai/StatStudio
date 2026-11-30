@@ -1194,6 +1194,7 @@ class ReportView(QWidget):
             else:
                 plot.data = base[0].copy(deep=False)
                 plot.row_ids = list(base[1]) if base[1] is not None else None
+        plot.png_cache = None
         self._sync_replay_plot(plot)
         self._render_plot_body(entry)
         self._refresh_heading(plot)

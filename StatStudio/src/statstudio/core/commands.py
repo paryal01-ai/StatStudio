@@ -17,10 +17,13 @@ class CommandStack:
         self._undo: list[Command] = []
         self._redo: list[Command] = []
 
+    def _trim(self, stack: list[Command]) -> None:
+        while len(stack) > self.limit:
+            stack.pop(0)
+
     def push(self, command: Command) -> None:
         self._undo.append(command)
-        if len(self._undo) > self.limit:
-            self._undo.pop(0)
+        self._trim(self._undo)
         self._redo.clear()
 
     def record(self, label: str, before: Callable[[], None], after: Callable[[], None]) -> None:
@@ -48,6 +51,7 @@ class CommandStack:
             self._undo.append(command)
             raise
         self._redo.append(command)
+        self._trim(self._redo)
         return command.label
 
     def redo(self) -> str | None:
@@ -60,6 +64,7 @@ class CommandStack:
             self._redo.append(command)
             raise
         self._undo.append(command)
+        self._trim(self._undo)
         return command.label
 
     def clear(self) -> None:

@@ -611,7 +611,7 @@ def bayesian_logistic_regression(
     beta_raw = beta_std / x_sd
     alpha_raw = alpha_std - np.sum(beta_std * x_mean / x_sd, axis=1)
 
-    rows = [_coefficient_row("Intercept", alpha_raw, summary, "alpha", hdi_prob, exponential=True)]
+    rows = [_coefficient_row("Intercept", alpha_raw, summary, "alpha", hdi_prob)]
     rows.extend(
         _coefficient_row(predictor, beta_raw[:, index], summary, f"beta[{index}]", hdi_prob, exponential=True)
         for index, predictor in enumerate(predictors)
@@ -685,6 +685,7 @@ def bayesian_logistic_regression(
                 "HDI High": row["OR HDI High"],
             }
             for row in rows
+            if "Odds Ratio" in row
         ]
     )
     result.add_plot("bayes_forest", {"reference": 1.0}, title="Odds-Ratio Intervals", data=forest)

@@ -179,7 +179,7 @@ def scatter3d(spec: PlotSpec):
     if size_name and size_name in data.columns:
         clean["size"] = numeric(data, size_name).abs()
     if group_name and group_name in data.columns:
-        clean["group"] = data[group_name].reset_index(drop=True)
+        clean["group"] = data[group_name].to_numpy()
     clean = clean.dropna(subset=["x", "y", "z"]).reset_index(drop=True)
     if clean.empty:
         ax.set_title(spec.title or "3D Scatter Plot", fontsize=11, fontweight="bold")
@@ -232,7 +232,7 @@ def _clean_xyz(data: pd.DataFrame, x_name: str, y_name: str, z_name: str, group_
     if size_name and size_name in data.columns:
         clean["size"] = numeric(data, size_name).abs()
     if group_name and group_name in data.columns:
-        clean["group"] = data[group_name].reset_index(drop=True)
+        clean["group"] = data[group_name].to_numpy()
     return clean.dropna(subset=["x", "y", "z"]).reset_index(drop=True)
 
 
@@ -448,9 +448,9 @@ def area(spec: PlotSpec):
     if not x_name or not y_name or x_name not in data.columns or y_name not in data.columns:
         style_axes(ax, spec.title or "Area Chart", str(x_name or ""), str(y_name or ""))
         return figure
-    clean = pd.DataFrame({"x": data[x_name].reset_index(drop=True), "y": numeric(data, y_name)})
+    clean = pd.DataFrame({"x": data[x_name].to_numpy(), "y": numeric(data, y_name).to_numpy()})
     if group_name and group_name in data.columns:
-        clean["group"] = data[group_name].reset_index(drop=True)
+        clean["group"] = data[group_name].to_numpy()
     clean = clean.dropna(subset=["x", "y"]).reset_index(drop=True)
     if clean.empty:
         style_axes(ax, spec.title or f"{y_name} by {x_name}", str(x_name), str(y_name))
@@ -493,9 +493,9 @@ def dotplot(spec: PlotSpec):
     if not x_name or not y_name or x_name not in data.columns or y_name not in data.columns:
         style_axes(ax, spec.title or "Dot Plot", str(y_name or ""), str(x_name or ""))
         return figure
-    clean = pd.DataFrame({"level": data[x_name].reset_index(drop=True), "value": numeric(data, y_name)})
+    clean = pd.DataFrame({"level": data[x_name].to_numpy(), "value": numeric(data, y_name).to_numpy()})
     if group_name and group_name in data.columns:
-        clean["group"] = data[group_name].reset_index(drop=True)
+        clean["group"] = data[group_name].to_numpy()
     clean = clean.dropna(subset=["level", "value"]).reset_index(drop=True)
     levels = _ordered_levels(clean["level"])
     if not levels:

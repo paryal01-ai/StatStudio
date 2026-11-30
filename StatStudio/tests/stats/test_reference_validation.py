@@ -109,9 +109,9 @@ def test_drift_forecast_interval_uses_estimated_drift_variance():
     result = timeseries.forecast(frame, "v", method="drift", horizon=5, level=95)
     table = next(table.frame for table in result.tables if table.title == "Forecast")
     steps = np.arange(1, 6, dtype=float)
-    z_value = stats.norm.ppf(0.975)
+    critical = stats.t.ppf(0.975, len(values) - 2)
     residual_sd = float(np.diff(values).std(ddof=1))
-    expected_half = z_value * residual_sd * np.sqrt(steps * (1 + steps / (len(values) - 1)))
+    expected_half = critical * residual_sd * np.sqrt(steps * (1 + steps / (len(values) - 1)))
     observed_half = (table["Upper"] - table["Lower"]).to_numpy() / 2
     assert np.allclose(observed_half, expected_half)
 

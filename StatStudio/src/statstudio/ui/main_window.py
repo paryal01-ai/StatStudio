@@ -1292,7 +1292,10 @@ class MainWindow(QMainWindow):
             record.code = scripting.analysis_code(result, "table") if table is not None else ""
             view = view_holder.get("view")
             if view is not None:
-                view.code = record.code
+                try:
+                    view.code = record.code
+                except RuntimeError:
+                    view_holder["view"] = None
 
         def flush_and_clear() -> None:
             report_timer.stop()
@@ -2066,6 +2069,7 @@ class MainWindow(QMainWindow):
         view.find_replace_requested.connect(lambda t=table: self._find_replace_for(t))
         view.sort_changed.connect(lambda old, new, t=table: self._record_sort(t, old, new))
         view.cell_edited.connect(lambda row_id, column, old, new, t=table: self._record_cell_edit(t, row_id, column, old, new))
+        view.data_model.structure_changed.connect(lambda before, t=table: self._record_structure_edit(t, before))
         document = TableDocument(table, view)
         document.rename_requested.connect(lambda name, t=table: self._rename_table_to(t, name))
         document.filter_requested.connect(lambda expression, t=table: self._apply_filter_for(t, expression))
@@ -2490,7 +2494,7 @@ class MainWindow(QMainWindow):
         if selected_table is not None and selected_snapshot is not None:
             restore_table(selected_table, selected_snapshot)
         for live in list(self.project.tables):
-            if selected_table is not None and live is selected_table:
+            if selected_table is not None and selected_snapshot is not None and live is selected_table:
                 continue
             snapshot = snapshots.get(live.name)
             if snapshot is None:
@@ -2602,12 +2606,14 @@ class MainWindow(QMainWindow):
         if label:
             self._log(f"Undo: {label}")
         self._update_undo_actions()
+        self._update_title()
 
     def _redo(self) -> None:
         label = self.command_stack.redo()
         if label:
             self._log(f"Redo: {label}")
         self._update_undo_actions()
+        self._update_title()
 
     def _update_undo_actions(self) -> None:
         self.undo_action.setEnabled(self.command_stack.can_undo())
@@ -3277,7 +3283,10 @@ class MainWindow(QMainWindow):
             record.code = replay_code()
             view = view_holder.get("view")
             if view is not None:
-                view.code = record.code
+                try:
+                    view.code = record.code
+                except RuntimeError:
+                    view_holder["view"] = None
             self._persist_report_state(record, result)
 
         def flush_and_clear() -> None:
@@ -3881,6 +3890,24 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         self._mutate_table(table, "Label rows", lambda: table.set_labels(rows, label))
+
+    def _record_structure_edit(self, table: DataTable, before: DataTable) -> None:
+        after = table.copy()
+
+        def undo() -> None:
+            restore_table(table, before)
+            self._refresh_table(table)
+            self._update_title()
+
+        def redo() -> None:
+            restore_table(table, after)
+            self._refresh_table(table)
+            self._update_title()
+
+        self.command_stack.record("Resize table", undo, redo)
+        self._hash_cache.clear()
+        self._mark_project_dirty()
+        self._update_undo_actions()
 
     def _record_cell_edit(self, table: DataTable, row_id, column: str, old, new) -> None:
         scripts_before = list(table.scripts)

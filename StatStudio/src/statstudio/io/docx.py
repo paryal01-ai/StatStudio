@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import struct
 import tempfile
 import zipfile
@@ -12,6 +13,12 @@ from xml.sax.saxutils import escape
 
 import numpy as np
 import pandas as pd
+
+_ILLEGAL_XML_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _xml_text(value: Any) -> str:
+    return escape(_ILLEGAL_XML_CHARS.sub("", str(value)))
 
 _CONTENT_TYPES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -46,7 +53,7 @@ def _paragraph(text: str, bold: bool = False, size: int | None = None) -> str:
         if size:
             pieces.append(f'<w:sz w:val="{size}"/>')
         run_props = f"<w:rPr>{''.join(pieces)}</w:rPr>"
-    return f"<w:p><w:r>{run_props}<w:t xml:space=\"preserve\">{escape(str(text))}</w:t></w:r></w:p>"
+    return f"<w:p><w:r>{run_props}<w:t xml:space=\"preserve\">{_xml_text(text)}</w:t></w:r></w:p>"
 
 
 def _table(frame: pd.DataFrame, max_rows: int = 500) -> str:
@@ -56,13 +63,13 @@ def _table(frame: pd.DataFrame, max_rows: int = 500) -> str:
     truncated = len(frame) > max_rows
     border = '<w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:left w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:right w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders>'
     rows = []
-    header = "".join(f"<w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{escape(str(c))}</w:t></w:r></w:p></w:tc>" for c in display.columns)
+    header = "".join(f"<w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>{_xml_text(c)}</w:t></w:r></w:p></w:tc>" for c in display.columns)
     rows.append(f"<w:tr>{header}</w:tr>")
     for _, row in display.iterrows():
         cells = []
         for value in row:
             text = "" if pd.isna(value) else (f"{value:.6g}" if isinstance(value, (float, np.floating)) else str(value))
-            cells.append(f"<w:tc><w:p><w:r><w:t xml:space=\"preserve\">{escape(text)}</w:t></w:r></w:p></w:tc>")
+            cells.append(f"<w:tc><w:p><w:r><w:t xml:space=\"preserve\">{_xml_text(text)}</w:t></w:r></w:p></w:tc>")
         rows.append(f"<w:tr>{''.join(cells)}</w:tr>")
     table_xml = f"<w:tbl><w:tblPr>{border}</w:tblPr>{''.join(rows)}</w:tbl>"
     if truncated:
@@ -181,8 +188,11 @@ def write_docx(
     for rel_id, target, _ in image_rels:
         rels.append(f'<Relationship Id="{rel_id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{target}"/>')
     rels.append("</Relationships>")
-    fd, temp_name = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".docx", dir=path.parent)
-    os.close(fd)
+    try:
+        fd, temp_name = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".docx", dir=path.parent)
+        os.close(fd)
+    except OSError as exc:
+        raise ValueError(f"Could not create the report file: {exc}") from exc
     temp_path = Path(temp_name)
     try:
         with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:

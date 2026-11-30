@@ -42,3 +42,22 @@ def test_plugin_registry_rejects_duplicates():
     registry.register_analysis(plugin)
     with pytest.raises(ValueError):
         registry.register_analysis(plugin)
+
+
+def test_discovery_retries_after_metadata_failure(monkeypatch):
+    registry = plugins.PluginRegistry()
+    state = {"failed": False}
+
+    def fake_entry_points(group):
+        if group == "statstudio.analyses" and not state["failed"]:
+            state["failed"] = True
+            raise RuntimeError("metadata backend unavailable")
+        return []
+
+    monkeypatch.setattr(plugins.importlib.metadata, "entry_points", fake_entry_points)
+    registry.discover()
+    assert registry.discovered is False
+    assert registry.errors
+    registry.discover()
+    assert registry.discovered is True
+    assert registry.errors == []

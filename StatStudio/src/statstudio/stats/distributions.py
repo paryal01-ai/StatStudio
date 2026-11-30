@@ -39,6 +39,7 @@ def fit_distribution(
     column: str,
     distribution: str = "normal",
     bootstrap_ks: bool = True,
+    seed: int = 20240101,
 ) -> AnalysisResult:
     if column not in df.columns:
         raise KeyError(column)
@@ -70,16 +71,16 @@ def fit_distribution(
     ks_statistic, ks_pvalue = stats.kstest(values, scipy_distribution.cdf, args=parameters)
     ad_statistic = _anderson_darling(values, scipy_distribution, parameters)
     ks_label = "KS p-value"
-    if distribution in {"normal", "expon"}:
+    if distribution == "normal":
         try:
             from statsmodels.stats.diagnostic import lilliefors
 
-            ks_statistic, ks_pvalue = lilliefors(values, dist="norm" if distribution == "normal" else "expon")
+            ks_statistic, ks_pvalue = lilliefors(values, dist="norm")
             ks_label = "KS p-value (Lilliefors)"
         except Exception:
             ks_label = "KS p-value (approx.)"
     elif bootstrap_ks:
-        ks_statistic, ks_pvalue = _parametric_bootstrap_ks(values, scipy_distribution, parameters)
+        ks_statistic, ks_pvalue = _parametric_bootstrap_ks(values, scipy_distribution, parameters, seed=seed)
         ks_label = "KS p-value (parametric bootstrap)"
     else:
         ks_pvalue = np.nan

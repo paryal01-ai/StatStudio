@@ -62,10 +62,13 @@ def save_table(table: DataTable, path: str | Path) -> Path:
     path = Path(path)
     if path.suffix.lower() != TABLE_SUFFIX:
         path = path.with_suffix(TABLE_SUFFIX)
-    zip_fd, zip_name = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".zip.tmp", dir=path.parent)
-    os.close(zip_fd)
-    parquet_fd, parquet_name = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".parquet.tmp", dir=path.parent)
-    os.close(parquet_fd)
+    try:
+        zip_fd, zip_name = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".zip.tmp", dir=path.parent)
+        os.close(zip_fd)
+        parquet_fd, parquet_name = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".parquet.tmp", dir=path.parent)
+        os.close(parquet_fd)
+    except OSError as exc:
+        raise TableFileError(f"Could not create the table file: {exc}") from exc
     tmp_zip = Path(zip_name)
     tmp_parquet = Path(parquet_name)
     try:

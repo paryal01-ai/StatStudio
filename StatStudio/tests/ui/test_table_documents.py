@@ -389,3 +389,33 @@ def test_create_subset_from_matching_table_rows():
         assert sorted(subset.data["v"].tolist()) == [1, 3]
     finally:
         window.close()
+
+
+def test_script_outcome_deletes_selected_table():
+    _app()
+    from statstudio.ui.script_jobs import run_script_isolated
+
+    project = Project()
+    table = DataTable(pd.DataFrame({"x": [1, 2]}), "T")
+    project.add_table(table)
+    window = MainWindow(project)
+    outcome = run_script_isolated(project, '_tables.pop("T", None)', table)
+    assert outcome.ok
+    assert outcome.selected is None
+    window.apply_script_outcome(outcome, selected_table=table)
+    assert project.find_table("T") is None
+
+
+def test_virtual_cell_materialization_is_undoable():
+    _app()
+    project = Project()
+    table = DataTable(pd.DataFrame({"Column 1": pd.Series(dtype=float)}), "T")
+    project.add_table(table)
+    window = MainWindow(project)
+    window._add_table(table)
+    view = window.table_views[table]
+    assert view.data_model.setData(view.data_model.index(0, 0), "42")
+    assert table.shape == (1, 1)
+    window.command_stack.undo()
+    window.command_stack.undo()
+    assert table.shape == (0, 1)

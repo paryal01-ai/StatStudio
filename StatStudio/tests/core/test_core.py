@@ -124,3 +124,8 @@ def test_additional_data_prep_operations(sample_frame):
     wide = unstack_table(long, ["id"], "measure", "value")
     assert set(wide.columns) == {"id", "a", "b"}
     assert wide.data.loc[wide.data["id"] == 1, "b"].iloc[0] == pytest.approx(20.0)
+
+
+def test_where_na_condition_returns_missing():
+    result = evaluate_formula(pd.DataFrame({"x": [1, 2, 3]}), "where(0 / 0, 'a', 'b')")
+    assert result is not None and (isinstance(result, (float, int)) or pd.isna(result))

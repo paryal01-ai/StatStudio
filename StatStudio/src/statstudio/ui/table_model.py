@@ -12,6 +12,7 @@ from statstudio.core.table import DataTable, format_value
 
 class DataFrameModel(QAbstractTableModel):
     cell_edited = Signal(object, str, object, object)  # row_id, column, old, new
+    structure_changed = Signal(object)  # snapshot before auto-created rows/columns
     sort_changed = Signal(list, list)  # previous sort spec, new sort spec
 
     def __init__(self, table: DataTable, parent=None) -> None:
@@ -110,7 +111,9 @@ class DataFrameModel(QAbstractTableModel):
         if role != Qt.ItemDataRole.EditRole or not index.isValid():
             return False
         row, col = index.row(), index.column()
+        structure_before = None
         if row >= len(self._frame) or col >= len(self._columns):
+            structure_before = self.table.copy()
             materialized = self._materialize(row, col)
             if materialized is None:
                 return False
@@ -138,6 +141,8 @@ class DataFrameModel(QAbstractTableModel):
         self.table.modified = True
         self.table.recompute_formulas()
         self.refresh()
+        if structure_before is not None:
+            self.structure_changed.emit(structure_before)
         self.cell_edited.emit(label, column, old, parsed)
         return True
 

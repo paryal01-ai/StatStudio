@@ -374,6 +374,13 @@ def _future_index(series: pd.Series, horizon: int):
     return pd.RangeIndex(start, start + horizon, name="Observation")
 
 
+def _critical_value(level: float | None, df: int | None) -> float:
+    probability = 1 - (1 - (level or 95) / 100) / 2
+    if df is not None and df >= 1:
+        return float(stats.t.ppf(probability, df))
+    return float(stats.norm.ppf(probability))
+
+
 def _forecast_intervals(
     series: pd.Series,
     method: str,
@@ -382,28 +389,26 @@ def _forecast_intervals(
     mean: pd.Series,
     level: float | None,
 ) -> tuple[pd.Series, pd.Series]:
-    z_value = float(stats.norm.ppf(1 - (1 - (level or 95) / 100) / 2))
     steps = np.arange(1, horizon + 1, dtype=float)
     n = max(2, len(series))
     sd = float(np.nanstd(np.asarray(series, dtype=float), ddof=1))
     if method == "mean":
-        t_value = float(stats.t.ppf(1 - (1 - (level or 95) / 100) / 2, n - 1))
-        half = t_value * sd * np.sqrt(1 + 1 / n)
+        half = _critical_value(level, n - 1) * sd * np.sqrt(1 + 1 / n)
         half = np.full(horizon, half)
     elif method == "drift":
         differences = series.diff().dropna()
         sd = float(differences.std(ddof=1))
         drift_n = max(1, n - 1)
-        half = z_value * sd * np.sqrt(steps * (1 + steps / drift_n))
+        half = _critical_value(level, max(1, n - 2)) * sd * np.sqrt(steps * (1 + steps / drift_n))
     elif method == "snaive":
         period_value = max(1, int(period or 1))
         residuals = (series - series.shift(period_value)).dropna()
         sd = float(residuals.std(ddof=1))
-        half = z_value * sd * np.sqrt(np.floor((steps - 1) / period_value) + 1)
+        half = _critical_value(level, max(1, len(residuals) - 1)) * sd * np.sqrt(np.floor((steps - 1) / period_value) + 1)
     else:
         differences = series.diff().dropna()
         sd = float(differences.std(ddof=1))
-        half = z_value * sd * np.sqrt(steps)
+        half = _critical_value(level, max(1, n - 1)) * sd * np.sqrt(steps)
     return mean - half, mean + half
 
 
@@ -506,10 +511,11 @@ def forecast(
             model = ExponentialSmoothing(series, trend="add", seasonal="add" if period and len(series) >= 2 * period else None, seasonal_periods=period if period else None, initialization_method="estimated")
             fit = model.fit()
             forecast_values = np.asarray(fit.forecast(horizon))
-            residual_sd = float(np.std(fit.resid))
+            residuals = np.asarray(fit.resid, dtype=float)
+            residual_sd = float(np.std(residuals, ddof=1))
             mean = pd.Series(forecast_values, index=_future_index(series, horizon))
-            z_value = float(stats.norm.ppf(1 - (1 - (level or 95) / 100) / 2))
-            half = z_value * residual_sd * np.sqrt(np.arange(1, horizon + 1, dtype=float))
+            critical = _critical_value(level, max(1, len(residuals) - 1))
+            half = critical * residual_sd * np.sqrt(np.arange(1, horizon + 1, dtype=float))
             lower = mean - half
             upper = mean + half
             model_info.append(("Model", "ETS (additive)"))
@@ -571,9 +577,10 @@ def forecast(
             future_index = _future_index(series, horizon)
             mean_values, outcome = _stl_forecast_values(series, horizon, period, stl_window, robust)
             mean = pd.Series(mean_values, index=future_index)
-            residual_sd = float(np.std(outcome.resid, ddof=1))
-            z_value = float(stats.norm.ppf(1 - (1 - (level or 95) / 100) / 2))
-            half = z_value * residual_sd * np.sqrt(np.arange(1, horizon + 1, dtype=float))
+            residuals = np.asarray(outcome.resid, dtype=float)
+            residual_sd = float(np.std(residuals, ddof=1))
+            critical = _critical_value(level, max(1, len(residuals) - 1))
+            half = critical * residual_sd * np.sqrt(np.arange(1, horizon + 1, dtype=float))
             lower = mean - half
             upper = mean + half
             model_info.append(("Model", "STL + seasonal naive"))

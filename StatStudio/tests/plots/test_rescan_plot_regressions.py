@@ -274,3 +274,61 @@ def test_acf_pacf_plot_without_values_is_graceful():
 
 def test_bayes_forest_missing_columns_is_graceful():
     assert build_figure(PlotSpec("bayes_forest", {}, data=pd.DataFrame({"Term": ["a"]}))) is not None
+
+def _gapped_frame() -> pd.DataFrame:
+    frame = pd.DataFrame(
+        {
+            "x": np.arange(6, dtype=float),
+            "y": np.arange(6, dtype=float) * 10,
+            "level": ["a", "b", "a", "b", "a", "b"],
+            "group": ["g1", "g2", "g1", "g2", "g1", "g2"],
+            "z": np.arange(6, dtype=float) * 100,
+        },
+        index=[0, 2, 5, 7, 8, 9],
+    )
+    return frame
+
+
+def test_area_keeps_rows_with_non_contiguous_index():
+    frame = _gapped_frame()
+    figure = build_figure(PlotSpec("area", {"x": "x", "y": "y"}, data=frame))
+    line = figure.axes[0].lines[0]
+    np.testing.assert_allclose(line.get_xdata(), frame["x"].to_numpy())
+    np.testing.assert_allclose(line.get_ydata(), frame["y"].to_numpy())
+
+
+def test_dotplot_keeps_rows_with_non_contiguous_index():
+    frame = _gapped_frame()
+    figure = build_figure(PlotSpec("dotplot", {"x": "level", "y": "y"}, data=frame))
+    offsets = figure.axes[0].collections[0].get_offsets()
+    assert len(offsets) == len(frame)
+
+
+def test_scatter3d_group_alignment_with_non_contiguous_index():
+    frame = _gapped_frame()
+    figure = build_figure(
+        PlotSpec("scatter3d", {"x": "x", "y": "y", "z": "z", "group": "group"}, data=frame)
+    )
+    total = 0
+    for collection in figure.axes[0].collections:
+        label = collection.get_label()
+        x_values = np.asarray(collection._offsets3d[0])
+        expected = frame.loc[frame["group"] == label, "x"].to_numpy()
+        np.testing.assert_allclose(np.sort(x_values), np.sort(expected))
+        total += len(x_values)
+    assert total == len(frame)
+
+
+def test_line3d_group_alignment_with_non_contiguous_index():
+    frame = _gapped_frame()
+    figure = build_figure(
+        PlotSpec("line3d", {"x": "x", "y": "y", "z": "z", "group": "group"}, data=frame)
+    )
+    total = 0
+    for line in figure.axes[0].lines:
+        label = line.get_label()
+        x_values, _, _ = line.get_data_3d()
+        expected = frame.loc[frame["group"] == label, "x"].to_numpy()
+        np.testing.assert_allclose(np.sort(x_values), np.sort(expected))
+        total += len(x_values)
+    assert total == len(frame)

@@ -103,9 +103,6 @@ def _replay(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    from statstudio import plugins
-
-    plugins.registry.discover()
     if args.command == "run":
         return _run(args)
     if args.command == "replay":

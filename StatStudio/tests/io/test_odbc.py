@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pandas as pd
 import pytest
 
 from statstudio.io import odbc
@@ -83,3 +84,55 @@ def test_preview_rejects_side_effecting_functions():
         odbc.validate_read_query("SELECT pg_read_file('/etc/passwd')")
     with pytest.raises(odbc.OdbcError, match="side-effecting"):
         odbc.validate_read_query("SELECT nextval('seq')")
+
+
+def test_preview_rejects_dblink_variants_and_write_keywords():
+    for query in (
+        "SELECT dblink_exec('conn', 'DELETE FROM t')",
+        "SELECT dblink_connect('conn')",
+        "SELECT dblink_send_query('conn', 'x')",
+        "SET search_path = public",
+        "COPY t FROM '/tmp/x'",
+        "SELECT * FROM t FOR UPDATE",
+    ):
+        with pytest.raises(odbc.OdbcError):
+            odbc.validate_read_query(query)
+
+
+def test_coerce_frame_preserves_high_precision_decimals():
+    from decimal import Decimal
+
+    precise = Decimal("1234567890123456789012345678.9012345678")
+    frame = pd.DataFrame({"amount": [precise, Decimal("1.5")]})
+    converted = odbc._coerce_frame(frame)
+    assert converted["amount"].iloc[0] == precise
+    assert not pd.api.types.is_float_dtype(converted["amount"])
+
+
+def test_coerce_frame_converts_lossless_decimals():
+    from decimal import Decimal
+
+    frame = pd.DataFrame({"amount": [Decimal("1.25"), Decimal("2.5")]})
+    converted = odbc._coerce_frame(frame)
+    assert pd.api.types.is_float_dtype(converted["amount"])
+    assert converted["amount"].tolist() == [1.25, 2.5]
+
+
+def test_coerce_frame_does_not_drop_late_non_dates():
+    from datetime import date
+
+    frame = pd.DataFrame({"when": [date(2024, 1, 1), date(2024, 1, 2), "not a date"]})
+    converted = odbc._coerce_frame(frame)
+    assert converted["when"].tolist() == [date(2024, 1, 1), date(2024, 1, 2), "not a date"]
+
+
+def test_import_table_rejects_non_numeric_limit():
+    profile = odbc.OdbcProfile(name="Test", use_dsn=True, dsn="MyDSN")
+    with pytest.raises(odbc.OdbcError, match="integer"):
+        odbc.import_table(profile, "", "t", limit="many")
+
+
+def test_preview_query_can_be_cancelled_before_connecting():
+    profile = odbc.OdbcProfile(name="Test", use_dsn=True, dsn="MyDSN")
+    with pytest.raises(odbc.OdbcError, match="cancelled"):
+        odbc.preview_query(profile, "SELECT 1", cancel=lambda: True)

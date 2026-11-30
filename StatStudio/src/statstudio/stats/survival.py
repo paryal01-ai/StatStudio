@@ -444,9 +444,9 @@ def weibull_aft(
         raise ValueError(f"Unsupported AFT distribution: {distribution}.")
 
     def unpack(theta):
-        log_shape = theta[0]
-        beta = theta[1:]
-        return log_shape, beta
+        if distribution == "exponential":
+            return 0.0, theta
+        return theta[0], theta[1:]
 
     def negative_loglik(theta):
         log_shape, beta = unpack(theta)
@@ -474,14 +474,15 @@ def weibull_aft(
         ll = np.where(censored, log_survival, log_hazard + log_survival)
         return -float(np.sum(ll))
 
-    theta0 = np.zeros(1 + X.shape[1])
-    theta0[0] = 0.0
+    theta0 = np.zeros(X.shape[1] if distribution == "exponential" else 1 + X.shape[1])
     try:
         outcome = minimize(negative_loglik, theta0, method="BFGS", options={"maxiter": 2000})
         if not outcome.success:
             outcome = minimize(negative_loglik, theta0, method="Nelder-Mead", options={"maxiter": 5000})
     except Exception as exc:
         raise ValueError(f"Weibull fit failed: {exc}") from exc
+    if not outcome.success or not np.isfinite(np.asarray(outcome.x, dtype=float)).all():
+        raise ValueError(f"{distribution.title()} AFT fit did not converge: {getattr(outcome, 'message', 'unknown error')}")
     log_shape, beta = unpack(outcome.x)
     shape = float(np.exp(log_shape))
     if distribution == "exponential":

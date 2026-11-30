@@ -461,12 +461,20 @@ def _coded_frame(table: DataTable, factors: Sequence[Factor], response: str) -> 
     return result.dropna()
 
 
-def _model_terms(factors: Sequence[Factor], order: int, include_block: bool = False) -> list[str]:
+def _model_terms(
+    factors: Sequence[Factor],
+    order: int,
+    include_block: bool = False,
+    frame: pd.DataFrame | None = None,
+) -> list[str]:
     names = [f.name for f in factors]
     terms = [_q(name) for name in names]
     if order >= 2:
         terms.extend(f"{_q(first)}:{_q(second)}" for first, second in itertools.combinations(names, 2))
-        terms.extend(f'I({_q(name)}**2)' for name in names)
+        quadratic = [
+            name for name in names if frame is None or frame[name].nunique(dropna=True) > 2
+        ]
+        terms.extend(f'I({_q(name)}**2)' for name in quadratic)
     if order >= 3:
         terms.extend(
             f"{_q(first)}:{_q(second)}:{_q(third)}"
@@ -482,13 +490,13 @@ def fit_design_model(table: DataTable, response: str, order: int = 2):
     if not factors:
         raise ValueError("This table has no DOE design metadata.")
     frame = _coded_frame(table, factors, response)
-    formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order))
+    formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order, frame=frame))
     model = smf.ols(formula, data=frame).fit()
     return model, factors, frame
 
 
 def _effect_value(name: str, value: float) -> float:
-    if name == "Intercept":
+    if name == "Intercept" or "Block" in name:
         return np.nan
     if name.startswith("I(") and "**2" in name.replace(" ", ""):
         return float(value)
@@ -508,7 +516,7 @@ def analyze_design(
         raise ValueError("Model order must be 1 (main), 2 (full quadratic), or 3 (quadratic plus three-way interactions, without cubic terms).")
     frame = _coded_frame(table, factors, response)
     include_block = "Block" in frame.columns and frame["Block"].nunique(dropna=True) > 1
-    terms = _model_terms(factors, order, include_block=include_block)
+    terms = _model_terms(factors, order, include_block=include_block, frame=frame)
     if len(frame) <= len(terms) + 1:
         raise ValueError("Not enough runs to fit the requested model with residual degrees of freedom.")
     formula = f"{_q(response)} ~ " + " + ".join(terms)
@@ -723,7 +731,7 @@ def prediction_profiler(
     if not factors:
         raise ValueError("This table has no DOE design metadata.")
     frame = _coded_frame(table, factors, response)
-    formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order))
+    formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order, frame=frame))
     model = smf.ols(formula, data=frame).fit()
     profiler = _profiler_frame(model, factors, response, points)
     result = AnalysisResult(
@@ -854,7 +862,7 @@ def predict_response(table: DataTable, response: str, order: int, settings: dict
     if not factors:
         raise ValueError("No DOE design metadata.")
     frame = _coded_frame(table, factors, response)
-    formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order))
+    formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order, frame=frame))
     model = smf.ols(formula, data=frame).fit()
     coded = {factor.name: factor.coded(settings.get(factor.name, factor.center)) for factor in factors}
     predicted = float(model.predict(_settings_frame(factors, coded, model)).iloc[0])

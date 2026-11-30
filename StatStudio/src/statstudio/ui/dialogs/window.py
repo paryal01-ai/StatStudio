@@ -30,25 +30,24 @@ class IndependentDialog(QDialog):
         )
 
     def showEvent(self, event) -> None:  # type: ignore[override]
-        if not self._placed:
+        if not self._placed and self._place_over_owner():
             self._placed = True
-            self._place_over_owner()
         super().showEvent(event)
 
-    def _place_over_owner(self) -> None:
+    def _place_over_owner(self) -> bool:
         owner = self._owner_widget
         if owner is None:
-            return
+            return False
         try:
             from shiboken6 import isValid
 
             if not isValid(owner) or not owner.isVisible():
-                return
+                return False
             geometry = owner.window().frameGeometry()
             screen = owner.screen()
             bounds = screen.availableGeometry() if screen is not None else geometry
         except RuntimeError:
-            return
+            return False
         width = self.width()
         height = self.height()
         x = geometry.center().x() - width // 2
@@ -56,3 +55,4 @@ class IndependentDialog(QDialog):
         x = max(bounds.left(), min(x, bounds.right() - width + 1))
         y = max(bounds.top(), min(y, bounds.bottom() - height + 1))
         self.move(x, y)
+        return True

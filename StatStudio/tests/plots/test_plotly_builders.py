@@ -233,3 +233,37 @@ def test_plotly_3d_tick_sizes(sample_frame):
     )
     assert figure.layout.scene.xaxis.tickfont.size == 12
     assert figure.layout.scene.yaxis.tickfont.size == 10
+
+
+def test_plotly_area_respects_grouping(sample_frame):
+    figure = build_plotly_figure(
+        PlotSpec("area", {"x": "x", "y": "y", "group": "group"}, data=sample_frame)
+    )
+    names = {trace.name for trace in figure.data}
+    assert names == {"A", "B", "C"}
+
+
+def test_plotly_heatmap_coerces_numeric_strings(sample_frame):
+    frame = sample_frame.copy()
+    frame["z_text"] = frame["y"].round(2).astype(str)
+    figure = build_plotly_figure(
+        PlotSpec("heatmap", {"x": "group", "y": "flag", "z": "z_text"}, data=frame)
+    )
+    assert figure.data[0].z is not None
+
+
+def test_plotly_correlation_heatmap_uses_precomputed_matrix(sample_frame):
+    matrix = {"Variable": ["a", "b"], "a": [1.0, 0.5], "b": [0.5, 1.0]}
+    figure = build_plotly_figure(
+        PlotSpec("correlation_heatmap", {"matrix": matrix}, data=sample_frame)
+    )
+    trace = figure.data[0]
+    assert list(trace.x) == ["a", "b"]
+    assert list(trace.y) == ["a", "b"]
+
+
+def test_plotly_strip_has_group_tick_labels(sample_frame):
+    figure = build_plotly_figure(
+        PlotSpec("strip", {"column": "y", "group": "group"}, data=sample_frame)
+    )
+    assert list(figure.layout.xaxis.ticktext) == ["A", "B", "C"]

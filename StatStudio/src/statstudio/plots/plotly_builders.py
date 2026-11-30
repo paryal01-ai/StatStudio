@@ -551,7 +551,9 @@ def strip(spec: PlotSpec) -> go.Figure:
                     marker=dict(color=COLORS[position % len(COLORS)], size=7),
                 )
             )
-        figure.update_xaxes(tickvals=list(range(len(data[group_name].unique()))))
+        groups = list(data.groupby(group_name, dropna=False, sort=True))
+        labels = ["Missing" if pd.isna(label) else str(label) for label, _ in groups]
+        figure.update_xaxes(tickvals=list(range(len(groups))), ticktext=labels)
     else:
         values = numeric(data, column)
         figure.add_trace(go.Scatter(x=rng.uniform(-0.2, 0.2, len(values)), y=values, mode="markers", name=column))
@@ -638,22 +640,41 @@ def area(spec: PlotSpec) -> go.Figure:
     data = spec.data
     params = spec.params
     x_name, y_name = params.get("x"), params.get("y")
+    group_name = params.get("group")
     figure = _figure(spec)
-    ordered = data.sort_values(x_name)
-    ids = _ids_for(spec, data, ordered.index)
-    custom, template = _hover_data(spec, ids)
-    figure.add_trace(
-        go.Scatter(
-            x=ordered[x_name],
-            y=numeric(ordered, y_name),
-            mode="lines",
-            fill="tozeroy",
-            name=y_name,
-            line=dict(color=COLORS[0]),
-            customdata=custom,
-            hovertemplate=template,
+    if group_name and group_name in data.columns:
+        for position, (label, chunk) in enumerate(_grouped(data, group_name)):
+            ordered = chunk.sort_values(x_name)
+            ids = _ids_for(spec, chunk, ordered.index)
+            custom, template = _hover_data(spec, ids)
+            figure.add_trace(
+                go.Scatter(
+                    x=ordered[x_name],
+                    y=numeric(ordered, y_name),
+                    mode="lines",
+                    fill="tozeroy",
+                    name="Missing" if pd.isna(label) else str(label),
+                    line=dict(color=COLORS[position % len(COLORS)]),
+                    customdata=custom,
+                    hovertemplate=template,
+                )
+            )
+    else:
+        ordered = data.sort_values(x_name)
+        ids = _ids_for(spec, data, ordered.index)
+        custom, template = _hover_data(spec, ids)
+        figure.add_trace(
+            go.Scatter(
+                x=ordered[x_name],
+                y=numeric(ordered, y_name),
+                mode="lines",
+                fill="tozeroy",
+                name=y_name,
+                line=dict(color=COLORS[0]),
+                customdata=custom,
+                hovertemplate=template,
+            )
         )
-    )
     _style_axes(figure, spec)
     return figure
 
@@ -663,7 +684,9 @@ def heatmap(spec: PlotSpec) -> go.Figure:
     params = spec.params
     x_name, y_name, z_name = params.get("x"), params.get("y"), params.get("z")
     figure = _figure(spec)
-    pivot = data.pivot_table(index=y_name, columns=x_name, values=z_name, aggfunc="mean")
+    working = data.loc[:, [x_name, y_name]].copy()
+    working["__z__"] = pd.to_numeric(data[z_name], errors="coerce")
+    pivot = working.pivot_table(index=y_name, columns=x_name, values="__z__", aggfunc="mean")
     figure.add_trace(
         go.Heatmap(
             x=[str(value) for value in pivot.columns],
@@ -679,10 +702,15 @@ def heatmap(spec: PlotSpec) -> go.Figure:
 def correlation_heatmap(spec: PlotSpec) -> go.Figure:
     data = spec.data
     params = spec.params
-    columns = [column for column in (params.get("columns") or []) if column in data.columns]
-    method = params.get("method") or "pearson"
     figure = _figure(spec)
-    correlations = data[columns].apply(pd.to_numeric, errors="coerce").corr(method=method)
+    if "matrix" in params:
+        correlations = pd.DataFrame(params["matrix"])
+        if "Variable" in correlations.columns:
+            correlations = correlations.set_index("Variable")
+    else:
+        columns = [column for column in (params.get("columns") or [str(c) for c in data.columns]) if column in data.columns]
+        method = params.get("method") or "pearson"
+        correlations = data[columns].apply(pd.to_numeric, errors="coerce").corr(method=method)
     figure.add_trace(
         go.Heatmap(
             x=list(correlations.columns),

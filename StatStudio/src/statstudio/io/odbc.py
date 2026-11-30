@@ -5,7 +5,7 @@ import re
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Callable
 
 import pandas as pd
 
@@ -45,11 +45,12 @@ _SENSITIVE_KEYS = {
     "privatekey",
 }
 _WRITE_KEYWORDS = re.compile(
-    r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|call|exec|execute|attach|detach|vacuum|into)\b",
+    r"\b(insert|update|delete|merge|upsert|drop|alter|create|truncate|grant|revoke|call|exec|execute|"
+    r"attach|detach|vacuum|into|set|copy|replace|lock|begin|commit|rollback|savepoint)\b",
     re.IGNORECASE,
 )
 _SIDE_EFFECT_FUNCTIONS = re.compile(
-    r"\b(pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|dblink|nextval|setval|"
+    r"\b(?:dblink(?:_\w+)?|pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|nextval|setval|"
     r"xp_cmdshell|sp_executesql|openrowset|opendatasource|load_file)\b",
     re.IGNORECASE,
 )
@@ -229,11 +230,15 @@ def _coerce_frame(frame: pd.DataFrame) -> pd.DataFrame:
             continue
         sample = non_missing.iloc[:100]
         if all(isinstance(value, Decimal) for value in sample):
-            converted = series.map(lambda value: float(value) if isinstance(value, Decimal) else value)
-            if pd.to_numeric(converted, errors="coerce").notna().sum() == len(non_missing):
-                frame[column] = pd.to_numeric(converted, errors="coerce")
+            decimals = list(non_missing)
+            if all(isinstance(value, Decimal) for value in decimals) and all(
+                Decimal(str(float(value))) == value for value in decimals
+            ):
+                frame[column] = pd.to_numeric(series, errors="coerce")
         elif all(isinstance(value, (date, datetime)) for value in sample):
-            frame[column] = pd.to_datetime(series, errors="coerce")
+            converted = pd.to_datetime(series, errors="coerce")
+            if converted.notna().sum() == len(non_missing):
+                frame[column] = converted
     return frame
 
 
@@ -242,7 +247,10 @@ def connect(profile: OdbcProfile, timeout: int = 15):
     try:
         return pyodbc.connect(profile.connection_string(), timeout=timeout)
     except Exception as exc:
-        raise OdbcError(str(exc)) from exc
+        message = str(exc)
+        if profile.password:
+            message = message.replace(profile.password, "***")
+        raise OdbcError(message) from exc
 
 
 def test_connection(profile: OdbcProfile) -> tuple[bool, str]:
@@ -272,6 +280,7 @@ def test_connection(profile: OdbcProfile) -> tuple[bool, str]:
 
 def list_schemas(profile: OdbcProfile) -> list[str]:
     connection = connect(profile)
+    cursor = None
     try:
         cursor = connection.cursor()
         schemas = set()
@@ -281,11 +290,17 @@ def list_schemas(profile: OdbcProfile) -> list[str]:
                 schemas.add(str(schema))
         return sorted(schemas)
     finally:
+        try:
+            if cursor is not None:
+                cursor.close()
+        except Exception:
+            pass
         connection.close()
 
 
 def list_tables(profile: OdbcProfile) -> list[dict[str, str]]:
     connection = connect(profile)
+    cursor = None
     try:
         cursor = connection.cursor()
         tables = []
@@ -302,10 +317,20 @@ def list_tables(profile: OdbcProfile) -> list[dict[str, str]]:
             )
         return sorted(tables, key=lambda item: (item["schema"], item["table"]))
     finally:
+        try:
+            if cursor is not None:
+                cursor.close()
+        except Exception:
+            pass
         connection.close()
 
 
-def preview_query(profile: OdbcProfile, query: str, limit: int = 100) -> pd.DataFrame:
+def preview_query(
+    profile: OdbcProfile,
+    query: str,
+    limit: int = 100,
+    cancel: Callable[[], bool] | None = None,
+) -> pd.DataFrame:
     query = validate_read_query(query)
     try:
         limit_value = int(limit)
@@ -313,10 +338,15 @@ def preview_query(profile: OdbcProfile, query: str, limit: int = 100) -> pd.Data
         raise OdbcError("Preview limit must be an integer.") from exc
     if limit_value < 0:
         raise OdbcError("Preview limit cannot be negative.")
+    if cancel is not None and cancel():
+        raise OdbcError("Query cancelled.")
     connection = connect(profile)
+    cursor = None
     try:
         cursor = connection.cursor()
         cursor.execute(query)
+        if cancel is not None and cancel():
+            raise OdbcError("Query cancelled.")
         if cursor.description is None:
             return pd.DataFrame()
         columns = [item[0] for item in cursor.description]
@@ -324,9 +354,16 @@ def preview_query(profile: OdbcProfile, query: str, limit: int = 100) -> pd.Data
             return pd.DataFrame(columns=columns)
         rows = cursor.fetchmany(limit_value)
         return _coerce_frame(pd.DataFrame.from_records(rows, columns=columns))
+    except OdbcError:
+        raise
     except Exception as exc:
         raise OdbcError(str(exc)) from exc
     finally:
+        try:
+            if cursor is not None:
+                cursor.close()
+        except Exception:
+            pass
         connection.close()
 
 
@@ -336,6 +373,7 @@ def import_query(
     name: str = "ODBC Query",
     chunk_size: int = 50_000,
     row_limit: int | None = None,
+    cancel: Callable[[], bool] | None = None,
 ) -> DataTable:
     query = validate_read_query(query)
     try:
@@ -350,8 +388,11 @@ def import_query(
         raise OdbcError("Row limit must be an integer.") from exc
     if row_limit_value is not None and row_limit_value < 0:
         raise OdbcError("Row limit cannot be negative.")
+    if cancel is not None and cancel():
+        raise OdbcError("Query cancelled.")
     connection = connect(profile)
     frames: list[pd.DataFrame] = []
+    cursor = None
     try:
         cursor = connection.cursor()
         cursor.execute(query)
@@ -360,6 +401,8 @@ def import_query(
         columns = [item[0] for item in cursor.description]
         remaining = row_limit_value
         while True:
+            if cancel is not None and cancel():
+                raise OdbcError("Query cancelled.")
             if remaining == 0:
                 break
             batch_size = min(chunk_size, remaining) if remaining is not None else chunk_size
@@ -378,6 +421,11 @@ def import_query(
     except Exception as exc:
         raise OdbcError(str(exc)) from exc
     finally:
+        try:
+            if cursor is not None:
+                cursor.close()
+        except Exception:
+            pass
         connection.close()
     table = DataTable(frame, name=name, source=f"ODBC: {profile.name}")
     table.metadata["odbc"] = {"profile": profile.name, "query": query}
@@ -390,7 +438,11 @@ def import_table(
     table_name: str,
     limit: int | None = None,
 ) -> DataTable:
-    if limit is not None and int(limit) < 0:
+    try:
+        limit_value = int(limit) if limit is not None else None
+    except (TypeError, ValueError) as exc:
+        raise OdbcError("Row limit must be an integer.") from exc
+    if limit_value is not None and limit_value < 0:
         raise OdbcError("Row limit cannot be negative.")
     qualified = (
         f"{_quote_identifier(schema)}.{_quote_identifier(table_name)}"
@@ -398,7 +450,7 @@ def import_table(
         else _quote_identifier(table_name)
     )
     query = f"SELECT * FROM {qualified}"
-    return import_query(profile, query, name=table_name, row_limit=int(limit) if limit is not None else None)
+    return import_query(profile, query, name=table_name, row_limit=limit_value)
 
 
 def save_password(profile: OdbcProfile) -> None:

@@ -67,3 +67,20 @@ def test_fractional_analysis(factors):
     table = _with_response(doe.fractional_factorial(factors, resolution="Auto", center_points=1))
     result = doe.analyze_design(table, "Response", order=1)
     assert result.tables
+
+
+def test_two_level_design_skips_aliased_quadratics(factors):
+    table = _with_response(doe.full_factorial(factors, replicates=1, center_points=0))
+    result = doe.analyze_design(table, "Response", order=2)
+    coefficients = next(item.frame for item in result.tables if item.title == "Model Coefficients")
+    assert not coefficients["Term"].str.contains(r"\*\*2", regex=True).any()
+
+
+def test_block_effect_is_not_reported(factors):
+    table = _with_response(doe.full_factorial(factors, replicates=2, center_points=0))
+    table = doe.assign_blocks(table, 2)
+    result = doe.analyze_design(table, "Response", order=1)
+    coefficients = next(item.frame for item in result.tables if item.title == "Model Coefficients")
+    block = coefficients[coefficients["Term"].str.contains("Block")]
+    if not block.empty:
+        assert block["Effect"].isna().all()

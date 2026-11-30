@@ -99,14 +99,33 @@ def test_unsupported_file_raises_file_import_error(tmp_path):
 def test_csv_export_neutralizes_formula_strings(tmp_path):
     from statstudio.core.table import DataTable
 
-    table = DataTable(pd.DataFrame({"value": ["=1+1", "+cmd", "-2", "@x", "safe"]}), "T")
+    table = DataTable(
+        pd.DataFrame(
+            {
+                "value": [
+                    "=1+1",
+                    " =CMD()",
+                    "\x00=CMD()",
+                    "+cmd|' /C calc'!A0",
+                    "-2",
+                    "+15551234",
+                    "@user",
+                    "safe",
+                ]
+            }
+        ),
+        "T",
+    )
     path = tmp_path / "formulas.csv"
     export_table(table, path)
     text = path.read_text(encoding="utf-8")
     assert "'=1+1" in text
-    assert "'+cmd" in text
-    assert "'-2" in text
-    assert "'@x" in text
+    assert "' =CMD()" in text
+    assert "'\x00=CMD()" in text
+    assert "'+cmd|' /C calc'!A0" in text
+    assert "'-2" not in text
+    assert "'+15551234" not in text
+    assert "'@user" not in text
     assert "safe" in text
 
 
@@ -126,3 +145,29 @@ def test_clipboard_rejects_oversized_text(monkeypatch):
     monkeypatch.setattr(file_import, "MAX_CLIPBOARD_CHARS", 1)
     with pytest.raises(file_import.FileImportError, match="too large"):
         parse_clipboard_frame("a,b\n1,2\n", None, True)
+
+
+def test_read_file_detects_utf16_bom(tmp_path):
+    path = tmp_path / "utf16.csv"
+    path.write_bytes("name,value\n\u00e9,1\n".encode("utf-16"))
+    table = read_file(path)
+    assert table.data["name"].tolist() == ["\u00e9"]
+
+
+def test_read_file_uses_cp1252_fallback_with_warning(tmp_path):
+    path = tmp_path / "cp1252.csv"
+    path.write_bytes(b"name,value\n\xe9,1\n")
+    with pytest.warns(RuntimeWarning, match="cp1252"):
+        table = read_file(path)
+    assert table.data["name"].tolist() == ["\u00e9"]
+
+
+def test_read_clipboard_wraps_errors(monkeypatch):
+    import statstudio.io.file_import as file_import
+
+    def boom():
+        raise RuntimeError("no clipboard")
+
+    monkeypatch.setattr(file_import.pd, "read_clipboard", boom)
+    with pytest.raises(file_import.FileImportError, match="clipboard"):
+        file_import.read_clipboard()

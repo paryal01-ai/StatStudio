@@ -116,3 +116,20 @@ def test_base_dialog_can_be_destroyed_while_job_runs(app):
     for _ in range(30):
         app.processEvents()
         time.sleep(0.01)
+
+
+def test_opening_view_preserves_multi_column_sort_and_modified_flag(app):
+    table = DataTable(pd.DataFrame({"a": [1, 1, 2], "b": [2, 1, 3]}), "T")
+    table.sort_by([("a", True), ("b", False)])
+    table.modified = False
+    DataTableView(table)
+    assert table.sort_spec == [("a", True), ("b", False)]
+    assert table.modified is False
+
+
+def test_opening_view_without_sort_does_not_modify_table(app):
+    table = DataTable(pd.DataFrame({"a": [2, 1]}), "T")
+    table.modified = False
+    DataTableView(table)
+    assert table.sort_spec == []
+    assert table.modified is False

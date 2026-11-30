@@ -21,6 +21,16 @@ def active_job_count() -> int:
     return len(_ACTIVE_JOBS)
 
 
+def track_job(job: FunctionJob) -> None:
+    _ACTIVE_JOBS.add(job)
+
+
+def release_job(job: FunctionJob) -> None:
+    _ACTIVE_JOBS.discard(job)
+
+
+
+
 def cancel_active_jobs(timeout_ms: int = 5000) -> list[FunctionJob]:
     """Cancel active jobs and wait briefly so Qt does not tear down running threads."""
     jobs = list(_ACTIVE_JOBS)
