@@ -14,6 +14,24 @@ class ExportError(ValueError):
     pass
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _spreadsheet_safe(frame: pd.DataFrame) -> pd.DataFrame:
+    """Neutralize strings that spreadsheets could interpret as formulas."""
+    safe = frame.copy()
+    for column in safe.columns:
+        series = safe[column]
+        if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)):
+            continue
+        safe[column] = series.map(
+            lambda value: f"'{value}"
+            if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES)
+            else value
+        )
+    return safe
+
+
 def atomic_write(path: str | Path, writer: Callable[[Path], None]) -> Path:
     """Write through a sibling temporary file so failures preserve the old export."""
     path = Path(path)
@@ -51,7 +69,7 @@ def export_table(
         separator = "," if suffix == ".csv" else "\t"
 
         def write(target: Path) -> None:
-            frame.to_csv(target, index=False, sep=separator)
+            _spreadsheet_safe(frame).to_csv(target, index=False, sep=separator)
 
     elif suffix == ".xls":
         raise ExportError("Legacy .xls export is not supported. Save as .xlsx instead.")
@@ -59,7 +77,7 @@ def export_table(
     elif suffix in {".xlsx", ".xlsm"}:
 
         def write(target: Path) -> None:
-            frame.to_excel(target, index=False, sheet_name=sheet_name[:31] or "Data")
+            _spreadsheet_safe(frame).to_excel(target, index=False, sheet_name=sheet_name[:31] or "Data")
 
     elif suffix in {".parquet", ".pq"}:
 
@@ -82,7 +100,7 @@ def export_dataframe(frame: pd.DataFrame, path: str | Path) -> Path:
     if suffix in {".csv", ".tsv", ".txt"}:
 
         def write(target: Path) -> None:
-            frame.to_csv(target, index=False, sep="," if suffix == ".csv" else "\t")
+            _spreadsheet_safe(frame).to_csv(target, index=False, sep="," if suffix == ".csv" else "\t")
 
     elif suffix == ".xls":
         raise ExportError("Legacy .xls export is not supported. Save as .xlsx instead.")
@@ -90,7 +108,7 @@ def export_dataframe(frame: pd.DataFrame, path: str | Path) -> Path:
     elif suffix in {".xlsx", ".xlsm"}:
 
         def write(target: Path) -> None:
-            frame.to_excel(target, index=False)
+            _spreadsheet_safe(frame).to_excel(target, index=False)
 
     elif suffix in {".parquet", ".pq"}:
 

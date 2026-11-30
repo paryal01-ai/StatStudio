@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -12,6 +13,16 @@ from statstudio.core.table import DataTable
 from statstudio.stats import regression
 from statstudio.ui.profiler_widget import InteractiveProfilerWidget
 from statstudio.ui.reports.report_view import ReportView
+
+
+def _wait_for(app, predicate, timeout=15.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
 
 
 @pytest.fixture(scope="session")
@@ -105,10 +116,10 @@ def test_widget_globally_optimizes_response(app, profiler_result):
     assert not widget.high_spin.isEnabled()
 
     widget.optimize_button.click()
+    assert _wait_for(app, lambda: bool(changes))
     assert result.profiler_session.current_prediction() != initial
     assert result.profiler_session.factor("x").current != initial_x
     assert "Predicted response:" in widget.status_label.text()
-    assert changes
     widget.close()
 
 
@@ -125,5 +136,11 @@ def test_report_view_embeds_interactive_profiler(app, profiler_result):
     assert not np.array_equal(entry["plot"].data["Predicted"].to_numpy(), old["Predicted"].to_numpy())
     optimized = entry["plot"].data.copy()
     widget.optimize_button.click()
-    assert not np.array_equal(entry["plot"].data["Predicted"].to_numpy(), optimized["Predicted"].to_numpy())
+    assert _wait_for(
+        app,
+        lambda: not np.array_equal(
+            entry["plot"].data["Predicted"].to_numpy(),
+            optimized["Predicted"].to_numpy(),
+        ),
+    )
     view.close()

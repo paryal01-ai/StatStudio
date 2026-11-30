@@ -18,6 +18,16 @@ def _q(name: str) -> str:
     return f'Q("{name}")'
 
 
+def _matches_value(values: pd.Series, target: Any) -> pd.Series:
+    if target is None:
+        return pd.Series(False, index=values.index)
+    if pd.api.types.is_numeric_dtype(values) and not isinstance(target, bool):
+        numeric_target = pd.to_numeric(pd.Series([target]), errors="coerce").iloc[0]
+        if not pd.isna(numeric_target):
+            return pd.to_numeric(values, errors="coerce") == numeric_target
+    return values.astype(str) == str(target)
+
+
 def _clean_two_groups(df: pd.DataFrame, value: str, group: str) -> tuple[pd.DataFrame, list[Any]]:
     if value not in df.columns or group not in df.columns:
         raise KeyError("Value or group column not found.")
@@ -515,7 +525,7 @@ def proportion_test(
     group: str | None = None,
 ) -> AnalysisResult:
     frame = df[[column] + ([group] if group else [])].dropna()
-    mask = frame[column].astype(str) == str(success)
+    mask = _matches_value(frame[column], success)
     count = int(mask.sum())
     nobs = len(frame)
     if nobs == 0:
@@ -1319,5 +1329,6 @@ def equivalence_test(
         "p-value": pvalue,
         "Equivalent": bool(np.isfinite(pvalue) and pvalue < alpha and lower > -margin and upper < margin),
     }]))
-    result.summary = f"TOST difference {diff:.4g}; 90% CI [{lower:.4g}, {upper:.4g}], p = {pvalue:.4g}."
+    confidence = 100.0 * (1.0 - 2.0 * alpha)
+    result.summary = f"TOST difference {diff:.4g}; {confidence:g}% CI [{lower:.4g}, {upper:.4g}], p = {pvalue:.4g}."
     return result

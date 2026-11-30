@@ -23,7 +23,27 @@ except Exception:  # pragma: no cover
 
 
 SERVICE_NAME = "statstudio-odbc"
-_SENSITIVE_KEYS = {"pwd", "password", "uid", "user", "user id", "username", "pass"}
+_SENSITIVE_KEYS = {
+    "pwd",
+    "password",
+    "uid",
+    "user",
+    "user id",
+    "username",
+    "pass",
+    "token",
+    "access token",
+    "accesstoken",
+    "api key",
+    "apikey",
+    "secret",
+    "client secret",
+    "clientsecret",
+    "credential",
+    "credentials",
+    "private key",
+    "privatekey",
+}
 _WRITE_KEYWORDS = re.compile(
     r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|call|exec|execute|attach|detach|vacuum|into)\b",
     re.IGNORECASE,

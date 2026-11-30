@@ -958,7 +958,10 @@ def bayesian_oneway_anova(
     effects = _flat(idata, "group_effects")
     group_sd = _flat(idata, "group_sd")
     sigma = _flat(idata, "sigma")
-    icc = group_sd**2 / np.maximum(group_sd**2 + sigma**2, 1e-12)
+    # The modeled effects are centered, which reduces their variance by (G - 1) / G.
+    center_scale = math.sqrt(max(len(levels) - 1, 0) / len(levels))
+    between_sd = group_sd * center_scale
+    icc = between_sd**2 / np.maximum(between_sd**2 + sigma**2, 1e-12)
     low_label, high_label = _interval_labels(hdi_prob)
 
     group_rows = []
@@ -992,14 +995,14 @@ def bayesian_oneway_anova(
                 }
             )
 
-    group_sd_low, group_sd_high = _hdi(group_sd, hdi_prob)
+    group_sd_low, group_sd_high = _hdi(between_sd, hdi_prob)
     icc_low, icc_high = _hdi(icc, hdi_prob)
     variance_frame = pd.DataFrame(
         [
             {
                 "Component": "Between-group SD",
-                "Mean": float(np.mean(group_sd)),
-                "SD": float(np.std(group_sd, ddof=1)),
+                "Mean": float(np.mean(between_sd)),
+                "SD": float(np.std(between_sd, ddof=1)),
                 low_label: group_sd_low,
                 high_label: group_sd_high,
             },
@@ -1028,7 +1031,7 @@ def bayesian_oneway_anova(
         chains,
         hdi_prob,
         (
-            ("Posterior mean between-group SD", float(np.mean(group_sd))),
+            ("Posterior mean between-group SD", float(np.mean(between_sd))),
             ("Posterior mean ICC", float(np.mean(icc))),
         ),
         term_label="Groups",
@@ -1060,7 +1063,7 @@ def bayesian_oneway_anova(
             ("Global mean", _flat(idata, "global_mean")),
             *[(level, group_mu[:, index]) for index, level in enumerate(levels)],
             *[(f"{level} effect", effects[:, index]) for index, level in enumerate(levels)],
-            ("Between-group SD", group_sd),
+            ("Between-group SD", between_sd),
             ("Sigma", sigma),
         ],
     )
@@ -1100,7 +1103,7 @@ def bayesian_oneway_anova(
     result.add_model("idata", idata)
     result.summary = (
         f"Bayesian one-way ANOVA for {response} across {len(levels)} levels of {factor}; "
-        f"posterior mean between-group SD = {float(np.mean(group_sd)):.3f}, "
+        f"posterior mean between-group SD = {float(np.mean(between_sd)):.3f}, "
         f"ICC = {float(np.mean(icc)):.3f}."
     )
     result.notes = (

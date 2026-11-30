@@ -311,6 +311,26 @@ def spc_chart(
     x_columns: Sequence[str] | None = None,
 ) -> AnalysisResult:
     chart = chart.lower()
+    supported = {
+        "imr",
+        "xbar_r",
+        "xbar_s",
+        "p",
+        "np",
+        "c",
+        "u",
+        "cusum",
+        "ewma",
+        "laney_p",
+        "laney_u",
+    }
+    if chart not in supported:
+        raise ValueError(f"Unsupported control chart type: {chart}")
+    if chart in {"xbar_r", "xbar_s"}:
+        if not subgroup:
+            raise ValueError(f"{chart} charts require a subgroup column.")
+        if subgroup not in df.columns:
+            raise KeyError(subgroup)
     if column not in df.columns:
         raise KeyError(column)
     if isinstance(x_columns, str):
@@ -640,6 +660,9 @@ def spc_chart(
         result.summary = f"{chart.upper()} chart center {center:.4g} over {len(counts)} samples."
         return result
 
+    if chart != "imr":
+        raise ValueError(f"Unsupported control chart type: {chart}")
+
     # Individuals / moving range (optionally with per-phase limits)
     values_series = frame[column]
     moving_range = raw_series.diff().abs().reindex(values_series.index)
@@ -827,7 +850,18 @@ def capability(
         else np.nan
     )
     alpha = 1 - confidence
-    df_value = max(1, len(values) - 1)
+    if historical_sigma is not None:
+        df_value = max(1, len(values) - 1)
+    elif method in {"rbar", "range", "sbar", "pooled"} and subgroup and subgroup in df.columns:
+        sizes = analysis_frame.groupby(subgroup, sort=False)[column].count()
+        if method == "pooled":
+            df_value = max(1, int((sizes - 1).clip(lower=0).sum()))
+        else:
+            df_value = max(1, len(sizes))
+    elif method != "overall":
+        df_value = max(1, len(work_values) - 2)
+    else:
+        df_value = max(1, len(values) - 1)
     cp_low = cp_high = cpk_low = cpk_high = ppk_low = ppk_high = np.nan
     if np.isfinite(cp):
         cp_low = cp * math.sqrt(_scipy_stats.chi2.ppf(alpha / 2, df_value) / df_value)
@@ -926,6 +960,13 @@ def gage_rr(
         return _gage_nested(frame, measurement, part, operator, tolerance=tolerance)
     if design == "expanded" and batch and batch in frame.columns and frame[batch].nunique() > 1:
         return _gage_expanded(frame, measurement, part, operator, batch, tolerance=tolerance)
+    cell_counts = frame.groupby([part, operator], dropna=False).size()
+    if cell_counts.nunique() != 1:
+        raise ValueError(
+            "Crossed Gage R&R requires the same number of replicates for every part/operator combination."
+        )
+    if interaction and int(cell_counts.iloc[0]) < 2:
+        raise ValueError("Crossed Gage R&R with interaction requires at least two replicates per cell.")
     formula = f'Q("{measurement}") ~ C(Q("{part}")) * C(Q("{operator}"))' if interaction else f'Q("{measurement}") ~ C(Q("{part}")) + C(Q("{operator}"))'
     try:
         model = _smf.ols(formula, data=frame).fit()

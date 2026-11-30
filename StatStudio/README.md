@@ -158,7 +158,7 @@ Clone the repository and install an editable development environment:
 
 ```bash
 git clone https://github.com/paryal01-ai/StatStudio.git
-cd StatStudio
+cd StatStudio/StatStudio
 python -m pip install -e ".[dev]"
 python run.py
 ```

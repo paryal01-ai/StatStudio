@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from statstudio.stats import (
     distributions,
@@ -198,3 +199,47 @@ def test_expanded_gage_rr():
     frame = pd.DataFrame(rows)
     result = quality.gage_rr(frame, "m", "part", "op", "expanded", True, "batch")
     assert any("Variance Components" in table.title for table in result.tables)
+
+
+def test_spc_rejects_missing_subgroup_and_unknown_chart(sample_frame):
+    with pytest.raises(ValueError, match="subgroup"):
+        quality.spc_chart(sample_frame, "x", "xbar_r")
+    with pytest.raises(ValueError, match="Unsupported control chart type"):
+        quality.spc_chart(sample_frame, "x", "not_a_chart")
+
+
+def test_explicit_ets_failure_is_not_silently_replaced(sample_frame, monkeypatch):
+    def fail(*args, **kwargs):
+        raise ValueError("fit failed")
+
+    monkeypatch.setattr(timeseries, "ExponentialSmoothing", fail)
+    with pytest.raises(ValueError, match="ETS forecast failed"):
+        timeseries.forecast(sample_frame, "x", method="ets", horizon=3)
+
+
+def test_competing_risk_without_explicit_event_excludes_competing_code():
+    values = pd.Series([0, 1, 2, 2, 1])
+    codes = survival._cause_code(values, None, 2)
+    assert codes.tolist() == [0.0, 1.0, 2.0, 2.0, 1.0]
+
+
+def test_proportion_matching_handles_numeric_values():
+    values = pd.Series([1.0, 1.0, 0.0])
+    assert hypothesis._matches_value(values, 1).tolist() == [True, True, False]
+    assert hypothesis._matches_value(values, "1").tolist() == [True, True, False]
+
+
+def test_float_binary_response_is_classification():
+    assert predictive._is_classification(pd.Series([0.0, 1.0, 1.0, 0.0]))
+
+
+def test_gage_rr_rejects_unbalanced_crossed_design():
+    frame = pd.DataFrame(
+        {
+            "measure": [1.0, 1.1, 1.2, 1.0, 1.0, 1.0, 1.0, 1.0],
+            "part": ["p1", "p1", "p1", "p1", "p2", "p2", "p2", "p2"],
+            "operator": ["a", "a", "b", "b", "a", "a", "a", "b"],
+        }
+    )
+    with pytest.raises(ValueError, match="same number of replicates"):
+        quality.gage_rr(frame, "measure", "part", "operator")

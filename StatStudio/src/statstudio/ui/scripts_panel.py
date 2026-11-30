@@ -88,17 +88,19 @@ class ScriptsPanel(QWidget):
 
         install_context_help(self, "scripts-panel")
 
-    def set_project(self, project: Project) -> None:
+    def commit_current(self) -> None:
+        """Persist pending editor changes into the project before saving/loading."""
         if self._dirty and self._current_name:
             self.project.scripts[self._current_name] = self.editor.toPlainText()
             self._set_clean()
+
+    def set_project(self, project: Project) -> None:
+        self.commit_current()
         self.project = project
         self.refresh()
 
     def refresh(self) -> None:
-        if self._dirty and self._current_name:
-            self.project.scripts[self._current_name] = self.editor.toPlainText()
-            self._set_clean()
+        self.commit_current()
         current = self.combo.currentText()
         self.combo.blockSignals(True)
         self.combo.clear()
@@ -121,9 +123,7 @@ class ScriptsPanel(QWidget):
         self.dirty_label.setVisible(False)
 
     def _switch_script(self, index: int) -> None:
-        if self._dirty and self._current_name:
-            self.project.scripts[self._current_name] = self.editor.toPlainText()
-            self._set_clean()
+        self.commit_current()
         self._load_current(self.combo.currentText() if index >= 0 else "")
 
     def _load_current(self, name: str) -> None:

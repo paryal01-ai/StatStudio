@@ -23,6 +23,9 @@ hiddenimports = collect_submodules("statstudio") + [
     "sklearn",
     "statsmodels",
     "keyring.backends",
+    "openpyxl",
+    "xlrd",
+    "pyreadstat",
 ]
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],

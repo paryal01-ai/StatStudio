@@ -4,10 +4,14 @@ on:
   push:
     paths:
       - "StatStudio/**"
+      - "pyproject.toml"
+      - "README.md"
       - ".github/workflows/statstudio-ci.yml"
   pull_request:
     paths:
       - "StatStudio/**"
+      - "pyproject.toml"
+      - "README.md"
       - ".github/workflows/statstudio-ci.yml"
 
 jobs:
@@ -44,6 +48,9 @@ jobs:
         run: pytest -q
       - name: Build wheel
         run: python -m pip wheel . --no-deps -w dist
+      - name: Build wheel from repository root
+        working-directory: ${{ github.workspace }}
+        run: python -m pip wheel . --no-deps -w /tmp/root-wheel
       - name: Smoke-test built wheel
         run: |
           python -m pip install --force-reinstall --no-deps dist/statstudio-*.whl

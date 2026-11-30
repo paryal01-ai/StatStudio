@@ -90,7 +90,7 @@ class DependencyInfo:
     @property
     def install_command(self) -> str:
         if self.extra:
-            return f'python -m pip install -e ".[{self.extra}]"'
+            return f'python -m pip install "statstudio[{self.extra}]"'
         return f"python -m pip install {self.module}"
 
 

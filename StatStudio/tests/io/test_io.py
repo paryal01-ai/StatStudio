@@ -94,3 +94,17 @@ def test_unsupported_file_raises_file_import_error(tmp_path):
     path.write_text("x")
     with pytest.raises(FileImportError):
         read_file(path)
+
+
+def test_csv_export_neutralizes_formula_strings(tmp_path):
+    from statstudio.core.table import DataTable
+
+    table = DataTable(pd.DataFrame({"value": ["=1+1", "+cmd", "-2", "@x", "safe"]}), "T")
+    path = tmp_path / "formulas.csv"
+    export_table(table, path)
+    text = path.read_text(encoding="utf-8")
+    assert "'=1+1" in text
+    assert "'+cmd" in text
+    assert "'-2" in text
+    assert "'@x" in text
+    assert "safe" in text

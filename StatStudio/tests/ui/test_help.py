@@ -274,7 +274,7 @@ def test_missing_optional_dependency_is_explained():
     assert topic is not None
     rendered = render_topic(topic, catalog, statuses=statuses)
     assert "not installed" in rendered
-    assert ".[bayesian]" in rendered
+    assert "statstudio[bayesian]" in rendered
     assert "bundled Python interpreter" in rendered
 
 

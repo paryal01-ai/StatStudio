@@ -47,7 +47,25 @@ def _sanitize_connection(payload: dict[str, Any]) -> dict[str, Any]:
     """Drop credentials before a connection profile is persisted."""
     from statstudio.io.odbc import _scrub_extra
 
-    secret_keys = {"pwd", "password", "pass", "connection_string", "connectionstring"}
+    secret_keys = {
+        "pwd",
+        "password",
+        "pass",
+        "connection_string",
+        "connectionstring",
+        "token",
+        "access_token",
+        "accesstoken",
+        "api_key",
+        "apikey",
+        "secret",
+        "client_secret",
+        "clientsecret",
+        "credential",
+        "credentials",
+        "private_key",
+        "privatekey",
+    }
 
     def clean(value: Any, key: str = "") -> Any:
         normalized = key.strip().lower()
@@ -362,8 +380,8 @@ class Project:
                 tables = []
                 for item in payload.get("tables", []):
                     data_file = item.get("data_file")
-                    if not data_file:
-                        raise ProjectFileError("The project contains a table without a data payload.")
+                    if not isinstance(data_file, str) or not data_file:
+                        raise ProjectFileError("The project contains a table without a data payload or with an invalid payload name.")
                     try:
                         with archive.open(data_file) as handle:
                             frame = pd.read_parquet(handle)

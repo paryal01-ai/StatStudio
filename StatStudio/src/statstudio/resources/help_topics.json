@@ -11773,11 +11773,11 @@
       "menu_path": "Installation and scripting environments",
       "steps": [
         "Use the base install for core statistics, graphs, reports, and supported file formats.",
-        "Install legacy .xls support with python -m pip install -e \".[excel]\".",
-        "Install SPSS .sav support with python -m pip install -e \".[spss]\".",
-        "Install XGBoost models with python -m pip install -e \".[ml]\".",
-        "Install Bayesian analysis with python -m pip install -e \".[bayesian]\" for PyMC and ArviZ.",
-        "Install development tools with python -m pip install -e \".[dev]\" for pytest, ruff, and PyInstaller.",
+        "Install legacy .xls support with python -m pip install \"statstudio[excel]\".",
+        "Install SPSS .sav support with python -m pip install \"statstudio[spss]\".",
+        "Install XGBoost models with python -m pip install \"statstudio[ml]\".",
+        "Install Bayesian analysis with python -m pip install \"statstudio[bayesian]\" for PyMC and ArviZ.",
+        "Install development tools with python -m pip install \"statstudio[dev]\" for pytest, ruff, and PyInstaller.",
         "Restart StatStudio and open Help > StatStudio Help... to check installed/not installed badges."
       ],
       "libraries": [
@@ -11820,7 +11820,7 @@
         "library",
         "install"
       ],
-      "scripting": "python -m pip install -e \".[excel,spss,ml,bayesian]\"",
+      "scripting": "python -m pip install \"statstudio[excel,spss,ml,bayesian]\"",
       "see_also": [
         "install-python-packages",
         "frozen-app-packages",
@@ -11904,7 +11904,7 @@
         "Resolve errors with missing-optional-dependency",
         "Review statistical-limitations for optional methods"
       ],
-      "example": "Install python -m pip install -e \".[bayesian]\", restart StatStudio, and run Analyze > Regression & Multivariate > Bayesian > Linear Regression...; Help then marks PyMC and ArviZ as installed."
+      "example": "Install python -m pip install \"statstudio[bayesian]\", restart StatStudio, and run Analyze > Regression & Multivariate > Bayesian > Linear Regression...; Help then marks PyMC and ArviZ as installed."
     },
     {
       "id": "install-python-packages",
@@ -11914,7 +11914,7 @@
       "menu_path": "Terminal or environment manager; then restart StatStudio",
       "steps": [
         "Check the interpreter with python -c \"import sys; print(sys.executable)\" in a terminal.",
-        "Install a package with python -m pip install <package>, or install a supported extra with python -m pip install -e \".[extra]\".",
+        "Install a package with python -m pip install <package>, or install a supported extra with python -m pip install \"statstudio[extra]\".",
         "Restart StatStudio so the running process imports the new package.",
         "Test the import in Tools > Python Console, for example import package_name.",
         "Use the package in console code, project scripts, or a plugin wrapper.",
@@ -12400,7 +12400,7 @@
         "Review performance-limits for slow operations",
         "Check data-limitations before interpreting results"
       ],
-      "example": "If Import File... fails on an .xls workbook, the log names xlrd; install python -m pip install -e \".[excel]\", restart, and retry the import."
+      "example": "If Import File... fails on an .xls workbook, the log names xlrd; install python -m pip install \"statstudio[excel]\", restart, and retry the import."
     },
     {
       "id": "missing-optional-dependency",
@@ -12411,7 +12411,7 @@
       "steps": [
         "Read the missing module and install command in the error dialog or Help > StatStudio Help...",
         "Map the module to its extra: xlrd to excel, pyreadstat to spss, xgboost to ml, and pymc/arviz to bayesian.",
-        "Run the matching command, such as python -m pip install -e \".[excel]\" or python -m pip install -e \".[bayesian]\".",
+        "Run the matching command, such as python -m pip install \"statstudio[excel]\" or python -m pip install \"statstudio[bayesian]\".",
         "For pyodbc or keyring, install the module directly with python -m pip install pyodbc or python -m pip install keyring.",
         "Restart StatStudio and retry the original action.",
         "Test the import in Tools > Python Console and confirm the Help badge changes to installed.",
@@ -12447,7 +12447,7 @@
         "keyring",
         "dependency"
       ],
-      "scripting": "python -m pip install -e \".[ml]\"\npython -m pip install -e \".[bayesian]\"",
+      "scripting": "python -m pip install \"statstudio[ml]\"\npython -m pip install \"statstudio[bayesian]\"",
       "see_also": [
         "optional-libraries",
         "frozen-app-packages",
@@ -12470,19 +12470,19 @@
       "field_notes": [
         {
           "field": "xlrd",
-          "guidance": "Needed for legacy .xls files; install with python -m pip install -e \".[excel]\"."
+          "guidance": "Needed for legacy .xls files; install with python -m pip install \"statstudio[excel]\"."
         },
         {
           "field": "pyreadstat",
-          "guidance": "Needed for SPSS .sav files; install with python -m pip install -e \".[spss]\"."
+          "guidance": "Needed for SPSS .sav files; install with python -m pip install \"statstudio[spss]\"."
         },
         {
           "field": "xgboost",
-          "guidance": "Needed for XGBoost predictive models; install with python -m pip install -e \".[ml]\"."
+          "guidance": "Needed for XGBoost predictive models; install with python -m pip install \"statstudio[ml]\"."
         },
         {
           "field": "pymc and arviz",
-          "guidance": "Both are needed for Bayesian analyses; install with python -m pip install -e \".[bayesian]\"."
+          "guidance": "Both are needed for Bayesian analyses; install with python -m pip install \"statstudio[bayesian]\"."
         },
         {
           "field": "pyodbc",
@@ -12527,7 +12527,7 @@
         "Rebuild bundles with frozen-app-packages",
         "Return to troubleshooting for non-dependency errors"
       ],
-      "example": "When importing an .xls file reports xlrd missing, run python -m pip install -e \".[excel]\", restart, and import the workbook again."
+      "example": "When importing an .xls file reports xlrd missing, run python -m pip install \"statstudio[excel]\", restart, and import the workbook again."
     },
     {
       "id": "wayland-launch",

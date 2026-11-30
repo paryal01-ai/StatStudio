@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from statstudio.core.project import Project
 from statstudio.io import odbc
 from statstudio.ui.dialogs.window import IndependentDialog
+from statstudio.ui.jobs import start_job
 
 
 class ODBCDialog(IndependentDialog):
@@ -227,29 +228,46 @@ class ODBCDialog(IndependentDialog):
         )
 
     def _test(self) -> None:
-        try:
-            ok, message = odbc.test_connection(self._profile())
-        except Exception as exc:
-            ok, message = False, str(exc)
-        self.connection_status.setText(message)
-        self.connection_status.setStyleSheet("color:#2e7d32;" if ok else "color:#a33;")
+        profile = self._profile()
+
+        def finished(result) -> None:
+            ok, message = result
+            self.connection_status.setText(message)
+            self.connection_status.setStyleSheet("color:#2e7d32;" if ok else "color:#a33;")
+
+        def failed(message: str, _details: str) -> None:
+            self.connection_status.setText(message)
+            self.connection_status.setStyleSheet("color:#a33;")
+
+        start_job(
+            self,
+            "Testing Connection",
+            lambda token, progress: odbc.test_connection(profile),
+            on_result=finished,
+            on_error=failed,
+        )
 
     def _load_tables(self) -> None:
-        try:
-            profile = self._profile()
-            tables = odbc.list_tables(profile)
-        except Exception as exc:
-            QMessageBox.critical(self, "ODBC", str(exc))
-            return
-        schemas = sorted({item["schema"] for item in tables if item["schema"]})
-        self._tables = tables
-        self.schema_combo.blockSignals(True)
-        self.schema_combo.clear()
-        self.schema_combo.addItem("")
-        self.schema_combo.addItems(schemas)
-        self.schema_combo.blockSignals(False)
-        self._filter_table_list("")
-        QMessageBox.information(self, "ODBC", f"Loaded {len(tables)} tables/views.")
+        profile = self._profile()
+
+        def finished(tables) -> None:
+            schemas = sorted({item["schema"] for item in tables if item["schema"]})
+            self._tables = tables
+            self.schema_combo.blockSignals(True)
+            self.schema_combo.clear()
+            self.schema_combo.addItem("")
+            self.schema_combo.addItems(schemas)
+            self.schema_combo.blockSignals(False)
+            self._filter_table_list("")
+            QMessageBox.information(self, "ODBC", f"Loaded {len(tables)} tables/views.")
+
+        start_job(
+            self,
+            "Loading Tables",
+            lambda token, progress: odbc.list_tables(profile),
+            on_result=finished,
+            on_error=lambda message, details: QMessageBox.critical(self, "ODBC", f"{message}\n\n{details}".strip()),
+        )
 
     def _filter_table_list(self, schema: str) -> None:
         self.table_list.clear()
@@ -274,12 +292,7 @@ class ODBCDialog(IndependentDialog):
         self.query_edit.setPlainText(f"SELECT * FROM {qualified}")
         self.table_name_edit.setText(table_name)
 
-    def _preview(self) -> None:
-        try:
-            frame = odbc.preview_query(self._profile(), self.query_edit.toPlainText(), self.limit_spin.value())
-        except Exception as exc:
-            QMessageBox.critical(self, "Preview failed", str(exc))
-            return
+    def _show_preview(self, frame: pd.DataFrame) -> None:
         self.preview_table.clear()
         self.preview_table.setRowCount(len(frame))
         self.preview_table.setColumnCount(len(frame.columns))
@@ -291,21 +304,39 @@ class ODBCDialog(IndependentDialog):
                 self.preview_table.setItem(row, col, QTableWidgetItem(text))
         self.preview_table.resizeColumnsToContents()
 
+    def _preview(self) -> None:
+        profile = self._profile()
+        query = self.query_edit.toPlainText()
+        limit = self.limit_spin.value()
+        start_job(
+            self,
+            "Previewing Query",
+            lambda token, progress: odbc.preview_query(profile, query, limit),
+            on_result=self._show_preview,
+            on_error=lambda message, details: QMessageBox.critical(self, "Preview failed", f"{message}\n\n{details}".strip()),
+        )
+
     def _import(self) -> None:
         query = self.query_edit.toPlainText().strip()
         if not query:
             QMessageBox.warning(self, "ODBC", "Enter a SQL query.")
             return
         profile = self._profile()
-        try:
-            table = odbc.import_query(profile, query, self.table_name_edit.text().strip() or "ODBC Query")
+        table_name = self.table_name_edit.text().strip() or "ODBC Query"
+
+        def finished(table) -> None:
             if profile.remember_password:
                 odbc.save_password(profile)
             self.project.add_connection(profile.to_dict())
-        except Exception as exc:
-            QMessageBox.critical(self, "Import failed", str(exc))
-            return
-        self.result = table
-        self.import_profile = profile.to_dict()
-        self.import_query = query
-        self.accept()
+            self.result = table
+            self.import_profile = profile.to_dict()
+            self.import_query = query
+            self.accept()
+
+        start_job(
+            self,
+            "Importing from ODBC",
+            lambda token, progress: odbc.import_query(profile, query, table_name),
+            on_result=finished,
+            on_error=lambda message, details: QMessageBox.critical(self, "Import failed", f"{message}\n\n{details}".strip()),
+        )

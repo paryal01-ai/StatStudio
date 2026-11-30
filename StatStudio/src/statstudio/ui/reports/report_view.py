@@ -518,6 +518,12 @@ class ReportView(QWidget):
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
+        for entry in self._plot_views:
+            for key in ("bins_timer", "bubble_timer"):
+                timer = entry.get(key)
+                if timer is not None:
+                    timer.stop()
+                    timer.deleteLater()
         self._figures = []
         self._plot_views = []
         self._render()
@@ -982,6 +988,8 @@ class ReportView(QWidget):
         entry["bins_spin"].setValue(max(1, current + step))
 
     def _apply_bins(self, entry: dict) -> None:
+        if all(entry is not item for item in self._plot_views):
+            return
         value = entry["bins_spin"].value()
         entry["plot"].params["bins"] = value if value > 0 else "auto"
         self._rebuild_plot_view(entry["plot"])
@@ -1005,6 +1013,8 @@ class ReportView(QWidget):
         entry["bubble_timer"].start()
 
     def _apply_bubble_scale(self, entry: dict) -> None:
+        if all(entry is not item for item in self._plot_views):
+            return
         plot = entry["plot"]
         if plot.kind != "bubble":
             return

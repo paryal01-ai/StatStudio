@@ -1017,10 +1017,11 @@ def _spec_from_table(table: DataTable) -> CustomDesignSpec:
     )
 
 
-def _table_rows(table: DataTable, spec: CustomDesignSpec) -> list[dict[str, Any]]:
+def _table_rows(table: DataTable, spec: CustomDesignSpec) -> tuple[list[dict[str, Any]], list[int]]:
     frame = table.data
     rows: list[dict[str, Any]] = []
-    for record in frame.to_dict("records"):
+    indices: list[int] = []
+    for index, record in enumerate(frame.to_dict("records")):
         row: dict[str, Any] = {}
         valid = True
         for factor in spec.factors:
@@ -1033,9 +1034,10 @@ def _table_rows(table: DataTable, spec: CustomDesignSpec) -> list[dict[str, Any]
             row[factor.name] = float(value) if factor.role == "continuous" else str(value)
         if valid:
             rows.append(row)
+            indices.append(index)
     if not rows:
         raise ValueError("No complete design rows.")
-    return rows
+    return rows, indices
 
 
 def _table_block_values(table: DataTable, spec: CustomDesignSpec) -> tuple[str | None, list[str], list[str]]:
@@ -1053,8 +1055,13 @@ def _table_block_values(table: DataTable, spec: CustomDesignSpec) -> tuple[str |
 def evaluate_custom_design(table: DataTable) -> dict[str, Any]:
     spec = _spec_from_table(table)
     terms = normalize_terms(spec.factors, spec.terms)
-    rows = _table_rows(table, spec)
+    rows, row_indices = _table_rows(table, spec)
     block_name, block_levels, block_values = _table_block_values(table, spec)
+    aligned_blocks = (
+        [block_values[index] for index in row_indices]
+        if block_name and block_values
+        else None
+    )
     rng = np.random.default_rng(spec.seed)
     candidates = _candidate_rows(spec, rng, MOMENT_LEVELS)
     return _evaluate_rows(
@@ -1063,7 +1070,7 @@ def evaluate_custom_design(table: DataTable) -> dict[str, Any]:
         terms,
         spec.criterion,
         candidates,
-        block_values=block_values if block_name else None,
+        block_values=aligned_blocks,
         block_name=block_name,
         block_levels=block_levels,
     )
@@ -1092,13 +1099,18 @@ def design_diagnostics(table: DataTable) -> AnalysisResult:
     evaluation = evaluate_custom_design(table)
     spec = _spec_from_table(table)
     terms = normalize_terms(spec.factors, spec.terms)
-    rows = _table_rows(table, spec)
+    rows, row_indices = _table_rows(table, spec)
     block_name, block_levels, block_values = _table_block_values(table, spec)
+    aligned_blocks = (
+        [block_values[index] for index in row_indices]
+        if block_name and block_values
+        else None
+    )
     matrix, labels = _model_matrix(
         rows,
         spec.factors,
         terms,
-        block_values=block_values if block_name else None,
+        block_values=aligned_blocks,
         block_name=block_name,
         block_levels=block_levels,
     )

@@ -29,3 +29,11 @@ def test_gpl_license_text_is_present():
     assert "GNU GENERAL PUBLIC LICENSE" in license_text
     assert "Version 3, 29 June 2007" in license_text
     assert "END OF TERMS AND CONDITIONS" in license_text
+
+
+def test_repository_root_pyproject_supports_direct_git_install():
+    root_metadata = tomllib.loads((ROOT.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    project = root_metadata["project"]
+    assert project["name"] == "statstudio"
+    assert root_metadata["tool"]["setuptools"]["package-dir"][""] == "StatStudio/src"
+    assert root_metadata["tool"]["setuptools"]["packages"]["find"]["where"] == ["StatStudio/src"]

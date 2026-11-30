@@ -64,3 +64,15 @@ def test_preview_only_accepts_read_only_queries():
         odbc.validate_read_query("SELECT 1; DROP TABLE t")
     with pytest.raises(odbc.OdbcError, match="modify"):
         odbc.validate_read_query("WITH x AS (SELECT 1) DELETE FROM t")
+
+
+def test_token_like_extra_credentials_are_not_serialized():
+    profile = odbc.OdbcProfile(
+        name="Test",
+        extra="Encrypt=yes;AccessToken=abc;ApiKey=def;ClientSecret=ghi",
+    )
+    payload = profile.to_dict()
+    assert payload["extra"] == "Encrypt=yes"
+    assert "abc" not in str(payload)
+    assert "def" not in str(payload)
+    assert "ghi" not in str(payload)

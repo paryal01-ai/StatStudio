@@ -201,3 +201,11 @@ def test_custom_block_intercept_matches_reported_inference():
     assert intercept["p-value"] == pytest.approx(float(model.pvalues["Intercept"]))
     prediction = next(plot for plot in result.plots if plot.kind == "actual_predicted")
     assert np.allclose(prediction.data["Predicted"], model.fittedvalues)
+
+
+def test_custom_design_evaluation_aligns_blocks_when_rows_are_incomplete():
+    table = custom_doe.build_custom_design(_spec(block_size=4))
+    table.data.at[table.data.index[0], "Temperature"] = np.nan
+    evaluation = custom_doe.evaluate_custom_design(table)
+    assert evaluation["rank"] > 0
+    assert evaluation["model_columns"] > 0

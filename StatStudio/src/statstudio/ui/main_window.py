@@ -322,6 +322,7 @@ class MainWindow(QMainWindow):
         self.table_views: dict[DataTable, DataTableView] = {}
         self.report_views: list[QWidget] = []
         self._plot_records: dict[object, ReportRecord] = {}
+        self._pending_report_flushes: list = []
         self._windows: dict[QWidget, QMdiSubWindow] = {}
         self._table_windows: dict[DataTable, QMdiSubWindow] = {}
         self._table_documents: dict[DataTable, TableDocument] = {}
@@ -1284,6 +1285,8 @@ class MainWindow(QMainWindow):
         view_holder: dict = {"view": None}
 
         def flush_report_change() -> None:
+            if all(record is not item for item in self.project.reports):
+                return
             record.html = result.to_html(include_plots=True)
             self._persist_report_state(record, result)
             record.code = scripting.analysis_code(result, "table") if table is not None else ""
@@ -1291,11 +1294,17 @@ class MainWindow(QMainWindow):
             if view is not None:
                 view.code = record.code
 
+        def flush_and_clear() -> None:
+            report_timer.stop()
+            flush_report_change()
+            self._discard_report_flush(flush_and_clear)
+
         def report_changed() -> None:
             self._persist_report_state(record, result)
             report_timer.start()
 
-        report_timer.timeout.connect(flush_report_change)
+        report_timer.timeout.connect(flush_and_clear)
+        self._register_report_flush(flush_and_clear)
 
         def rerun() -> None:
             self._rerun_saved_report(record)
@@ -1317,6 +1326,24 @@ class MainWindow(QMainWindow):
         self._add_document(view, title)
         self.report_views.append(view)
         return True
+
+    def _register_report_flush(self, callback) -> None:
+        self._pending_report_flushes.append(callback)
+
+    def _discard_report_flush(self, callback) -> None:
+        try:
+            self._pending_report_flushes.remove(callback)
+        except ValueError:
+            pass
+
+    def _flush_pending_report_changes(self) -> None:
+        callbacks = list(self._pending_report_flushes)
+        self._pending_report_flushes.clear()
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception:
+                pass
 
     def _persist_report_state(self, record: ReportRecord, result: AnalysisResult) -> None:
         record.params["plot_params"] = self._plot_params_for(result)
@@ -2304,6 +2331,8 @@ class MainWindow(QMainWindow):
     def _save_project(self) -> bool:
         if self.project.path is None:
             return self._save_project_as()
+        self._flush_pending_report_changes()
+        self.scripts_panel.commit_current()
         try:
             self.project.save(self.project.path)
         except Exception as exc:
@@ -2324,6 +2353,8 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return False
+        self._flush_pending_report_changes()
+        self.scripts_panel.commit_current()
         try:
             self.project.save(path)
         except Exception as exc:
@@ -2476,6 +2507,8 @@ class MainWindow(QMainWindow):
         for table in list(self.project.tables):
             if table in self._table_documents:
                 self._refresh_table(table)
+        self.command_stack.clear()
+        self._update_undo_actions()
         self._hash_cache.clear()
         self._mark_project_dirty()
         self._refresh_project_tree()
@@ -3238,7 +3271,7 @@ class MainWindow(QMainWindow):
 
         def flush_report_change() -> None:
             record = record_holder.get("record")
-            if record is None:
+            if record is None or all(record is not item for item in self.project.reports):
                 return
             record.html = result.to_html(include_plots=True)
             record.code = replay_code()
@@ -3247,13 +3280,19 @@ class MainWindow(QMainWindow):
                 view.code = record.code
             self._persist_report_state(record, result)
 
+        def flush_and_clear() -> None:
+            report_timer.stop()
+            flush_report_change()
+            self._discard_report_flush(flush_and_clear)
+
         def report_changed() -> None:
             record = record_holder.get("record")
             if record is not None:
                 self._persist_report_state(record, result)
             report_timer.start()
 
-        report_timer.timeout.connect(flush_report_change)
+        report_timer.timeout.connect(flush_and_clear)
+        self._register_report_flush(flush_and_clear)
 
         code = (
             scripting.analysis_code(result, "table")
@@ -3773,6 +3812,8 @@ class MainWindow(QMainWindow):
             if not (record.kind == "plot_page" and record.source_table == name)
         ]
         self.project.remove_table(table)
+        self.command_stack.clear()
+        self._update_undo_actions()
         self._record_entry(
             kind="data_prep",
             operation="delete_table",

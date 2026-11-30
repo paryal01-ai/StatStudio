@@ -189,15 +189,21 @@ def test_report_composer_materializes_unopened_plot_pages(tmp_path, sample_table
         reopened.close()
 
 
-def test_copy_plot_sets_clipboard_image(sample_table):
+def test_copy_plot_sets_clipboard_image(sample_table, monkeypatch):
     _app()
     window = MainWindow(Project())
-    window._add_table(sample_table)
-    window._show_plot_result(sample_table, _plot_result(sample_table, "histogram", {"column": "x"}, "Histogram"))
-    page = window._plot_pages_for_table(sample_table)[-1]
-    page.copy_plot_figure(page._plot_views[0]["figure"])
-    assert not QApplication.clipboard().pixmap().isNull()
-    window.close()
+    try:
+        window._add_table(sample_table)
+        window._show_plot_result(sample_table, _plot_result(sample_table, "histogram", {"column": "x"}, "Histogram"))
+        page = window._plot_pages_for_table(sample_table)[-1]
+        monkeypatch.setattr(
+            "statstudio.ui.reports.report_view.QMessageBox.critical",
+            staticmethod(lambda *args, **kwargs: None),
+        )
+        page.copy_plot_figure(page._plot_views[0]["figure"])
+        assert not QApplication.clipboard().pixmap().isNull()
+    finally:
+        window.close()
 
 
 def test_histogram_bins_and_distribution_fit(sample_table):

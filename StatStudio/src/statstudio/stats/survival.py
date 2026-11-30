@@ -332,16 +332,17 @@ def cumulative_incidence(
 
 
 def _cause_code(values: pd.Series, event_value: Any | None, competing_value: Any | None) -> pd.Series:
-    event_mask = (
-        _matches(values, event_value).fillna(False)
-        if event_value is not None
-        else (_event_indicator(values, None) == 1)
-    )
     competing_mask = (
         _matches(values, competing_value).fillna(False)
         if competing_value is not None
         else pd.Series(False, index=values.index)
     )
+    if event_value is not None:
+        event_mask = _matches(values, event_value).fillna(False)
+    else:
+        event_mask = _event_indicator(values, None) == 1
+        if competing_value is not None:
+            event_mask = event_mask & ~competing_mask
     code = pd.Series(0.0, index=values.index)
     code[event_mask] = 1.0
     code[competing_mask & ~event_mask] = 2.0

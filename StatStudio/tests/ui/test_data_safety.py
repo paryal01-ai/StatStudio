@@ -14,6 +14,7 @@ from statstudio.core.project import Project
 from statstudio.core.table import DataTable
 from statstudio.ui.main_window import MainWindow
 from statstudio.ui.table_model import DataFrameModel
+from statstudio.ui.table_view import DataTableView
 
 
 @pytest.fixture(scope="session")
@@ -99,3 +100,68 @@ def test_cell_edit_notifies_dirty_state(app, sample_table):
     assert window._has_unsaved_changes()
     window._mark_project_clean()
     window.close()
+
+
+def test_save_project_flushes_script_editor(app, tmp_path, monkeypatch):
+    window = MainWindow(Project(scripts={"Draft": "old = 1\n"}))
+    try:
+        window.scripts_panel.combo.setCurrentText("Draft")
+        window.scripts_panel.editor.setPlainText("new = 2\n")
+        assert window.scripts_panel._dirty
+        target = tmp_path / "scripts.sst"
+        monkeypatch.setattr(
+            main_window.QFileDialog,
+            "getSaveFileName",
+            staticmethod(lambda *args, **kwargs: (str(target), "")),
+        )
+        assert window._save_project()
+        assert window.project.scripts["Draft"] == "new = 2\n"
+        assert Project.load(target).scripts["Draft"] == "new = 2\n"
+        assert not window.scripts_panel._dirty
+    finally:
+        window._mark_project_clean()
+        window.close()
+
+
+def test_delete_table_clears_stale_undo_history(app):
+    window = MainWindow(Project())
+    first = DataTable(pd.DataFrame({"x": [1]}), "First")
+    second = DataTable(pd.DataFrame({"x": [2]}), "Second")
+    window._add_table(first)
+    window._add_table(second)
+    window.command_stack.record("Earlier edit", lambda: None, lambda: None)
+    window._delete_table_checked(second, confirm=False)
+    assert not window.command_stack.can_undo()
+    window._mark_project_clean()
+    window.close()
+
+
+def test_save_project_flushes_pending_report_changes(app, tmp_path, monkeypatch):
+    window = MainWindow(Project())
+    try:
+        flushed: list[bool] = []
+        window._register_report_flush(lambda: flushed.append(True))
+        monkeypatch.setattr(
+            main_window.QFileDialog,
+            "getSaveFileName",
+            staticmethod(lambda *args, **kwargs: (str(tmp_path / "report.sst"), "")),
+        )
+        assert window._save_project()
+        assert flushed == [True]
+        assert window._pending_report_flushes == []
+    finally:
+        window._mark_project_clean()
+        window.close()
+
+
+def test_table_view_preserves_saved_sort_state(app):
+    table = DataTable(pd.DataFrame({"x": [2, 1], "y": [4, 3]}), "T")
+    table.sort_by([("x", False)])
+    table.modified = False
+    view = DataTableView(table)
+    try:
+        assert table.sort_spec == [("x", False)]
+        assert not table.modified
+        assert view.data_model.frame()["x"].tolist() == [2, 1]
+    finally:
+        view.deleteLater()

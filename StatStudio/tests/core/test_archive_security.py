@@ -85,3 +85,30 @@ def test_table_load_wraps_corrupt_parquet(tmp_path):
         handle.writestr("data/table.parquet", b"not parquet")
     with pytest.raises(TableFileError, match="Could not read table data"):
         load_table(path)
+
+
+def test_project_load_rejects_non_string_data_file(tmp_path):
+    path = tmp_path / "bad-name.sst"
+    with zipfile.ZipFile(path, "w") as handle:
+        handle.writestr(
+            "project.json",
+            json.dumps(
+                {
+                    "format": "statstudio-project",
+                    "version": 2,
+                    "name": "Bad",
+                    "tables": [{"name": "T", "data_file": 123}],
+                }
+            ),
+        )
+    with pytest.raises(ProjectFileError, match="invalid payload name"):
+        Project.load(path)
+
+
+def test_archive_rejects_extreme_compression_ratio(tmp_path):
+    path = tmp_path / "bomb.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as handle:
+        handle.writestr("data.bin", b"\0" * (archive.MIN_RATIO_CHECK_BYTES + 1024))
+    with zipfile.ZipFile(path) as handle:
+        with pytest.raises(ValueError, match="compression ratio"):
+            archive.validate_archive(handle)

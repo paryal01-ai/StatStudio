@@ -266,6 +266,8 @@ def distribution_summary(
     columns = [c for c in columns if c in df.columns]
     if not columns:
         raise ValueError("Choose at least one numeric column.")
+    if group and group not in df.columns:
+        raise KeyError(group)
     rows = []
     normality_rows = []
     alpha = 1 - ci_width / 100.0
@@ -325,7 +327,7 @@ def distribution_summary(
             except Exception:
                 pass
 
-    if group and group in df.columns:
+    if group:
         for group_value, chunk in df.groupby(group, dropna=False, sort=True):
             group_label = "Missing" if pd.isna(group_value) else str(group_value)
             for column in columns:

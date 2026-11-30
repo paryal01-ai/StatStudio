@@ -521,6 +521,8 @@ def forecast(
                 method = "arima"
         except Exception as exc:
             errors.append(str(exc))
+            if method == "ets":
+                raise ValueError(f"ETS forecast failed: {exc}") from exc
             method = "arima"
     if method in {"arima", "manual", "auto"}:
         try:

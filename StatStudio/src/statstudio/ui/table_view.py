@@ -66,10 +66,21 @@ class DataTableView(QTableView):
         header.column_clicked.connect(self._header_clicked)
         header.column_double_clicked.connect(self._header_double_clicked)
         self.setModel(self.data_model)
-        had_sort = bool(table.sort_spec)
+        saved_sort = list(table.sort_spec)
+        had_sort = bool(saved_sort)
         was_modified = table.modified
         self.setSortingEnabled(True)
-        if not had_sort:
+        if had_sort:
+            table.sort_spec = saved_sort
+            table.modified = was_modified
+            column, ascending = saved_sort[0]
+            if column in self.data_model._columns:
+                header.setSortIndicator(
+                    self.data_model._columns.index(column),
+                    Qt.SortOrder.AscendingOrder if ascending else Qt.SortOrder.DescendingOrder,
+                )
+            self.data_model.refresh()
+        else:
             table.sort_spec = []
             table.modified = was_modified
             header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)

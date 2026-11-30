@@ -6,9 +6,8 @@ from typing import Any
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QApplication,
     QComboBox,
     QDoubleSpinBox,
     QGridLayout,
@@ -22,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from statstudio.stats.profiler import ProfilerGoal, ProfilerSession
+from statstudio.ui.jobs import start_job
 
 
 class InteractiveProfilerWidget(QWidget):
@@ -291,19 +291,32 @@ class InteractiveProfilerWidget(QWidget):
             return
         if self.optimize_button is not None:
             self.optimize_button.setEnabled(False)
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            self.session.optimize_response(goal)
-        except Exception as exc:
-            self._show_status(f"Optimize Response: {exc}", error=True)
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
+
+        def restore() -> None:
             if self.optimize_button is not None:
                 self.optimize_button.setEnabled(True)
-        self._sync_controls()
-        self._redraw()
-        self.changed.emit()
+
+        def finished(_result) -> None:
+            restore()
+            self._sync_controls()
+            self._redraw()
+            self.changed.emit()
+
+        def failed(message: str, _details: str) -> None:
+            restore()
+            self._show_status(f"Optimize Response: {message}", error=True)
+
+        def cancelled() -> None:
+            restore()
+
+        start_job(
+            self,
+            "Optimizing Response",
+            lambda token, progress: self.session.optimize_response(goal),
+            on_result=finished,
+            on_error=failed,
+            on_cancelled=cancelled,
+        )
 
     def _control_changed(self, name: str, value: Any) -> None:
         if self._syncing:

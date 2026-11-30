@@ -115,7 +115,10 @@ def _is_classification(series: pd.Series) -> bool:
         return True
     if not pd.api.types.is_numeric_dtype(series):
         return True
-    return series.nunique(dropna=True) <= 10 and not pd.api.types.is_float_dtype(series)
+    unique = series.nunique(dropna=True)
+    if unique == 2:
+        return True
+    return unique <= 10 and not pd.api.types.is_float_dtype(series)
 
 
 def _prepare(
