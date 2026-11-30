@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from statstudio.stats import (
+    descriptive,
     distributions,
     doe,
     hypothesis,
@@ -243,3 +244,36 @@ def test_gage_rr_rejects_unbalanced_crossed_design():
     )
     with pytest.raises(ValueError, match="same number of replicates"):
         quality.gage_rr(frame, "measure", "part", "operator")
+
+
+def test_spc_phase_missing_values_do_not_misalign_limits(sample_frame):
+    frame = sample_frame.head(12).copy()
+    frame["phase"] = ["A"] * 6 + ["B"] * 6
+    frame.loc[frame.index[0], "phase"] = np.nan
+    result = quality.spc_chart(frame, "x", "imr", phase="phase")
+    table = result.tables[0].frame
+    assert len(table) == len(frame)
+    assert "Missing" in table["Phase"].tolist()
+
+
+def test_capability_rejects_missing_subgroups(sample_frame):
+    frame = sample_frame.copy()
+    frame.loc[frame.index[0], "subgroup"] = np.nan
+    with pytest.raises(ValueError, match="Subgroup values must be non-missing"):
+        quality.capability(frame, "x", lsl=0, usl=20, sigma_method="rbar", subgroup="subgroup")
+
+
+def test_grouped_weighted_describe_handles_frequency_expansion(sample_frame):
+    frame = sample_frame[["x", "group"]].head(8).copy()
+    frame["weight"] = 1.0
+    frame["freq"] = 2
+    result = descriptive.describe(frame, ["x"], group="group", weight="weight", freq="freq")
+    assert result.tables
+
+
+def test_two_way_anova_type_three_uses_contrast_invariant_coding(sample_frame):
+    frame = sample_frame.copy()
+    frame["f1"] = np.where(frame["x"] > frame["x"].median(), "hi", "lo")
+    frame["f2"] = np.where(frame["z"] > frame["z"].median(), "up", "down")
+    result = hypothesis.two_way_anova(frame, "y", "f1", "f2", ss_type=3)
+    assert result.tables

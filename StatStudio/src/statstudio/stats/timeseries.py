@@ -515,6 +515,7 @@ def forecast(
             model_info.append(("Model", "ETS (additive)"))
             model_info.append(("AIC", float(fit.aic)))
             model_info.append(("Residual SD", residual_sd))
+            model_info.append(("Interval", "Approximate residual intervals"))
             label = "ETS"
             if method == "auto":
                 auto_ets = (float(fit.aic), mean.copy(), lower.copy(), upper.copy(), list(model_info), label)

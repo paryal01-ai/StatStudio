@@ -727,9 +727,12 @@ def two_way_anova(
     frame = frame.dropna()
     if frame[factor1].nunique() < 2 or frame[factor2].nunique() < 2:
         raise ValueError("Each factor must contain at least two levels.")
-    terms = [f"C({_q(factor1)})", f"C({_q(factor2)})"]
+    contrast = ", Sum" if int(ss_type) == 3 else ""
+    term1 = f"C({_q(factor1)}{contrast})"
+    term2 = f"C({_q(factor2)}{contrast})"
+    terms = [term1, term2]
     if interaction:
-        terms.append(f"C({_q(factor1)}):C({_q(factor2)})")
+        terms.append(f"{term1}:{term2}")
     formula = f"{_q(response)} ~ " + " + ".join(terms)
     model = smf.ols(formula, data=frame).fit()
     anova = sm.stats.anova_lm(model, typ=min(3, max(1, int(ss_type)))).reset_index().rename(columns={"index": "Source"})

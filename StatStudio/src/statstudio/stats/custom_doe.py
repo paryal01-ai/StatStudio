@@ -316,6 +316,11 @@ def _basis_columns(factor: CustomFactor, rows: Sequence[dict[str, Any]]) -> list
         return [(factor.name, values)]
     if factor.role == "categorical":
         values = np.array([str(row[factor.name]) for row in rows], dtype=object)
+        unknown = sorted(set(values) - set(str(level) for level in factor.levels))
+        if unknown:
+            raise ValueError(
+                f"Categorical factor {factor.name!r} contains undeclared level(s): {', '.join(unknown)}."
+            )
         reference = factor.levels[-1]
         columns: list[tuple[str, np.ndarray]] = []
         for level in factor.levels[:-1]:

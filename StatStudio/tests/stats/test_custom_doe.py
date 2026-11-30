@@ -209,3 +209,10 @@ def test_custom_design_evaluation_aligns_blocks_when_rows_are_incomplete():
     evaluation = custom_doe.evaluate_custom_design(table)
     assert evaluation["rank"] > 0
     assert evaluation["model_columns"] > 0
+
+
+def test_custom_design_evaluation_rejects_undeclared_categorical_levels():
+    table = custom_doe.build_custom_design(_spec(block_size=4))
+    table.data.at[table.data.index[0], "Material"] = "Z"
+    with pytest.raises(ValueError, match="undeclared level"):
+        custom_doe.evaluate_custom_design(table)

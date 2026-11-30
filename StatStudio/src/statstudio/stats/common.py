@@ -98,7 +98,7 @@ def resolve_roles(
         counts = np.rint(counts).astype("int64")
         if (counts < 0).any():
             raise ValueError("Frequency values cannot be negative.")
-        frame = frame.loc[frame.index.repeat(counts.to_numpy())]
+        frame = frame.loc[frame.index.repeat(counts.to_numpy())].reset_index(drop=True)
     if weight:
         frame[weight] = pd.to_numeric(frame[weight], errors="coerce")
         if (frame[weight].dropna() < 0).any():

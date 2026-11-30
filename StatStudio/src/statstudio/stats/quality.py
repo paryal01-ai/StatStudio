@@ -671,7 +671,7 @@ def spc_chart(
     values_series = frame[column]
     moving_range = raw_series.diff().abs().reindex(values_series.index)
     if phase and phase in frame.columns:
-        phase_series = frame[phase]
+        phase_series = frame[phase].astype("string").fillna("Missing").astype(str)
         moving_range = moving_range.where(phase_series.shift() == phase_series)
         centers, ucls, lcls, mr_centers, mr_ucls, mr_lcls = [], [], [], [], [], []
         for phase_value in pd.unique(phase_series):
@@ -791,8 +791,10 @@ def capability(
     std_within = std_overall
     analysis_frame = pd.DataFrame({column: work_values})
     if subgroup:
-        analysis_frame[subgroup] = df[subgroup].reindex(work_values.index)
-        analysis_frame = analysis_frame.dropna(subset=[subgroup])
+        subgroup_values = df[subgroup].reindex(work_values.index)
+        if subgroup_values.isna().any():
+            raise ValueError("Subgroup values must be non-missing for capability analysis.")
+        analysis_frame[subgroup] = subgroup_values
     if historical_sigma is not None:
         if transformed_lambda is not None:
             raise ValueError("Historical sigma is not supported with Box-Cox capability.")
