@@ -157,16 +157,20 @@ def _parametric_bootstrap_ks(
             replicates = 19
     rng = np.random.default_rng(seed)
     exceedances = 0
+    successful = 0
     for _ in range(replicates):
         sample = distribution.rvs(*parameters, size=n, random_state=rng)
         try:
             fitted = distribution.fit(sample)
         except Exception:
-            fitted = parameters
+            continue
         simulated = float(stats.kstest(sample, distribution.cdf, args=fitted).statistic)
+        successful += 1
         if simulated >= statistic:
             exceedances += 1
-    pvalue = (exceedances + 1.0) / (replicates + 1.0)
+    if successful == 0:
+        return statistic, float("nan")
+    pvalue = (exceedances + 1.0) / (successful + 1.0)
     return statistic, float(pvalue)
 
 

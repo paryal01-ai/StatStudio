@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import date, datetime
 from typing import Any, Sequence
 
@@ -324,7 +324,16 @@ def operation_code(
         options = params.get("options")
         option_code = ""
         if isinstance(options, dict) and options:
-            option_code = f", options=CSVOptions({', '.join(f'{key}={literal(value)}' for key, value in options.items())})"
+            from statstudio.io.file_import import CSVOptions
+
+            allowed = {field.name for field in fields(CSVOptions)}
+            safe_options = [
+                f"{key}={literal(value)}"
+                for key, value in options.items()
+                if str(key) in allowed
+            ]
+            if safe_options:
+                option_code = f", options=CSVOptions({', '.join(safe_options)})"
         return f'{target} = read_file({literal(path)}{option_code}, sheet_name={literal(sheet)}); {target}.name = {literal(result_table)}'
     if operation == "load_table":
         return f'{target} = load_table({literal(params.get("path", ""))}); {target}.name = {literal(result_table)}'
@@ -618,9 +627,13 @@ def cumulative_script(project, project_path: str | None = None) -> str:
         "# Tables without a recorded creation step are seeded from their current state.",
         "",
     ]
+
+    def _comment(text: object) -> str:
+        return str(text).replace("\r", " ").replace("\n", " ")
+
     for entry in journal:
         if getattr(entry, "undone", False):
-            lines.append(f"# [{entry.sequence}] {entry.title or entry.operation} (undone)")
+            lines.append(f"# [{entry.sequence}] {_comment(entry.title or entry.operation)} (undone)")
             lines.append("")
             continue
         if (
@@ -629,12 +642,12 @@ def cumulative_script(project, project_path: str | None = None) -> str:
             and entry.result_table in seeded
         ):
             lines.append(
-                f"# [{entry.sequence}] {entry.title or entry.operation} "
+                f"# [{entry.sequence}] {_comment(entry.title or entry.operation)} "
                 "(already reflected in the seeded table snapshot)"
             )
             lines.append("")
             continue
-        lines.append(f"# [{entry.sequence}] {entry.title or entry.operation}")
+        lines.append(f"# [{entry.sequence}] {_comment(entry.title or entry.operation)}")
         code_text = entry.code or "# no code recorded"
         lines.extend(code_text.splitlines())
         if entry.kind == "analysis":
@@ -644,7 +657,7 @@ def cumulative_script(project, project_path: str | None = None) -> str:
                 lines.append("print(getattr(result, 'summary', '') or getattr(result, 'title', 'Analysis complete'))")
         lines.append("")
     if project_path:
-        lines.insert(1, f"# Project: {project_path}")
+        lines.insert(1, f"# Project: {_comment(project_path)}")
     return "\n".join(lines).rstrip() + "\n"
 
 

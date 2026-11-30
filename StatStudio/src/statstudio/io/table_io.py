@@ -82,8 +82,10 @@ def save_table(table: DataTable, path: str | Path) -> Path:
         os.replace(tmp_zip, path)
     finally:
         for temp_path in (tmp_zip, tmp_parquet):
-            if temp_path.exists():
-                temp_path.unlink()
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
     return path
 
 
