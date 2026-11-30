@@ -331,6 +331,10 @@ def spc_chart(
             raise ValueError(f"{chart} charts require a subgroup column.")
         if subgroup not in df.columns:
             raise KeyError(subgroup)
+    if phase and phase not in df.columns:
+        raise KeyError(phase)
+    if sample_size_column and sample_size_column not in df.columns:
+        raise KeyError(sample_size_column)
     if column not in df.columns:
         raise KeyError(column)
     if isinstance(x_columns, str):
@@ -734,6 +738,14 @@ def capability(
 ) -> AnalysisResult:
     if column not in df.columns:
         raise KeyError(column)
+    method = str(sigma_method).lower()
+    if method in {"rbar", "range", "sbar", "pooled"}:
+        if not subgroup:
+            raise ValueError("R-bar, S-bar, and pooled sigma methods require a subgroup column.")
+        if subgroup not in df.columns:
+            raise KeyError(subgroup)
+    if subgroup and subgroup not in df.columns:
+        raise KeyError(subgroup)
     raw_values = pd.to_numeric(df[column], errors="coerce")
     values = raw_values.dropna()
     if len(values) < 2:
@@ -776,10 +788,9 @@ def capability(
         work_target = transform_limit(work_target)
     mean = float(work_values.mean())
     std_overall = float(work_values.std(ddof=1))
-    method = sigma_method.lower()
     std_within = std_overall
     analysis_frame = pd.DataFrame({column: work_values})
-    if subgroup and subgroup in df.columns:
+    if subgroup:
         analysis_frame[subgroup] = df[subgroup].reindex(work_values.index)
         analysis_frame = analysis_frame.dropna(subset=[subgroup])
     if historical_sigma is not None:
@@ -789,7 +800,7 @@ def capability(
         if not np.isfinite(historical_sigma) or historical_sigma <= 0:
             raise ValueError("Historical sigma must be a positive finite value.")
         std_within = historical_sigma
-    elif method in {"rbar", "range", "sbar", "pooled"} and subgroup and subgroup in df.columns:
+    elif method in {"rbar", "range", "sbar", "pooled"}:
         groups = analysis_frame.groupby(subgroup, sort=False)[column]
         sizes = groups.count()
         if (sizes < 2).any() or (sizes > 25).any():

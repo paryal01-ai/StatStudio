@@ -63,6 +63,8 @@ def _clean_binary(
     numeric = pd.to_numeric(work[response], errors="coerce")
     values = numeric.dropna()
     if len(values) and set(values.unique()).issubset({0.0, 1.0}):
+        if set(values.unique()) != {0.0, 1.0}:
+            raise ValueError("Logistic regression requires both response classes 0 and 1.")
         levels = ["0", "1"]
         if event_level is not None:
             selected = str(event_level).strip()

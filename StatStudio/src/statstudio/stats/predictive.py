@@ -186,6 +186,8 @@ def _prepare(
         mask = ~np.isnan(y_array)
         frame = frame.loc[mask]
         y_array = y_array[mask]
+        if len(frame) < 10:
+            raise ValueError("At least ten complete numeric response rows are required.")
     X = pd.get_dummies(frame[predictors], drop_first=False, dtype=float)
     return frame, X.to_numpy(dtype=float), np.asarray(y_array), classification, list(X.columns), label_map
 
