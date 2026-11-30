@@ -701,7 +701,7 @@ def glm_regression(
         analysis_type="glm",
         params={"response": response, "predictors": list(predictors), "family": family, "interactions": interactions, "formula": formula, "link": link, "test_size": test_size, "positive": str(chosen_positive) if chosen_positive is not None else None},
     )
-    link_name = link or ("logit" if family == "binomial" else "log" if family in {"poisson", "negative_binomial"} else "identity")
+    link_name = link or ("logit" if family == "binomial" else "log" if family in {"poisson", "negative_binomial"} else "inverse" if family in {"gamma", "inverse_gaussian"} else "identity")
     exponential_label = None
     if link_name == "logit":
         exponential_label = "Odds Ratio"

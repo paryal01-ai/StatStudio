@@ -28,7 +28,7 @@ def simulate_response(
     if simulations < 10:
         raise ValueError("At least ten simulated runs are required.")
     frame = _coded_frame(table, factors, response)
-    formula = f'Q("{response}") ~ ' + " + ".join(_model_terms(factors, order))
+    formula = f'Q("{response}") ~ ' + " + ".join(_model_terms(factors, order, frame=frame))
     model = smf.ols(formula, data=frame).fit()
     rng = np.random.default_rng(seed)
     actual_settings = pd.DataFrame({

@@ -48,6 +48,10 @@ from statstudio.ui.dialogs.window import IndependentDialog
 from statstudio.ui.formula_editor import FormulaHighlighter, FormulaTextEdit, completion_model
 
 
+def _quote(value: str) -> str:
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _missing_values(text: str) -> list[Any]:
     values: list[Any] = []
     for part in (text or "").replace(";", ",").split(","):
@@ -55,7 +59,8 @@ def _missing_values(text: str) -> list[Any]:
         if not part:
             continue
         try:
-            values.append(float(part) if "." in part else int(part))
+            number = float(part)
+            values.append(int(number) if number.is_integer() else number)
         except ValueError:
             values.append(part)
     return values
@@ -340,13 +345,13 @@ class FilterDialog(BaseDialog):
             return f"notnull({target})"
         if operator in {"contains", "starts with", "ends with"}:
             function = {"contains": "contains", "starts with": "startswith", "ends with": "endswith"}[operator]
-            return f'{function}({target}, "{raw_value}")'
+            return f'{function}({target}, {_quote(raw_value)})'
         import pandas as pd
 
         if pd.api.types.is_numeric_dtype(self.table.data[column]):
             value = raw_value
         else:
-            value = f'"{raw_value}"'
+            value = _quote(raw_value)
         return f"{target} {operator} {value}"
 
     def _append_condition(self) -> None:

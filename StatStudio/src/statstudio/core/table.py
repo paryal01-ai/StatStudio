@@ -178,6 +178,7 @@ class DataTable:
         row_markers: dict[Any, str] | None = None,
         scripts: Iterable[TableScript] | None = None,
         formula_errors: dict[str, str] | None = None,
+        modified: bool = False,
     ) -> None:
         df = df.copy()
         original_names = [str(column) for column in df.columns]
@@ -216,7 +217,7 @@ class DataTable:
         self.row_markers = {k: str(v) for k, v in (row_markers or {}).items()}
         self.scripts = [TableScript.from_dict(script.to_dict()) for script in (scripts or [])]
         self.formula_errors: dict[str, str] = dict(formula_errors or {})
-        self.modified = False
+        self.modified = modified
 
     @property
     def data(self) -> pd.DataFrame:
@@ -490,13 +491,13 @@ class DataTable:
                     try:
                         value = float(text)
                     except ValueError:
-                        value = np.nan
+                        continue
                 elif ptypes.is_datetime64_any_dtype(series.dtype):
                     value = pd.to_datetime(text, errors="coerce")
                 if ptypes.is_integer_dtype(self._df[column].dtype):
                     if isinstance(value, float) and not math.isnan(value) and value.is_integer():
                         value = int(value)
-                    elif isinstance(value, float):
+                    elif isinstance(value, float) and not math.isnan(value):
                         self._df[column] = self._df[column].astype(float)
             self._df.at[row_id, column] = value
             changed = True
@@ -526,6 +527,8 @@ class DataTable:
         self._df[name] = series
         self.specs[name].data_type = _infer_data_type(self._df[name])
         self.specs[name].modeling_type = _infer_modeling_type(self._df[name])
+        self.specs[name].formula = None
+        self.formula_errors.pop(name, None)
         self.recompute_formulas()
         self.modified = True
 
@@ -718,6 +721,7 @@ class DataTable:
             row_markers=dict(self.row_markers),
             scripts=list(self.scripts),
             formula_errors=dict(self.formula_errors),
+            modified=self.modified,
         )
 
     def subset(self, rows: pd.Series | np.ndarray | None = None, columns: Sequence[str] | None = None, name: str | None = None) -> "DataTable":

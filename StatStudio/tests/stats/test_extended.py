@@ -165,7 +165,7 @@ def test_predictive_label_map_includes_all_training_classes():
             "label": ["a"] * 4 + ["b"] * 4 + ["c"] * 4,
         }
     )
-    _, _, _, classification, _, label_map = predictive._prepare(
+    _, _, _, classification, _, label_map, *_ = predictive._prepare(
         frame, "label", ["x"], criterion="classification"
     )
     assert classification is True

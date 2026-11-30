@@ -92,8 +92,8 @@ class CustomDesignDialog(BaseDialog):
         for row in rows:
             self.response_table.removeRow(row)
         if self.response_table.rowCount() == 0:
-            self._set_response_row(0, "Response", "None", "", "", "", "1", "")
             self.response_table.setRowCount(1)
+            self._set_response_row(0, "Response", "None", "", "", "", "1", "")
 
     # -------------------------------------------------------------- factors
     def _build_factors_page(self) -> None:
@@ -148,8 +148,8 @@ class CustomDesignDialog(BaseDialog):
         for row in rows:
             self.factor_table.removeRow(row)
         if self.factor_table.rowCount() == 0:
-            self._set_factor_row(0, "A", "continuous", "0", "1", "", "")
             self.factor_table.setRowCount(1)
+            self._set_factor_row(0, "A", "continuous", "0", "1", "", "")
         self._refresh_terms()
         self._refresh_constraint_columns()
 

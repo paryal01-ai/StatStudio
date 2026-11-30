@@ -20,6 +20,16 @@ _ILLEGAL_XML_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 def _xml_text(value: Any) -> str:
     return escape(_ILLEGAL_XML_CHARS.sub("", str(value)))
 
+
+def _cell_text(value: Any) -> str:
+    if isinstance(value, (list, tuple, np.ndarray, set)):
+        return str(list(value))
+    if pd.isna(value):
+        return ""
+    if isinstance(value, (float, np.floating)):
+        return f"{value:.6g}"
+    return str(value)
+
 _CONTENT_TYPES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -68,7 +78,7 @@ def _table(frame: pd.DataFrame, max_rows: int = 500) -> str:
     for _, row in display.iterrows():
         cells = []
         for value in row:
-            text = "" if pd.isna(value) else (f"{value:.6g}" if isinstance(value, (float, np.floating)) else str(value))
+            text = _cell_text(value)
             cells.append(f"<w:tc><w:p><w:r><w:t xml:space=\"preserve\">{_xml_text(text)}</w:t></w:r></w:p></w:tc>")
         rows.append(f"<w:tr>{''.join(cells)}</w:tr>")
     table_xml = f"<w:tbl><w:tblPr>{border}</w:tblPr>{''.join(rows)}</w:tbl>"

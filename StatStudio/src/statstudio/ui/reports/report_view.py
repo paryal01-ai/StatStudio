@@ -1314,7 +1314,7 @@ class ReportView(QWidget):
             QMessageBox.critical(self, "Copy Plot", str(exc))
 
     def _visible_figures(self) -> list:
-        return [entry["figure"] for entry in self._plot_views if entry["plot"].include_in_report]
+        return [entry["figure"] for entry in self._plot_views if entry["plot"].include_in_report and entry["figure"] is not None]
 
     def _python_text(self) -> str:
         table_name = getattr(self.table, "name", self.result.source_table)

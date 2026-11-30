@@ -269,6 +269,11 @@ def scatter(spec: PlotSpec):
     y1_color = spec.params.get("y1_color")
     line_width = _float_param(spec.params, "y1_line_width", 1.8)
     marker_size = _float_param(spec.params, "marker_size", 28)
+    full_ids = list(row_ids_for(spec, data.index))
+    id_map = {idx: rid for idx, rid in zip(data.index, full_ids)}
+
+    def ids_for(chunk_index) -> list:
+        return [id_map.get(idx, idx) for idx in chunk_index]
 
     def x_values(chunk: pd.DataFrame) -> pd.Series:
         if is_date:
@@ -294,7 +299,7 @@ def scatter(spec: PlotSpec):
             label=label,
             picker=True,
         )
-        attach_row_ids(points, row_ids_for(spec, chunk.index))
+        attach_row_ids(points, ids_for(chunk.index))
 
     def add_line(chunk: pd.DataFrame, line_color: str, label: str | None = None) -> None:
         if not show_line:
@@ -303,7 +308,7 @@ def scatter(spec: PlotSpec):
             {
                 "x": x_values(chunk),
                 "y": numeric(chunk, y_name),
-                "_row_id": pd.Series(row_ids_for(spec, chunk.index), index=chunk.index),
+                "_row_id": pd.Series(ids_for(chunk.index), index=chunk.index),
             }
         ).dropna(subset=["x", "y"])
         if len(line_data) < 2:

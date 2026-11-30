@@ -116,16 +116,70 @@ def validate_read_query(query: str) -> str:
     if not text:
         raise OdbcError("Enter a SQL query.")
     body = text[:-1].rstrip() if text.endswith(";") else text
-    if ";" in body:
+    masked = _mask_sql_literals(body)
+    if ";" in masked:
         raise OdbcError("Only one read-only SQL statement can be previewed or imported at a time.")
-    first = body.lstrip().split(None, 1)[0].lower()
+    first = masked.lstrip().split(None, 1)[0].lower()
     if first not in {"select", "with", "show", "describe", "desc", "explain"}:
         raise OdbcError("Only read-only SELECT/WITH/EXPLAIN queries are allowed.")
-    if _WRITE_KEYWORDS.search(body):
+    if _WRITE_KEYWORDS.search(masked):
         raise OdbcError("The SQL query contains a statement that can modify the database.")
-    if _SIDE_EFFECT_FUNCTIONS.search(body):
+    if _SIDE_EFFECT_FUNCTIONS.search(masked):
         raise OdbcError("The SQL query contains a potentially side-effecting database function.")
     return text
+
+
+def _mask_sql_literals(text: str) -> str:
+    """Replace string literals and comments with spaces so blocklist checks ignore them."""
+    result: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        character = text[index]
+        if character == "'":
+            result.append(" ")
+            index += 1
+            while index < length:
+                if text[index] == "'":
+                    if index + 1 < length and text[index + 1] == "'":
+                        result.append("  ")
+                        index += 2
+                        continue
+                    result.append(" ")
+                    index += 1
+                    break
+                result.append(" ")
+                index += 1
+        elif character == '"':
+            result.append(" ")
+            index += 1
+            while index < length:
+                if text[index] == '"':
+                    if index + 1 < length and text[index + 1] == '"':
+                        result.append("  ")
+                        index += 2
+                        continue
+                    result.append(" ")
+                    index += 1
+                    break
+                result.append(" ")
+                index += 1
+        elif character == "-" and index + 1 < length and text[index + 1] == "-":
+            while index < length and text[index] != "\n":
+                result.append(" ")
+                index += 1
+        elif character == "/" and index + 1 < length and text[index + 1] == "*":
+            result.append("  ")
+            index += 2
+            while index < length and not (text[index] == "*" and index + 1 < length and text[index + 1] == "/"):
+                result.append(" ")
+                index += 1
+            result.append("  ")
+            index += 2
+        else:
+            result.append(character)
+            index += 1
+    return "".join(result)
 
 
 @dataclass
@@ -232,7 +286,7 @@ def _coerce_frame(frame: pd.DataFrame) -> pd.DataFrame:
         if all(isinstance(value, Decimal) for value in sample):
             decimals = list(non_missing)
             if all(isinstance(value, Decimal) for value in decimals) and all(
-                Decimal(str(float(value))) == value for value in decimals
+                Decimal.from_float(float(value)) == value for value in decimals
             ):
                 frame[column] = pd.to_numeric(series, errors="coerce")
         elif all(isinstance(value, (date, datetime)) for value in sample):

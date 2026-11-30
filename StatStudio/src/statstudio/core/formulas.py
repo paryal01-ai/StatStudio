@@ -68,10 +68,30 @@ def _safe_binop(function: Callable[[Any, Any], Any], left: Any, right: Any) -> A
     except (TypeError, ValueError) as exc:
         raise FormulaError(f"Invalid arithmetic: {exc}") from exc
     if series and isinstance(result, pd.Series):
+        if function in (operator.floordiv, operator.mod):
+            if _is_series(right):
+                zero = pd.to_numeric(right, errors="coerce").reindex(result.index).eq(0).to_numpy()
+            else:
+                try:
+                    zero = float(right) == 0.0
+                except (TypeError, ValueError):
+                    zero = False
+            result = result.mask(zero, np.nan)
         return result.replace([np.inf, -np.inf], np.nan)
     if isinstance(result, (float, np.floating)) and np.isinf(result):
         return np.nan
     return result
+
+
+def _membership_values(value: Any) -> list[Any]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (pd.Series, np.ndarray, list, tuple, set, frozenset, dict)):
+        return list(value)
+    try:
+        return list(value)
+    except TypeError:
+        return [value]
 
 
 def _where(condition: Any, when_true: Any, when_false: Any) -> Any:
@@ -371,14 +391,14 @@ class _Evaluator:
             right = self.visit(comparator_node)
             if isinstance(op_node, ast.In):
                 if _is_series(left):
-                    piece = left.isin(list(right))
+                    piece = left.isin(_membership_values(right))
                 elif _is_series(right):
                     piece = right.isin([left])
                 else:
                     piece = left in right
             elif isinstance(op_node, ast.NotIn):
                 if _is_series(left):
-                    piece = ~left.isin(list(right))
+                    piece = ~left.isin(_membership_values(right))
                 elif _is_series(right):
                     piece = ~right.isin([left])
                 else:

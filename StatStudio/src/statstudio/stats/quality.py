@@ -213,7 +213,7 @@ def _run_rules_arrays(
     status = ["ok"] * count
     if count == 0:
         return status
-    sigma = np.where(np.isfinite(ucls - lcls), (ucls - lcls) / 6.0, np.nan)
+    sigma = np.where(np.isfinite(ucls - centers), (ucls - centers) / 3.0, np.nan)
     sigma = np.where(sigma > 0, sigma, np.nan)
 
     def mark(indices: list[int], label: str) -> None:

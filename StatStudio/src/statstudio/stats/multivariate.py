@@ -92,8 +92,7 @@ def kmeans_clustering(
     if columns is None:
         columns = numeric_columns(df)
     frame, matrix = _numeric_matrix(df, columns)
-    if standardize:
-        matrix = StandardScaler().fit_transform(matrix)
+    matrix = StandardScaler().fit_transform(matrix)
     n_clusters = max(1, min(n_clusters, len(frame)))
     model = KMeans(n_clusters=n_clusters, n_init=10, random_state=42)
     labels = model.fit_predict(matrix)
@@ -251,6 +250,10 @@ def factor_analysis(
     if columns is None:
         columns = numeric_columns(df)
     frame, matrix = _numeric_matrix(df, columns)
+    if len(columns) < 2:
+        raise ValueError("Factor analysis requires at least two numeric variables.")
+    if n_factors < 1 or n_factors >= len(columns):
+        raise ValueError("The number of factors must be at least 1 and fewer than the number of variables.")
     matrix = StandardScaler().fit_transform(matrix)
     model = FactorAnalysis(n_components=n_factors, rotation=rotation, random_state=42)
     model.fit(matrix)

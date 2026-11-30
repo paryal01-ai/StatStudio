@@ -417,5 +417,4 @@ def test_virtual_cell_materialization_is_undoable():
     assert view.data_model.setData(view.data_model.index(0, 0), "42")
     assert table.shape == (1, 1)
     window.command_stack.undo()
-    window.command_stack.undo()
     assert table.shape == (0, 1)

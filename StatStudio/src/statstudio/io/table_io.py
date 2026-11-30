@@ -58,6 +58,17 @@ def _json_default(value: Any) -> Any:
     return str(value)
 
 
+def _sanitize_json(value: Any) -> Any:
+    """Replace non-finite floats so the payload is strict-JSON serializable."""
+    if isinstance(value, dict):
+        return {key: _sanitize_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_json(item) for item in value]
+    if isinstance(value, (float, np.floating)):
+        return float(value) if np.isfinite(value) else None
+    return value
+
+
 def save_table(table: DataTable, path: str | Path) -> Path:
     path = Path(path)
     if path.suffix.lower() != TABLE_SUFFIX:
@@ -81,7 +92,7 @@ def save_table(table: DataTable, path: str | Path) -> Path:
         }
         with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.write(tmp_parquet, "data/table.parquet")
-            archive.writestr("table.json", json.dumps(payload, indent=2, default=_json_default))
+            archive.writestr("table.json", json.dumps(_sanitize_json(payload), indent=2, default=_json_default))
         os.replace(tmp_zip, path)
     finally:
         for temp_path in (tmp_zip, tmp_parquet):
@@ -115,7 +126,7 @@ def load_table(path: str | Path) -> DataTable:
             try:
                 with archive.open(data_file) as handle:
                     frame = pd.read_parquet(handle)
-            except (KeyError, OSError, ValueError, TypeError) as exc:
+            except Exception as exc:
                 raise TableFileError(f"Could not read table data {data_file!r}: {exc}") from exc
     except zipfile.BadZipFile as exc:
         raise TableFileError(f"Could not read table file: {exc}") from exc

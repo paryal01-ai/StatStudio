@@ -300,7 +300,7 @@ class PlotDialog(BaseDialog):
 
     def _infer_kind(self) -> str:
         raw = self._raw_roles()
-        return self._infer_kind_from_roles({"x": raw.get("x"), "y": raw.get("y")})
+        return self._infer_kind_from_roles({"x": raw.get("x"), "y": raw.get("y"), "z": raw.get("z")})
 
     def _infer_kind_from_roles(self, roles: dict) -> str:
         x_columns = roles.get("x") or []
@@ -1228,7 +1228,6 @@ class PlotEditDialog(IndependentDialog):
         self.variability_error_combo.setCurrentText("Standard deviation")
         self.error_column_combo.setCurrentIndex(0)
         self.distribution_combo.setCurrentText("None")
-        self.accept()
 
     def _fit_distribution(self, scipy_name: str, column: str | None) -> tuple[float, ...] | None:
         data = getattr(self.plot, "data", None)

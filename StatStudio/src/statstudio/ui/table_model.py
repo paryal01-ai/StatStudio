@@ -69,9 +69,12 @@ class DataFrameModel(QAbstractTableModel):
         if not self._can_edit_virtual() or col < len(self._columns):
             return False
         for _ in range(col - len(self._columns) + 1):
-            name = f"Column {len(self.table.columns) + 1}"
+            base = f"Column {len(self.table.columns) + 1}"
+            name = base
+            suffix = 2
             while name in self.table.columns:
-                name = f"{name} (2)"
+                name = f"{base} ({suffix})"
+                suffix += 1
             self.table.insert_column(
                 name,
                 pd.Series([None] * len(self.table.data), index=self.table.data.index, dtype=object),
@@ -132,10 +135,13 @@ class DataFrameModel(QAbstractTableModel):
             return False
         old = self.table.data.at[label, column]
         if pd.api.types.is_integer_dtype(self.table.data[column]):
-            if isinstance(parsed, float) and float(parsed).is_integer():
-                parsed = int(parsed)
-            elif isinstance(parsed, float):
-                self.table.data[column] = self.table.data[column].astype(float)
+            if isinstance(parsed, float):
+                if np.isnan(parsed):
+                    return False
+                if parsed.is_integer():
+                    parsed = int(parsed)
+                else:
+                    self.table.data[column] = self.table.data[column].astype(float)
         self.table.data.at[label, column] = parsed
         self.table.formula_errors.pop(column, None)
         self.table.modified = True
@@ -143,13 +149,15 @@ class DataFrameModel(QAbstractTableModel):
         self.refresh()
         if structure_before is not None:
             self.structure_changed.emit(structure_before)
-        self.cell_edited.emit(label, column, old, parsed)
+        else:
+            self.cell_edited.emit(label, column, old, parsed)
         return True
 
     def set_cell(self, row_id: Any, column: str, value: Any) -> bool:
         if column not in self.table.data.columns or row_id not in self.table.data.index:
             return False
         self.table.data.at[row_id, column] = value
+        self.table.modified = True
         self.table.recompute_formulas()
         self.refresh()
         return True

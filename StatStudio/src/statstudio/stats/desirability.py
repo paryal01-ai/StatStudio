@@ -49,7 +49,7 @@ def desirability_score(value: float, low: float | None = None, high: float | Non
 def overall_desirability(scores: Sequence[float], importance: Sequence[float] | None = None) -> float:
     raw_values = np.asarray(scores, dtype=float)
     raw_weights = np.asarray(importance, dtype=float) if importance is not None else np.ones(len(raw_values))
-    if len(raw_weights) < len(raw_values):
+    if len(raw_weights) != len(raw_values):
         raw_weights = np.resize(raw_weights, len(raw_values))
     finite = np.isfinite(raw_values)
     values = raw_values[finite]

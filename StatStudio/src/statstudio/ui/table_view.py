@@ -71,10 +71,10 @@ class DataTableView(QTableView):
         self.setSortingEnabled(True)
         header.blockSignals(True)
         try:
-            if saved_sort and saved_sort[0][0] in self.data_model._columns:
+            if saved_sort and saved_sort[0][0] in self.data_model.table.columns:
                 column, ascending = saved_sort[0]
                 header.setSortIndicator(
-                    self.data_model._columns.index(column),
+                    self.data_model._columns.index(column) if column in self.data_model._columns else -1,
                     Qt.SortOrder.AscendingOrder if ascending else Qt.SortOrder.DescendingOrder,
                 )
             else:
@@ -104,8 +104,10 @@ class DataTableView(QTableView):
         if section < 0:
             return
         if section >= len(self.data_model._columns):
+            before = self.data_model.table.copy()
             if not self.data_model.ensure_columns(section):
                 return
+            self.data_model.structure_changed.emit(before)
         rows = len(self.data_model.frame())
         selection = QItemSelection()
         if rows:
@@ -128,11 +130,12 @@ class DataTableView(QTableView):
         if column is not None:
             self.column_properties_requested.emit(column)
             return
+        before = self.data_model.table.copy()
         if self.data_model.ensure_columns(section):
+            self.data_model.structure_changed.emit(before)
             column = self.data_model.column_name(section)
             if column is not None:
                 self.column_properties_requested.emit(column)
-
     def _expand_rows_near_end(self, value: int) -> None:
         bar = self.verticalScrollBar()
         if bar.maximum() > 0 and value >= bar.maximum() - 2:

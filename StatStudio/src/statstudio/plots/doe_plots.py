@@ -41,10 +41,9 @@ def main_effects(spec: PlotSpec):
     for index, factor in enumerate(factors):
         ax = figure.add_subplot(rows, columns, index + 1)
         chunk = data[data[factor_name] == factor]
-        levels = list(chunk[level_name])
-        values = numeric(chunk, response_name)
-        mapping = dict(zip(levels, values))
-        xs = [level for level in order if level in mapping] or levels
+        means = numeric(chunk, response_name).groupby(chunk[level_name]).mean()
+        mapping = means.to_dict()
+        xs = [level for level in order if level in mapping] or list(mapping.keys())
         ys = [mapping[level] for level in xs]
         ax.plot(range(len(xs)), ys, marker="o", color=color(0), linewidth=2)
         ax.axhline(float(data[response_name].mean()), color="#888888", linestyle="--", linewidth=1)

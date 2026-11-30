@@ -127,7 +127,9 @@ def _prepare(
     predictors: Sequence[str] | None,
     criterion: str = "auto",
     imputation: str = "drop",
-) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, bool, list[str], dict[int, str] | None]:
+    validation: float = 0.0,
+    seed: int = 42,
+) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, bool, list[str], dict[int, str] | None, np.ndarray, np.ndarray]:
     if response not in df.columns:
         raise KeyError(response)
     if not predictors:
@@ -145,29 +147,6 @@ def _prepare(
     frame = frame.dropna(subset=[response])
     numeric_predictors = [p for p in predictors if pd.api.types.is_numeric_dtype(frame[p])]
     categorical_predictors = [p for p in predictors if p not in numeric_predictors]
-    if imputation == "drop":
-        frame = frame.dropna(subset=predictors)
-    else:
-        for predictor in numeric_predictors:
-            if imputation in {"mean", "hybrid"}:
-                fill = frame[predictor].mean()
-            elif imputation == "median":
-                fill = frame[predictor].median()
-            else:
-                modes = frame[predictor].mode(dropna=True)
-                fill = modes.iloc[0] if not modes.empty else 0.0
-            if not np.isfinite(fill):
-                fill = 0.0
-            frame[predictor] = frame[predictor].fillna(fill)
-        for predictor in categorical_predictors:
-            frame[predictor] = frame[predictor].astype(object)
-            if imputation in {"mode", "hybrid"}:
-                modes = frame[predictor].mode(dropna=True)
-                fill = modes.iloc[0] if not modes.empty else "(missing)"
-                frame[predictor] = frame[predictor].fillna(fill)
-            frame[predictor] = frame[predictor].where(frame[predictor].notna(), "(missing)")
-    if len(frame) < 10:
-        raise ValueError("At least ten complete rows are required.")
     if criterion == "classification":
         classification = True
     elif criterion == "regression":
@@ -188,8 +167,38 @@ def _prepare(
         y_array = y_array[mask]
         if len(frame) < 10:
             raise ValueError("At least ten complete numeric response rows are required.")
+    if imputation == "drop":
+        keep = frame[predictors].notna().all(axis=1).to_numpy()
+        frame = frame.loc[keep]
+        y_array = y_array[keep]
+        if len(frame) < 10:
+            raise ValueError("At least ten complete rows are required.")
+        train_idx, test_idx = _split_indices(len(frame), y_array, validation, seed, classification)
+    else:
+        train_idx, test_idx = _split_indices(len(frame), y_array, validation, seed, classification)
+        stats_frame = frame.iloc[train_idx] if len(train_idx) else frame
+        for predictor in numeric_predictors:
+            if imputation in {"mean", "hybrid"}:
+                fill = stats_frame[predictor].mean()
+            elif imputation == "median":
+                fill = stats_frame[predictor].median()
+            else:
+                modes = stats_frame[predictor].mode(dropna=True)
+                fill = modes.iloc[0] if not modes.empty else 0.0
+            if not np.isfinite(fill):
+                fill = 0.0
+            frame[predictor] = frame[predictor].fillna(fill)
+        for predictor in categorical_predictors:
+            frame[predictor] = frame[predictor].astype(object)
+            if imputation in {"mode", "hybrid"}:
+                modes = stats_frame[predictor].mode(dropna=True)
+                fill = modes.iloc[0] if not modes.empty else "(missing)"
+                frame[predictor] = frame[predictor].fillna(fill)
+            frame[predictor] = frame[predictor].where(frame[predictor].notna(), "(missing)")
+        if len(frame) < 10:
+            raise ValueError("At least ten complete rows are required.")
     X = pd.get_dummies(frame[predictors], drop_first=False, dtype=float)
-    return frame, X.to_numpy(dtype=float), np.asarray(y_array), classification, list(X.columns), label_map
+    return frame, X.to_numpy(dtype=float), np.asarray(y_array), classification, list(X.columns), label_map, train_idx, test_idx
 
 
 def _split_indices(n: int, y: np.ndarray, validation: float, seed: int, classification: bool) -> tuple[np.ndarray, np.ndarray]:
@@ -786,10 +795,9 @@ def _run_model(
     threshold = _validate_threshold(threshold)
     if class_weight not in (None, "balanced"):
         raise ValueError("Class weights must be None or Balanced.")
-    frame, X, y, classification, feature_names, label_map = _prepare(
-        df, response, predictors, criterion, imputation
+    frame, X, y, classification, feature_names, label_map, train_idx, test_idx = _prepare(
+        df, response, predictors, criterion, imputation, validation, seed
     )
-    train_idx, test_idx = _split_indices(len(X), y, validation, seed, classification)
     X_train, X_test, y_train, y_test = X[train_idx], X[test_idx], y[train_idx], y[test_idx]
     model_params = {**params, "seed": seed}
     if class_weight == "balanced":
@@ -1118,10 +1126,9 @@ def automl(
     threshold = _validate_threshold(threshold)
     if class_weight not in (None, "balanced"):
         raise ValueError("Class weights must be None or Balanced.")
-    frame, X, y, classification, feature_names, label_map = _prepare(
-        df, response, predictors, criterion, imputation
+    frame, X, y, classification, feature_names, label_map, train_idx, test_idx = _prepare(
+        df, response, predictors, criterion, imputation, validation, seed
     )
-    train_idx, test_idx = _split_indices(len(X), y, validation, seed, classification)
     X_train, X_test, y_train, y_test = X[train_idx], X[test_idx], y[train_idx], y[test_idx]
     balanced = class_weight == "balanced"
     cart_weight = "balanced" if balanced else None

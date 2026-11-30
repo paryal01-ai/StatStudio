@@ -100,16 +100,17 @@ def merge_tables(
     left_frame = left.analysis_df(include_excluded=True).reset_index(drop=True)
     right_frame = right.analysis_df(include_excluded=True).reset_index(drop=True)
     if how != "cross":
-        if on and (left_on or right_on):
+        on_list = [on] if isinstance(on, str) else list(on or [])
+        if on_list and (left_on or right_on):
             raise JoinError("Specify either 'on' or left_on/right_on, not both.")
-        if on:
-            missing = [c for c in on if c not in left_frame.columns or c not in right_frame.columns]
+        if on_list:
+            missing = [c for c in on_list if c not in left_frame.columns or c not in right_frame.columns]
             if missing:
                 raise JoinError(f"Join columns missing: {', '.join(missing)}")
-            left_keys = right_keys = list(on)
+            left_keys = right_keys = on_list
         else:
-            left_keys = list(left_on or [])
-            right_keys = list(right_on or [])
+            left_keys = [left_on] if isinstance(left_on, str) else list(left_on or [])
+            right_keys = [right_on] if isinstance(right_on, str) else list(right_on or [])
             if not left_keys or not right_keys:
                 raise JoinError("Choose at least one join column.")
             if len(left_keys) != len(right_keys):
@@ -124,9 +125,9 @@ def merge_tables(
             left_frame,
             right_frame,
             how=how,
-            left_on=left_keys if not on else None,
-            right_on=right_keys if not on else None,
-            on=list(on) if on else None,
+            left_on=left_keys if not on_list else None,
+            right_on=right_keys if not on_list else None,
+            on=on_list if on_list else None,
             suffixes=list(suffixes),
             validate=None,
             indicator=False,

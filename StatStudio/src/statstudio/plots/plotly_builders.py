@@ -540,14 +540,16 @@ def strip(spec: PlotSpec) -> go.Figure:
     rng = np.random.default_rng(0)
     if group_name and group_name in data.columns:
         for position, (label, chunk) in enumerate(data.groupby(group_name, dropna=False, sort=True)):
-            values = numeric(chunk, column)
+            values = numeric(chunk, column).dropna()
+            if values.empty:
+                continue
             jitter = rng.uniform(-0.2, 0.2, len(values))
             figure.add_trace(
                 go.Scatter(
                     x=[position + offset for offset in jitter],
                     y=values,
                     mode="markers",
-                    name=str(label),
+                    name="Missing" if pd.isna(label) else str(label),
                     marker=dict(color=COLORS[position % len(COLORS)], size=7),
                 )
             )
@@ -555,7 +557,7 @@ def strip(spec: PlotSpec) -> go.Figure:
         labels = ["Missing" if pd.isna(label) else str(label) for label, _ in groups]
         figure.update_xaxes(tickvals=list(range(len(groups))), ticktext=labels)
     else:
-        values = numeric(data, column)
+        values = numeric(data, column).dropna()
         figure.add_trace(go.Scatter(x=rng.uniform(-0.2, 0.2, len(values)), y=values, mode="markers", name=column))
     _style_axes(figure, spec)
     return figure
@@ -645,7 +647,7 @@ def area(spec: PlotSpec) -> go.Figure:
     if group_name and group_name in data.columns:
         for position, (label, chunk) in enumerate(_grouped(data, group_name)):
             ordered = chunk.sort_values(x_name)
-            ids = _ids_for(spec, chunk, ordered.index)
+            ids = _ids_for(spec, data, ordered.index)
             custom, template = _hover_data(spec, ids)
             figure.add_trace(
                 go.Scatter(

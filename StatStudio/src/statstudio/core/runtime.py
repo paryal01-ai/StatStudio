@@ -101,6 +101,7 @@ def build_namespace(
         "PlotSpec": PlotSpec,
         "add_rows": add_rows,
         "_tables": {item.name: item.copy() for item in project.tables},
+        "_initial_tables": {item.name for item in project.tables},
     }
     if isinstance(sdk, HeadlessSDK):
         sdk._tables = namespace["_tables"]
@@ -155,6 +156,9 @@ def sync_tables(project: Project, namespace: dict[str, object], original_table: 
             elif existing is not candidate:
                 restore_table(existing, candidate)
         for existing in list(project.tables):
+            initial = namespace.get("_initial_tables")
+            if isinstance(initial, (set, frozenset)) and existing.name not in initial:
+                continue
             if existing.name not in desired:
                 project.remove_table(existing)
     if original_table is not None:

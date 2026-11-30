@@ -49,13 +49,19 @@ def _clean_frame(frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
+def _is_blank(value: Any) -> bool:
+    if pd.isna(value):
+        return True
+    return isinstance(value, str) and value.strip() == ""
+
+
 def _trim_empty_edges(frame: pd.DataFrame) -> pd.DataFrame:
     """Drop fully empty trailing rows and columns from clipboard-style data."""
     if frame.empty:
         return frame
-    while len(frame.columns) and frame.iloc[:, -1].isna().all():
+    while len(frame.columns) and frame.iloc[:, -1].map(_is_blank).all():
         frame = frame.iloc[:, :-1]
-    while len(frame.index) and frame.iloc[-1].isna().all():
+    while len(frame.index) and frame.iloc[-1].map(_is_blank).all():
         frame = frame.iloc[:-1]
     return frame
 
