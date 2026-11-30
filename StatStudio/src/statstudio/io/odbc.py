@@ -48,6 +48,11 @@ _WRITE_KEYWORDS = re.compile(
     r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|call|exec|execute|attach|detach|vacuum|into)\b",
     re.IGNORECASE,
 )
+_SIDE_EFFECT_FUNCTIONS = re.compile(
+    r"\b(pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|dblink|nextval|setval|"
+    r"xp_cmdshell|sp_executesql|openrowset|opendatasource|load_file)\b",
+    re.IGNORECASE,
+)
 
 
 class OdbcError(RuntimeError):
@@ -117,6 +122,8 @@ def validate_read_query(query: str) -> str:
         raise OdbcError("Only read-only SELECT/WITH/EXPLAIN queries are allowed.")
     if _WRITE_KEYWORDS.search(body):
         raise OdbcError("The SQL query contains a statement that can modify the database.")
+    if _SIDE_EFFECT_FUNCTIONS.search(body):
+        raise OdbcError("The SQL query contains a potentially side-effecting database function.")
     return text
 
 

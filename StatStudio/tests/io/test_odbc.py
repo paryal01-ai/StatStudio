@@ -76,3 +76,10 @@ def test_token_like_extra_credentials_are_not_serialized():
     assert "abc" not in str(payload)
     assert "def" not in str(payload)
     assert "ghi" not in str(payload)
+
+
+def test_preview_rejects_side_effecting_functions():
+    with pytest.raises(odbc.OdbcError, match="side-effecting"):
+        odbc.validate_read_query("SELECT pg_read_file('/etc/passwd')")
+    with pytest.raises(odbc.OdbcError, match="side-effecting"):
+        odbc.validate_read_query("SELECT nextval('seq')")

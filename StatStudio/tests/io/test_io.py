@@ -108,3 +108,21 @@ def test_csv_export_neutralizes_formula_strings(tmp_path):
     assert "'-2" in text
     assert "'@x" in text
     assert "safe" in text
+
+
+def test_read_file_rejects_oversized_file(tmp_path, monkeypatch):
+    import statstudio.io.file_import as file_import
+
+    path = tmp_path / "large.csv"
+    path.write_text("x\n1\n", encoding="utf-8")
+    monkeypatch.setattr(file_import, "MAX_IMPORT_BYTES", 1)
+    with pytest.raises(file_import.FileImportError, match="too large"):
+        read_file(path)
+
+
+def test_clipboard_rejects_oversized_text(monkeypatch):
+    import statstudio.io.file_import as file_import
+
+    monkeypatch.setattr(file_import, "MAX_CLIPBOARD_CHARS", 1)
+    with pytest.raises(file_import.FileImportError, match="too large"):
+        parse_clipboard_frame("a,b\n1,2\n", None, True)

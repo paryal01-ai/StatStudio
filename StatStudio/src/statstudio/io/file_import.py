@@ -14,6 +14,10 @@ class FileImportError(ValueError):
     pass
 
 
+MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024
+MAX_CLIPBOARD_CHARS = 512 * 1024 * 1024
+
+
 @dataclass
 class CSVOptions:
     delimiter: str | None = None
@@ -118,6 +122,12 @@ def _read_csv(path: Path, options: CSVOptions) -> pd.DataFrame:
 def read_file(path: str | Path, options: CSVOptions | None = None, sheet_name: str | int = 0) -> DataTable:
     path = Path(path)
     try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    if size > MAX_IMPORT_BYTES:
+        raise FileImportError(f"File is too large to import safely: {path.name}.")
+    try:
         return _read_file(path, options, sheet_name)
     except FileImportError:
         raise
@@ -162,6 +172,8 @@ def _read_file(path: Path, options: CSVOptions | None = None, sheet_name: str | 
 def parse_clipboard_frame(text: str, delimiter: str | None = None, header: bool = True) -> pd.DataFrame:
     if not text or not text.strip():
         raise FileImportError("The clipboard is empty.")
+    if len(text) > MAX_CLIPBOARD_CHARS:
+        raise FileImportError("Clipboard data is too large to import safely.")
     kwargs: dict[str, Any] = {"sep": delimiter, "engine": "python"}
     if delimiter is None:
         kwargs["sep"] = None
