@@ -506,12 +506,13 @@ def _add_shap(
     importance = pd.DataFrame(
         {"Feature": list(totals.keys()), "Mean |SHAP|": list(totals.values())}
     ).sort_values("Mean |SHAP|", ascending=False).reset_index(drop=True)
-    result.add_table("SHAP Importance", importance)
     result.add_plot(
         "shap_importance",
         {"feature": "Feature", "importance": "Mean |SHAP|"},
         title="SHAP Importance",
         data=importance,
+        collapsed=True,
+        include_in_report=False,
     )
     summary = pd.DataFrame(summary_rows)
     result.add_plot(
@@ -519,6 +520,8 @@ def _add_shap(
         {"feature": "Feature", "level": "Level", "value": "SHAP"},
         title="SHAP Summary",
         data=summary,
+        collapsed=True,
+        include_in_report=False,
     )
 
 

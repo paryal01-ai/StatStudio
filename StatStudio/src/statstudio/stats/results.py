@@ -92,8 +92,20 @@ class AnalysisResult:
         title: str = "",
         data: pd.DataFrame | None = None,
         row_ids: list[Any] | None = None,
+        collapsed: bool | None = None,
+        include_in_report: bool = True,
     ) -> None:
-        self.plots.append(PlotSpec(kind=kind, params=params or {}, title=title, data=data, row_ids=row_ids))
+        self.plots.append(
+            PlotSpec(
+                kind=kind,
+                params=params or {},
+                title=title,
+                data=data,
+                row_ids=row_ids,
+                include_in_report=include_in_report,
+                collapsed=collapsed,
+            )
+        )
 
     def add_model(self, name: str, model: Any) -> None:
         self.models[name] = model

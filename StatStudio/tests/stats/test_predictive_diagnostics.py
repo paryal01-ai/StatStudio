@@ -185,3 +185,27 @@ def test_classification_split_rejects_training_set_missing_a_class():
     y = np.array([0] * 9 + [1])
     with pytest.raises(ValueError, match="training split is missing one or more classes"):
         predictive._split_indices(10, y, 20.0, 1, True)
+
+
+def test_shap_plots_are_added_collapsed_without_table(frame, monkeypatch):
+    import sys
+    import types
+
+    fake = types.ModuleType("shap")
+
+    class FakeTreeExplainer:
+        def __init__(self, model):
+            self.model = model
+
+        def shap_values(self, X):
+            return np.zeros((len(X), 2), dtype=float)
+
+    fake.TreeExplainer = FakeTreeExplainer
+    monkeypatch.setitem(sys.modules, "shap", fake)
+
+    result = predictive.cart(frame, "y", ["x", "z"], validation=20)
+    shap_plots = [plot for plot in result.plots if plot.kind in {"shap_importance", "shap_summary"}]
+    assert {plot.kind for plot in shap_plots} == {"shap_importance", "shap_summary"}
+    assert all(plot.collapsed is True for plot in shap_plots)
+    assert all(plot.include_in_report is False for plot in shap_plots)
+    assert "SHAP Importance" not in _titles(result)
