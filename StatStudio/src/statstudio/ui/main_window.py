@@ -565,7 +565,7 @@ class MainWindow(QMainWindow):
             lambda: self._open_stats(RegressionMultiResponseDialog),
         )
         predictive_menu = modeling_menu.addMenu("Predictive Modeling")
-        self._add_action(predictive_menu, "CART (Decision Tree)...", lambda: self._open_stats(CARTDialog))
+        self._add_action(predictive_menu, "Decision Tree...", lambda: self._open_stats(CARTDialog))
         self._add_action(predictive_menu, "Random Forest...", lambda: self._open_stats(RandomForestDialog))
         self._add_action(predictive_menu, "Neural Network...", lambda: self._open_stats(NeuralNetworkDialog))
         self._add_action(predictive_menu, "Support Vector Machine...", lambda: self._open_stats(SVMDialog))

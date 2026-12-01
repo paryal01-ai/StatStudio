@@ -6479,7 +6479,7 @@
         "For binary classification, set Classification threshold (0.5 default) and optionally Balance class weights.",
         "Enable Learning curve (slower) when you want training-size diagnostics; it is off by default.",
         "Click OK to train the model or compare candidates.",
-        "Review the Model Summary, Classification Report, Confusion Matrix, ROC, Precision-Recall, Calibration, Lift/Gain, Variable Importance, residual plots, CV folds, CART tree, and partial-dependence plots.",
+        "Review the Model Summary, Classification Report, Confusion Matrix, ROC, Precision-Recall, Calibration, Lift/Gain, Variable Importance, residual plots, CV folds, decision tree diagram, and partial-dependence plots.",
         "Use Save Predictions... in the report to create a new project table with predictions for all prepared rows."
       ],
       "libraries": [
@@ -6490,14 +6490,14 @@
         "Matplotlib \u2014 diagnostics"
       ],
       "capabilities": [
-        "CART, random forest, XGBoost, SVM, neural network, naive Bayes, and AutoML-style model comparison.",
-        "Model-specific tuning for CART cp, forest mtry, neural decay and iterations, XGBoost sampling and regularization, and SVM C/gamma.",
+        "Decision Tree, random forest, XGBoost, SVM, neural network, naive Bayes, and AutoML-style model comparison.",
+        "Model-specific tuning for Decision Tree cp, forest mtry, neural decay and iterations, XGBoost sampling and regularization, and SVM C/gamma.",
         "Cross-validation with per-fold results, holdout handling, variable importance, and threshold-aware metrics.",
         "Classification diagnostics: confusion matrix, per-class report, binary and one-vs-rest ROC, precision-recall, calibration, lift/gain, log loss, and Brier score.",
         "Regression diagnostics: Actual vs Predicted, residuals vs fitted, normal Q-Q, residuals vs order, RMSE, MAE, R-squared, and MAPE.",
-        "Binary decision-threshold control and optional balanced class weights for CART, random forest, SVM, and binary XGBoost.",
+        "Binary decision-threshold control and optional balanced class weights for Decision Tree, random forest, SVM, and binary XGBoost.",
         "Numeric missing-value handling with drop, mean, median, or mode.",
-        "CART tree diagram, optional learning curve, and partial-dependence plots for the top numeric predictors.",
+        "Decision tree diagram, optional learning curve, and partial-dependence plots for the top numeric predictors.",
         "Save Predictions creates a separate project data table; it is not inserted into the report."
       ],
       "limitations": [
@@ -6507,13 +6507,14 @@
         "AutoML selects among supported candidates; it does not search every possible pipeline.",
         "Neural-network results can vary with initialization and training settings.",
         "Multiclass ROC and partial dependence use one-vs-rest or binary-probability views; multiclass threshold and lift/gain tables are not produced.",
-        "The CART tree diagram is truncated to the top four levels; fit a shallower tree to see the full structure.",
+        "The decision tree diagram is truncated to the top four levels; fit a shallower tree to see the full structure.",
         "Learning curves are opt-in because they can be slow for large data or complex models.",
         "Saved prediction tables are available only for the live report session; models are not serialized into saved reports."
       ],
       "keywords": [
         "predictive",
         "machine learning",
+        "decision tree",
         "cart",
         "random forest",
         "xgboost",
@@ -6574,7 +6575,7 @@
         },
         {
           "field": "Max tree depth",
-          "guidance": "Deeper trees fit more detail but can overfit; used by CART, Random Forest, XGBoost, and Auto Model. Select Unlimited max depth for unconstrained CART, Random Forest, and Auto Model trees."
+          "guidance": "Deeper trees fit more detail but can overfit; used by Decision Tree, Random Forest, XGBoost, and Auto Model. Select Unlimited max depth for unconstrained Decision Tree, Random Forest, and Auto Model trees."
         },
         {
           "field": "Trees (forest)",
@@ -6582,7 +6583,7 @@
         },
         {
           "field": "Complexity parameter (cp)",
-          "guidance": "Minimum cost-complexity improvement required to split a CART tree; also controls the CART candidate in Auto Model. Larger values prune more aggressively."
+          "guidance": "Minimum cost-complexity improvement required to split a Decision Tree; also controls the Decision Tree candidate in Auto Model. Larger values prune more aggressively."
         },
         {
           "field": "Predictors per split",
@@ -6614,7 +6615,7 @@
         },
         {
           "field": "Boosting depth (Auto Model)",
-          "guidance": "Separate tree depth for the XGBoost candidate in Auto Model; Max tree depth controls the CART candidate."
+          "guidance": "Separate tree depth for the XGBoost candidate in Auto Model; Max tree depth controls the Decision Tree candidate."
         },
         {
           "field": "Missing values",
@@ -6626,7 +6627,7 @@
         },
         {
           "field": "Balance class weights",
-          "guidance": "Uses balanced class weights for CART, Random Forest, and SVM, and scale_pos_weight for binary XGBoost. Auto Model applies it to eligible candidates. Not available for neural networks or Naive Bayes."
+          "guidance": "Uses balanced class weights for Decision Tree, Random Forest, and SVM, and scale_pos_weight for binary XGBoost. Auto Model applies it to eligible candidates. Not available for neural networks or Naive Bayes."
         },
         {
           "field": "Learning curve (slower)",
@@ -6638,14 +6639,14 @@
         "Variable Importance for models that expose importance, plus a Cross-Validation summary and per-fold score table.",
         "Classification plots: ROC, precision-recall, calibration, lift/gain, and one-vs-rest ROC for multiclass; binary threshold and cost tables are included.",
         "Regression plots: Actual vs Predicted, residuals vs fitted, normal Q-Q, and residuals vs order.",
-        "CART adds a tree diagram (top four levels); partial-dependence plots appear for the top two numeric predictors when the task is regression or binary classification; the learning curve appears when enabled.",
+        "Decision Tree adds a tree diagram (top four levels); partial-dependence plots appear for the top two numeric predictors when the task is regression or binary classification; the learning curve appears when enabled.",
         "Row-level prediction tables are not inserted into reports automatically. Use Save Predictions... to create a separate project table for all prepared rows with a Train/Test marker.",
         "Auto Model adds a Model Comparison table, the best model's cross-validation folds, and a best-model summary."
       ],
       "troubleshooting": [
         {
           "problem": "XGBoost cannot be trained or reports a missing backend.",
-          "fix": "Install the optional machine-learning packages or use Random Forest, CART, or Auto Model with the bundled scikit-learn."
+          "fix": "Install the optional machine-learning packages or use Random Forest, Decision Tree, or Auto Model with the bundled scikit-learn."
         },
         {
           "problem": "The dialog reports that no predictor was selected.",
@@ -13329,7 +13330,7 @@
       "field_notes": [
         {
           "field": "Model",
-          "guidance": "Choose Random Forest; CART, Neural Network, SVM, Naive Bayes, XGBoost, and Auto Model are also available."
+          "guidance": "Choose Random Forest; Decision Tree, Neural Network, SVM, Naive Bayes, XGBoost, and Auto Model are also available."
         },
         {
           "field": "Response",

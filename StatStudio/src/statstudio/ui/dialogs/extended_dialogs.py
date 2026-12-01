@@ -255,8 +255,8 @@ class PredictiveDialog(BaseDialog):
         super().__init__(table, "Predictive Modeling", parent)
         self.type_combo = self.add_combo(
             "Model",
-            ["CART", "Random Forest", "Neural Network", "SVM", "Naive Bayes", "XGBoost", "Auto Model"],
-            default="CART",
+            ["Decision Tree", "Random Forest", "Neural Network", "SVM", "Naive Bayes", "XGBoost", "Auto Model"],
+            default="Decision Tree",
         )
         self._encoding_specs: list[EncodingSpec] | None = None
         self.response_combo = self.add_combo(
@@ -323,17 +323,17 @@ class PredictiveDialog(BaseDialog):
         self._update_model_controls()
 
     def _update_depth_control(self, *_args) -> None:
-        model = combo_value(self.type_combo) or "CART"
-        unlimited = model in {"CART", "Random Forest", "Auto Model"} and self.unlimited_depth_check.isChecked()
+        model = combo_value(self.type_combo) or "Decision Tree"
+        unlimited = model in {"Decision Tree", "Random Forest", "Auto Model"} and self.unlimited_depth_check.isChecked()
         self.depth_spin.setEnabled(not unlimited)
 
     def _set_visible(self, widget, visible: bool) -> None:
         self._form.setRowVisible(widget, visible)
 
     def _update_model_controls(self, *_args) -> None:
-        model = combo_value(self.type_combo) or "CART"
+        model = combo_value(self.type_combo) or "Decision Tree"
         visible = {
-            "CART": {"criterion_combo", "depth_spin", "unlimited_depth_check", "leaf_spin", "cp_spin"},
+            "Decision Tree": {"criterion_combo", "depth_spin", "unlimited_depth_check", "leaf_spin", "cp_spin"},
             "Random Forest": {
                 "criterion_combo",
                 "depth_spin",
@@ -421,7 +421,7 @@ class PredictiveDialog(BaseDialog):
             )
             multiclass = classified and series.astype(str).nunique() > 2
         self._set_visible(self.threshold_spin, classification_ui and not multiclass)
-        balance_supported = model in {"CART", "Random Forest", "SVM", "XGBoost", "Auto Model"}
+        balance_supported = model in {"Decision Tree", "Random Forest", "SVM", "XGBoost", "Auto Model"}
         self._set_visible(self.balance_check, classification_ui and balance_supported)
         self._sync_rf_criteria()
         self._update_depth_control()
@@ -550,7 +550,7 @@ class PredictiveDialog(BaseDialog):
 
     def apply_kind(self, kind: str) -> None:
         label = {
-            "cart": "CART",
+            "cart": "Decision Tree",
             "random_forest": "Random Forest",
             "neural": "Neural Network",
             "svm": "SVM",
@@ -566,7 +566,7 @@ class PredictiveDialog(BaseDialog):
         predictors = [p for p in self.predictors.checked_items() if p != response]
         criterion = {"Auto": "auto", "Regression": "regression", "Classification": "classification"}.get(combo_value(self.criterion_combo) or "Auto", "auto")
         kind = combo_value(self.type_combo)
-        unlimited_depth = self.unlimited_depth_check.isChecked() and kind in {"CART", "Random Forest", "Auto Model"}
+        unlimited_depth = self.unlimited_depth_check.isChecked() and kind in {"Decision Tree", "Random Forest", "Auto Model"}
         rf_criterion = {
             "Auto": None,
             "Gini": "gini",
@@ -652,7 +652,7 @@ class PredictiveDialog(BaseDialog):
                 for predictor in predictors
             }
             family = {
-                "CART": "cart",
+                "Decision Tree": "cart",
                 "Random Forest": "random_forest",
                 "Neural Network": "neural",
                 "SVM": "svm",
@@ -680,7 +680,7 @@ class PredictiveDialog(BaseDialog):
         threshold = values["threshold"]
         class_weight = values["class_weight"]
         learning_curve = values["learning_curve"]
-        if kind == "CART":
+        if kind == "Decision Tree":
             return predictive.cart(
                 df=df,
                 response=response,
@@ -843,8 +843,8 @@ class _FixedPredictiveDialog(PredictiveDialog):
 
 
 class CARTDialog(_FixedPredictiveDialog):
-    MODEL = "CART"
-    TITLE = "CART (Decision Tree)"
+    MODEL = "Decision Tree"
+    TITLE = "Decision Tree"
 
 
 class RandomForestDialog(_FixedPredictiveDialog):

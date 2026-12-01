@@ -202,7 +202,7 @@ def test_predictive_dialog_passes_advanced_parameters(app, sample_table, monkeyp
             }
         )
 
-        dialog.type_combo.setCurrentText("CART")
+        dialog.type_combo.setCurrentText("Decision Tree")
         PredictiveDialog._run_request(dialog._request())
         values = captured["cart"]
         assert values["max_depth"] == 5
@@ -356,7 +356,7 @@ def test_predictive_dialog_forwards_unlimited_depth_for_tree_models(app, sample_
         dialog.apply_params({"response": "y", "predictors": ["x"]})
         dialog.unlimited_depth_check.setChecked(True)
 
-        dialog.type_combo.setCurrentText("CART")
+        dialog.type_combo.setCurrentText("Decision Tree")
         PredictiveDialog._run_request(dialog._request())
         assert captured["cart"]["max_depth"] is None
 
@@ -384,7 +384,7 @@ def test_predictive_submenu_dialogs_and_catalog(app):
         predictive_menu = next(action for action in modeling.menu().actions() if action.text() == "Predictive Modeling")
         labels = [action.text() for action in predictive_menu.menu().actions() if not action.isSeparator()]
         assert labels == [
-            "CART (Decision Tree)...",
+            "Decision Tree...",
             "Random Forest...",
             "Neural Network...",
             "Support Vector Machine...",
@@ -420,7 +420,7 @@ def test_predictive_submenu_dialogs_and_catalog(app):
 
 def test_fixed_predictive_dialogs_lock_model(app, sample_table):
     for dialog_class, kind in [
-        (CARTDialog, "CART"),
+        (CARTDialog, "Decision Tree"),
         (RandomForestDialog, "Random Forest"),
         (NeuralNetworkDialog, "Neural Network"),
         (SVMDialog, "SVM"),

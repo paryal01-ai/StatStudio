@@ -114,7 +114,6 @@ def shap_waterfall(spec: PlotSpec):
         return new_figure()
     data = data.copy()
     data[shap_name] = pd.to_numeric(data[shap_name], errors="coerce")
-    data[value_name] = pd.to_numeric(data[value_name], errors="coerce")
     data = data.dropna(subset=[shap_name])
     if data.empty:
         return new_figure()
@@ -250,7 +249,7 @@ def tree_plot(spec: PlotSpec):
     ys = [float(record.get("Y", 0.0)) for record in records]
     ax.set_xlim(min(xs) - 1.0, max(xs) + 1.0)
     ax.set_ylim(min(ys) - 0.9, max(ys) + 0.9)
-    ax.set_title(spec.title or "CART Tree", fontsize=11, fontweight="bold")
+    ax.set_title(spec.title or "Decision Tree", fontsize=11, fontweight="bold")
     return figure
 
 

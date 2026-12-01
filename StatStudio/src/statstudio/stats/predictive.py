@@ -412,7 +412,7 @@ def _importance(
 
 def _shap_matrix(
     model, X: np.ndarray, classification: bool, n_classes: int
-) -> tuple[np.ndarray, np.ndarray, object] | None:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, object] | None:
     try:
         import shap
     except Exception:
@@ -432,10 +432,17 @@ def _shap_matrix(
         sample_idx = np.linspace(0, len(X) - 1, limit).astype(int)
         sample = X[sample_idx]
     else:
+        sample_idx = np.arange(len(X))
         sample = X
     try:
         if is_tree:
-            explainer = shap.TreeExplainer(model)
+            if classification and n_classes <= 2:
+                try:
+                    explainer = shap.TreeExplainer(model, model_output="probability")
+                except Exception:
+                    explainer = shap.TreeExplainer(model)
+            else:
+                explainer = shap.TreeExplainer(model)
             raw = explainer.shap_values(sample)
             base_values = getattr(explainer, "expected_value", None)
         else:
@@ -472,7 +479,7 @@ def _shap_matrix(
         array = array.reshape(-1, 1)
     if array.ndim != 2:
         return None
-    return array, sample, base_values
+    return array, sample, sample_idx, base_values
 
 
 def _shap_prediction(model, sample: np.ndarray, classification: bool) -> tuple[int, float]:
@@ -512,9 +519,36 @@ def _shap_base_for_sample(
         return float(values[-1])
     if values.size == sample_count:
         return float(values[index])
-    if classification and n_classes <= 2:
-        return float(values[-1])
     return float(values[-1])
+
+
+def _original_shap_value(value: Any) -> Any:
+    if value is None:
+        return "(missing)"
+    try:
+        if pd.isna(value):
+            return "(missing)"
+    except (TypeError, ValueError):
+        pass
+    if isinstance(value, (bool, np.bool_)):
+        return "True" if bool(value) else "False"
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        number = float(value)
+        return int(number) if number.is_integer() else number
+    return str(value)
+
+
+def _shap_level_label(name: str, original: str) -> str:
+    if original == name:
+        return name
+    level = name[len(original):]
+    if level.startswith("_te_"):
+        level = level[4:]
+    elif level.startswith("_"):
+        level = level[1:]
+    return f"{original} ({level})" if level else original
 
 
 def _add_shap(
@@ -525,12 +559,13 @@ def _add_shap(
     grouping: Mapping[str, list[str]] | None,
     classification: bool,
     label_map: dict[int, str] | None,
+    original_frame: pd.DataFrame | None = None,
 ) -> None:
     n_classes = len(label_map or {}) if classification else 1
     computed = _shap_matrix(model, X, classification, n_classes)
     if computed is None:
         return
-    array, sample, base_values = computed
+    array, sample, sample_idx, base_values = computed
     width = min(array.shape[1], len(feature_names))
     array = array[:, :width]
     names = feature_names[:width]
@@ -578,11 +613,25 @@ def _add_shap(
         base = float(prediction - total) if np.isfinite(prediction) else 0.0
     if not np.isfinite(prediction):
         prediction = float(base + total)
+    frame_row = None
+    if original_frame is not None and 0 <= index < len(sample_idx):
+        row_position = int(sample_idx[index])
+        if 0 <= row_position < len(original_frame):
+            frame_row = original_frame.iloc[row_position]
+    feature_labels: list[str] = []
+    feature_values: list[Any] = []
+    for position, name in enumerate(names):
+        original = reverse.get(name, name)
+        feature_labels.append(_shap_level_label(name, original))
+        if frame_row is not None and original == name and original in original_frame.columns:
+            feature_values.append(_original_shap_value(frame_row[original]))
+        else:
+            feature_values.append(float(sample[index, position]))
     waterfall = pd.DataFrame(
         {
-            "Feature": names,
+            "Feature": feature_labels,
             "SHAP": shap_row,
-            "Value": np.asarray(sample[index, :width], dtype=float),
+            "Value": feature_values,
         }
     )
     result.add_plot(
@@ -793,7 +842,7 @@ def _add_tree_plot(
 
     record(root, 0, None)
     data = pd.DataFrame(rows)
-    title = f"CART Tree (top {max_depth} levels)" if truncated[0] else "CART Tree"
+    title = f"Decision Tree (top {max_depth} levels)" if truncated[0] else "Decision Tree"
     result.add_plot("tree", {"max_depth": max_depth, "truncated": truncated[0]}, title=title, data=data)
 
 
@@ -1165,7 +1214,7 @@ def _run_model(
         result.add_plot("importance", {"variable": "Variable", "importance": "Importance"}, title="Variable Importance", data=grouped)
         if len(detail) > len(grouped):
             result.add_table("Variable Importance Detail", detail, include_in_report=False)
-    _add_shap(result, model, evaluation_X, feature_names, grouping, classification, label_map)
+    _add_shap(result, model, evaluation_X, feature_names, grouping, classification, label_map, evaluation_frame)
     splitter = None
     scoring = ""
     try:
@@ -1286,7 +1335,7 @@ def cart(
 ) -> AnalysisResult:
     return _run_model(
         "cart",
-        f"Partition (CART): {response}",
+        f"Decision Tree: {response}",
         df,
         response,
         predictors,
@@ -1503,7 +1552,7 @@ def automl(
         if positive > 0:
             xgb_params["scale_pos_weight"] = negative / positive
     candidates = {
-        "CART": _model_wrapper("cart", classification, {"max_depth": max_depth, "cp": cp, "seed": seed, "class_weight": cart_weight}),
+        "Decision Tree": _model_wrapper("cart", classification, {"max_depth": max_depth, "cp": cp, "seed": seed, "class_weight": cart_weight}),
         "Random Forest": _model_wrapper("random_forest", classification, {"trees": rf_trees, "mtry": rf_mtry, "min_leaf": rf_min_leaf, "seed": seed, "class_weight": forest_weight}),
         "Neural Network": _model_wrapper("neural", classification, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver, "seed": seed}),
     }
@@ -1639,7 +1688,7 @@ def automl(
         result.add_plot("importance", {"variable": "Variable", "importance": "Importance"}, title="Variable Importance", data=grouped)
         if len(detail) > len(grouped):
             result.add_table("Variable Importance Detail", detail, include_in_report=False)
-    _add_shap(result, best_model, evaluation_X, feature_names, grouping, classification, label_map)
+    _add_shap(result, best_model, evaluation_X, feature_names, grouping, classification, label_map, evaluation_frame)
     _add_common_outputs(result, evaluation_y, y_pred, classification, probability, label_map, evaluation_matrix)
     if hasattr(best_model, "tree_"):
         _add_tree_plot(result, best_model, feature_names, label_map, classification)

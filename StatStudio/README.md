@@ -63,7 +63,7 @@ For a development checkout, see [Run from source](#run-from-source).
   multi-response optimization
 - PCA, factor analysis, k-means and hierarchical clustering, discriminant
   analysis (LDA/QDA), canonical correlation, and MANOVA
-- Predictive modeling submenu with dedicated dialogs for CART, Random Forest,
+- Predictive modeling submenu with dedicated dialogs for Decision Tree, Random Forest,
   Neural Network, SVM, Naive Bayes, XGBoost, and Auto Model; automatic
   per-column encoding with an override review, holdout/cross-validation,
   performance metrics, net feature importance grouped by original variable,

@@ -100,7 +100,7 @@ software before regulated or publication-critical use.
     multiclass responses, log loss, and the Brier score. Binary predictions use
     a configurable decision threshold (default 0.5); multiclass threshold and
     lift/gain tables are not produced.
-  - Balanced class weights are available for CART, random forest, and SVM;
+  - Balanced class weights are available for decision trees, random forest, and SVM;
     binary XGBoost uses `scale_pos_weight`. Neural networks and Naive Bayes do
     not expose class-weight control.
   - Predictors are encoded automatically and can be overridden per column in a
@@ -125,7 +125,7 @@ software before regulated or publication-critical use.
     installed, SHAP importance, summary, and single-prediction waterfall plots
     are added for supported regression and binary classification models. SHAP
     plots open minimized and are rendered only when expanded.
-  - CART trees are drawn to a maximum display depth of four levels with a
+  - Decision trees are drawn to a maximum display depth of four levels with a
     truncation note. Learning curves are opt-in, and partial dependence is
     computed for the top two numeric predictors for regression or binary
     classification.

@@ -916,6 +916,11 @@ class ReportView(QWidget):
             self._attach_plot_context_menu(profiler_widget.canvas, entry)
             self._figures.append((profiler_widget.figure, profiler_widget.canvas))
             layout.addWidget(profiler_widget)
+            profiler_handle = PlotResizeHandle(profiler_widget.canvas, body)
+            default_height = entry.get("plot_height") or max(340, profiler_widget.canvas.minimumHeight())
+            profiler_handle.apply_height(default_height)
+            layout.addWidget(profiler_handle)
+            entry["resize_handle"] = profiler_handle
             body.setVisible(plot.include_in_report)
             for key in (
                 "bins_label",
@@ -996,7 +1001,8 @@ class ReportView(QWidget):
         layout.addWidget(NavigationToolbar2QT(canvas, body))
         layout.addWidget(canvas)
         resize_handle = PlotResizeHandle(canvas, body)
-        resize_handle.apply_height(entry.get("plot_height", 340))
+        default_height = entry.get("plot_height") or max(320, int(canvas.sizeHint().height()) or 340)
+        resize_handle.apply_height(default_height)
         layout.addWidget(resize_handle)
         entry["resize_handle"] = resize_handle
         body.setVisible(plot.include_in_report)

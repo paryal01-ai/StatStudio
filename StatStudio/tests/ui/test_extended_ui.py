@@ -431,7 +431,7 @@ def test_predictive_dialog_shows_relevant_inputs(app, sample_table):
         def visible(name: str) -> bool:
             return dialog._form.isRowVisible(getattr(dialog, name))
 
-        assert dialog.type_combo.currentText() == "CART"
+        assert dialog.type_combo.currentText() == "Decision Tree"
         assert visible("criterion_combo")
         assert visible("depth_spin")
         assert visible("leaf_spin")

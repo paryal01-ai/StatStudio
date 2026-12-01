@@ -214,7 +214,7 @@ SPECS: tuple[HubCommandSpec, ...] = (
     ),
     HubCommandSpec(
         "analyze.predictive-cart",
-        ("Analyze", "Regression & Multivariate", "Predictive Modeling", "CART (Decision Tree)..."),
+        ("Analyze", "Regression & Multivariate", "Predictive Modeling", "Decision Tree..."),
         "Model",
         "Fit a decision tree with complexity pruning and optional unlimited depth.",
         ("predictive", "machine learning", "cart", "decision tree", "cp"),
@@ -258,7 +258,7 @@ SPECS: tuple[HubCommandSpec, ...] = (
         "analyze.predictive-auto",
         ("Analyze", "Regression & Multivariate", "Predictive Modeling", "Auto Model (Compare)..."),
         "Model",
-        "Compare CART, forest, neural, and XGBoost candidates by cross-validation.",
+        "Compare Decision Tree, forest, neural, and XGBoost candidates by cross-validation.",
         ("predictive", "machine learning", "automl", "model comparison", "cross-validation"),
     ),
     HubCommandSpec(

@@ -213,3 +213,39 @@ def test_shap_plots_are_added_collapsed_without_table(frame, monkeypatch):
     assert {"Feature", "SHAP", "Value"} <= set(waterfall.data.columns)
     assert np.isfinite(float(waterfall.params["base_value"]))
     assert "SHAP Importance" not in _titles(result)
+
+
+def test_shap_waterfall_uses_original_labels_and_values(monkeypatch):
+    import sys
+    import types
+
+    fake = types.ModuleType("shap")
+
+    class FakeTreeExplainer:
+        def __init__(self, model, model_output=None):
+            self.expected_value = np.array([0.4, 0.6]) if model_output == "probability" else 0.0
+
+        def shap_values(self, X):
+            return [np.zeros((len(X), 4), dtype=float), np.full((len(X), 4), 0.1, dtype=float)]
+
+    fake.TreeExplainer = FakeTreeExplainer
+    monkeypatch.setitem(sys.modules, "shap", fake)
+
+    rng = np.random.default_rng(7)
+    n = 60
+    data = pd.DataFrame(
+        {
+            "x": rng.normal(size=n),
+            "gender": rng.choice(["male", "female"], n),
+            "color": rng.choice(["red", "green", "blue"], n),
+            "y": rng.choice([0, 1], n),
+        }
+    )
+    result = predictive.cart(data, "y", ["x", "gender", "color"], validation=20)
+    waterfall = next(plot for plot in result.plots if plot.kind == "shap_waterfall")
+    labels = list(waterfall.data["Feature"])
+    assert labels[:2] == ["x", "gender"]
+    assert {label for label in labels[2:]} == {"color (green)", "color (red)"}
+    assert not any("color_green" in label or "color_red" in label for label in labels)
+    gender_value = waterfall.data.loc[waterfall.data["Feature"] == "gender", "Value"].iloc[0]
+    assert gender_value in {"male", "female"}
