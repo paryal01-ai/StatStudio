@@ -122,8 +122,9 @@ software before regulated or publication-critical use.
   - Feature importance is summed back to the original variable so one-hot and
     other multi-column encodings report a single net importance; an optional
     detail table lists the encoded columns. When the `shap` package is
-    installed, SHAP importance and summary plots are added for supported
-    regression and binary classification models.
+    installed, SHAP importance, summary, and single-prediction waterfall plots
+    are added for supported regression and binary classification models. SHAP
+    plots open minimized and are rendered only when expanded.
   - CART trees are drawn to a maximum display depth of four levels with a
     truncation note. Learning curves are opt-in, and partial dependence is
     computed for the top two numeric predictors for regression or binary

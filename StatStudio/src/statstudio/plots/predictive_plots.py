@@ -96,6 +96,61 @@ def shap_summary(spec: PlotSpec):
     return figure
 
 
+def _shap_value_label(value: float) -> str:
+    try:
+        return f"{float(value):.4g}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def shap_waterfall(spec: PlotSpec):
+    data = frame(spec)
+    if data.empty:
+        return new_figure()
+    feature_name = spec.params.get("feature", "Feature")
+    shap_name = spec.params.get("shap", "SHAP")
+    value_name = spec.params.get("value", "Value")
+    if any(name not in data.columns for name in (feature_name, shap_name, value_name)):
+        return new_figure()
+    data = data.copy()
+    data[shap_name] = pd.to_numeric(data[shap_name], errors="coerce")
+    data[value_name] = pd.to_numeric(data[value_name], errors="coerce")
+    data = data.dropna(subset=[shap_name])
+    if data.empty:
+        return new_figure()
+    data["_magnitude"] = data[shap_name].abs()
+    data = data.sort_values("_magnitude", ascending=True).reset_index(drop=True)
+    base = float(spec.params.get("base_value", 0.0) or 0.0)
+    try:
+        prediction = float(spec.params.get("prediction"))
+    except (TypeError, ValueError):
+        prediction = float("nan")
+    figure = new_figure(7.5, max(3.2, 0.38 * len(data) + 1.6))
+    ax = figure.add_subplot(111)
+    cumulative = base
+    labels: list[str] = []
+    for position, row in data.iterrows():
+        contribution = float(row[shap_name])
+        ax.barh(
+            position,
+            contribution,
+            left=cumulative,
+            height=0.72,
+            color="#d95f02" if contribution >= 0 else "#3c78b4",
+            edgecolor="white",
+            linewidth=0.6,
+        )
+        labels.append(f"{row[feature_name]} = {_shap_value_label(row[value_name])}")
+        cumulative += contribution
+    ax.set_yticks(range(len(data)), labels, fontsize=8)
+    if np.isfinite(base):
+        ax.axvline(base, color="#888888", linestyle="--", linewidth=1)
+    if np.isfinite(prediction):
+        ax.axvline(prediction, color="#333333", linestyle="--", linewidth=1)
+    style_axes(ax, spec.title or "SHAP Waterfall", "Model output", "")
+    return figure
+
+
 def confusion(spec: PlotSpec):
     labels = [str(v) for v in spec.params.get("labels", [])]
     matrix = np.asarray(spec.params.get("matrix", []), dtype=float)

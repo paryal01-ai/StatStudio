@@ -410,7 +410,9 @@ def _importance(
     return grouped
 
 
-def _shap_matrix(model, X: np.ndarray, classification: bool, n_classes: int) -> tuple[np.ndarray, np.ndarray] | None:
+def _shap_matrix(
+    model, X: np.ndarray, classification: bool, n_classes: int
+) -> tuple[np.ndarray, np.ndarray, object] | None:
     try:
         import shap
     except Exception:
@@ -435,6 +437,7 @@ def _shap_matrix(model, X: np.ndarray, classification: bool, n_classes: int) -> 
         if is_tree:
             explainer = shap.TreeExplainer(model)
             raw = explainer.shap_values(sample)
+            base_values = getattr(explainer, "expected_value", None)
         else:
             predict_fn = model.predict
             if classification and hasattr(model, "predict_proba"):
@@ -444,7 +447,9 @@ def _shap_matrix(model, X: np.ndarray, classification: bool, n_classes: int) -> 
                         return probabilities[:, -1]
                     return probabilities
             explainer = shap.Explainer(predict_fn, sample)
-            raw = explainer(sample)
+            explanation = explainer(sample)
+            base_values = getattr(explanation, "base_values", None)
+            raw = explanation
     except Exception:
         return None
     if hasattr(raw, "values"):
@@ -467,7 +472,49 @@ def _shap_matrix(model, X: np.ndarray, classification: bool, n_classes: int) -> 
         array = array.reshape(-1, 1)
     if array.ndim != 2:
         return None
-    return array, sample
+    return array, sample, base_values
+
+
+def _shap_prediction(model, sample: np.ndarray, classification: bool) -> tuple[int, float]:
+    try:
+        if classification and hasattr(model, "predict_proba"):
+            probabilities = np.asarray(model.predict_proba(sample), dtype=float)
+            if probabilities.ndim == 2 and probabilities.shape[1] >= 2:
+                scores = probabilities[:, -1]
+            else:
+                scores = np.asarray(model.predict(sample), dtype=float).ravel()
+        else:
+            scores = np.asarray(model.predict(sample), dtype=float).ravel()
+    except Exception:
+        return 0, float("nan")
+    if not len(scores):
+        return 0, float("nan")
+    index = int(np.argmax(scores if classification else np.abs(scores)))
+    return index, float(scores[index])
+
+
+def _shap_base_for_sample(
+    base_values: object,
+    index: int,
+    sample_count: int,
+    classification: bool,
+    n_classes: int,
+) -> float | None:
+    if base_values is None:
+        return None
+    try:
+        values = np.asarray(base_values, dtype=float).ravel()
+    except Exception:
+        return None
+    if values.size == 0:
+        return None
+    if classification and n_classes <= 2 and values.size <= max(2, n_classes):
+        return float(values[-1])
+    if values.size == sample_count:
+        return float(values[index])
+    if classification and n_classes <= 2:
+        return float(values[-1])
+    return float(values[-1])
 
 
 def _add_shap(
@@ -483,7 +530,7 @@ def _add_shap(
     computed = _shap_matrix(model, X, classification, n_classes)
     if computed is None:
         return
-    array, _sample = computed
+    array, sample, base_values = computed
     width = min(array.shape[1], len(feature_names))
     array = array[:, :width]
     names = feature_names[:width]
@@ -520,6 +567,29 @@ def _add_shap(
         {"feature": "Feature", "level": "Level", "value": "SHAP"},
         title="SHAP Summary",
         data=summary,
+        collapsed=True,
+        include_in_report=False,
+    )
+    index, prediction = _shap_prediction(model, sample, classification)
+    base = _shap_base_for_sample(base_values, index, len(sample), classification, n_classes)
+    shap_row = np.asarray(array[index, :width], dtype=float)
+    total = float(np.sum(shap_row))
+    if base is None or not np.isfinite(base):
+        base = float(prediction - total) if np.isfinite(prediction) else 0.0
+    if not np.isfinite(prediction):
+        prediction = float(base + total)
+    waterfall = pd.DataFrame(
+        {
+            "Feature": names,
+            "SHAP": shap_row,
+            "Value": np.asarray(sample[index, :width], dtype=float),
+        }
+    )
+    result.add_plot(
+        "shap_waterfall",
+        {"base_value": float(base), "prediction": float(prediction)},
+        title="SHAP Waterfall",
+        data=waterfall,
         collapsed=True,
         include_in_report=False,
     )

@@ -204,8 +204,12 @@ def test_shap_plots_are_added_collapsed_without_table(frame, monkeypatch):
     monkeypatch.setitem(sys.modules, "shap", fake)
 
     result = predictive.cart(frame, "y", ["x", "z"], validation=20)
-    shap_plots = [plot for plot in result.plots if plot.kind in {"shap_importance", "shap_summary"}]
-    assert {plot.kind for plot in shap_plots} == {"shap_importance", "shap_summary"}
+    kinds = {"shap_importance", "shap_summary", "shap_waterfall"}
+    shap_plots = [plot for plot in result.plots if plot.kind in kinds]
+    assert {plot.kind for plot in shap_plots} == kinds
     assert all(plot.collapsed is True for plot in shap_plots)
     assert all(plot.include_in_report is False for plot in shap_plots)
+    waterfall = next(plot for plot in shap_plots if plot.kind == "shap_waterfall")
+    assert {"Feature", "SHAP", "Value"} <= set(waterfall.data.columns)
+    assert np.isfinite(float(waterfall.params["base_value"]))
     assert "SHAP Importance" not in _titles(result)

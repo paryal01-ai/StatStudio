@@ -263,3 +263,29 @@ def test_deferred_same_kind_plots_do_not_compare_dataframes(sample_table):
         assert all(entry["figure"] is not None for entry in page._plot_views)
     finally:
         window.close()
+
+
+def test_plot_can_be_resized_with_handle(sample_table):
+    _app()
+    window = MainWindow(Project())
+    try:
+        window._add_table(sample_table)
+        result = _plot_result(sample_table, "histogram", {"column": "x"}, "Histogram")
+        window._show_plot_result(sample_table, result)
+        page = window._plot_pages_for_table(sample_table)[-1]
+        for _ in range(30):
+            _app().processEvents()
+            if not page._render_queue:
+                break
+        entry = page._plot_views[0]
+        handle = entry["resize_handle"]
+        canvas = entry["canvas"]
+        assert handle is not None
+        assert canvas is not None
+        handle.apply_height(500)
+        assert canvas.minimumHeight() == 500
+        assert canvas.maximumHeight() == 500
+        page._render_plot_body(entry)
+        assert entry["canvas"].maximumHeight() == 500
+    finally:
+        window.close()

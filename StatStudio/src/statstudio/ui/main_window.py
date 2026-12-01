@@ -3236,6 +3236,7 @@ class MainWindow(QMainWindow):
                 "importance",
                 "shap_importance",
                 "shap_summary",
+                "shap_waterfall",
                 "line",
                 "actual_predicted",
                 "model_comparison",

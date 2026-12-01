@@ -248,6 +248,44 @@ class CopyableTableWidget(QTableWidget):
         self.build_context_menu().exec(event.globalPos())
 
 
+class PlotResizeHandle(QWidget):
+    """Thin draggable handle that changes a plot canvas's height."""
+
+    def __init__(self, target: QWidget, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._target = target
+        self._start_y: float | None = None
+        self._start_height = 0
+        self.setFixedHeight(8)
+        self.setCursor(Qt.CursorShape.SizeVerCursor)
+        self.setToolTip("Drag to resize this plot")
+        self.setStyleSheet("background:#e4e8ee; border-radius:3px;")
+
+    def apply_height(self, height: int) -> None:
+        height = max(180, min(1600, int(height)))
+        self._target.setFixedHeight(height)
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._start_y = event.globalPosition().y()
+            self._start_height = self._target.height()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
+        if self._start_y is None:
+            super().mouseMoveEvent(event)
+            return
+        delta = event.globalPosition().y() - self._start_y
+        self.apply_height(self._start_height + delta)
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        self._start_y = None
+        super().mouseReleaseEvent(event)
+
+
 class ReportView(QWidget):
     minimize_requested = Signal()
     maximize_requested = Signal()
@@ -826,8 +864,12 @@ class ReportView(QWidget):
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(0)
         old_figure = entry.get("figure")
+        old_canvas = entry.get("canvas")
+        if old_canvas is not None and old_canvas.height() > 0:
+            entry["plot_height"] = old_canvas.height()
         entry["_selection_artists"] = []
         entry["profiler_widget"] = None
+        entry["resize_handle"] = None
         old_selector = entry.get("selector")
         if old_selector is not None:
             try:
@@ -910,9 +952,8 @@ class ReportView(QWidget):
             return
 
         canvas = FigureCanvasQTAgg(figure)
-        canvas.setMinimumHeight(340)
-        canvas.setMinimumWidth(360)
-        canvas.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        canvas.setMinimumWidth(320)
+        canvas.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         is_3d = bool(figure.axes) and getattr(figure.axes[0], "name", "") == "3d"
         entry["is_3d"] = is_3d
         self._capture_base_colors(figure)
@@ -954,6 +995,10 @@ class ReportView(QWidget):
 
         layout.addWidget(NavigationToolbar2QT(canvas, body))
         layout.addWidget(canvas)
+        resize_handle = PlotResizeHandle(canvas, body)
+        resize_handle.apply_height(entry.get("plot_height", 340))
+        layout.addWidget(resize_handle)
+        entry["resize_handle"] = resize_handle
         body.setVisible(plot.include_in_report)
         entry["figure"] = figure
         entry["canvas"] = canvas
