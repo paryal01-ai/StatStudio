@@ -67,6 +67,8 @@ BUILDERS: dict[str, Callable[[PlotSpec], Figure]] = {
     "contour": doe_plots.contour_generic,
     "surface": doe_plots.surface_generic,
     "importance": predictive_plots.importance,
+    "shap_importance": predictive_plots.shap_importance,
+    "shap_summary": predictive_plots.shap_summary,
     "confusion": predictive_plots.confusion,
     "model_comparison": predictive_plots.model_comparison,
     "tree": predictive_plots.tree_plot,

@@ -30,7 +30,7 @@ Install optional format and modeling support as needed:
 ```bash
 python -m pip install "statstudio[excel]"     # legacy .xls via xlrd
 python -m pip install "statstudio[spss]"      # SPSS .sav via pyreadstat
-python -m pip install "statstudio[ml]"        # XGBoost models
+python -m pip install "statstudio[ml]"        # XGBoost models and SHAP plots
 python -m pip install "statstudio[bayesian]"  # PyMC/ArviZ analysis
 ```
 
@@ -64,12 +64,14 @@ For a development checkout, see [Run from source](#run-from-source).
 - PCA, factor analysis, k-means and hierarchical clustering, discriminant
   analysis (LDA/QDA), canonical correlation, and MANOVA
 - Predictive modeling submenu with dedicated dialogs for CART, Random Forest,
-  Neural Network, SVM, Naive Bayes, XGBoost, and Auto Model; holdout/cross-validation,
-  performance metrics, feature importance, confusion matrices, ROC and Actual vs
-  Predicted plots, and model-specific tuning for cp, mtry, split criterion,
-  random-forest depth, neural decay/iterations/activation/solver, XGBoost
-  sampling/regularization, SVM C/gamma, Naive Bayes variance smoothing, holdouts
-  up to 99.9% when enough training data remains, and unlimited tree depth
+  Neural Network, SVM, Naive Bayes, XGBoost, and Auto Model; automatic
+  per-column encoding with an override review, holdout/cross-validation,
+  performance metrics, net feature importance grouped by original variable,
+  confusion matrices, ROC and Actual vs Predicted plots, optional SHAP plots,
+  and model-specific tuning for cp, mtry, split criterion, random-forest depth,
+  neural decay/iterations/activation/solver, XGBoost sampling/regularization,
+  SVM C/gamma, Naive Bayes variance smoothing, holdouts up to 99.9% when enough
+  training data remains, and unlimited tree depth
 - Bayesian linear/logistic regression, two-sample comparisons, one-way ANOVA,
   and hierarchical/multilevel regression with partially pooled random intercepts
   and optional random slopes, all with MCMC diagnostics and posterior/predictive
@@ -116,7 +118,7 @@ Optional packages enable additional formats and methods:
 
 - `xlrd` for legacy `.xls` files
 - `pyreadstat` for SPSS `.sav` files
-- `xgboost` for XGBoost predictive models
+- `xgboost` for XGBoost predictive models and `shap` for SHAP plots
 - `pymc` and `arviz` for Bayesian analysis
 
 Development and packaging use `pytest`, `ruff`, and PyInstaller; the package
@@ -179,7 +181,7 @@ python -m pip install "statstudio[spss]"    # SPSS .sav support via pyreadstat
 Other extras:
 
 ```bash
-python -m pip install "statstudio[ml]"        # XGBoost predictive models
+python -m pip install "statstudio[ml]"        # XGBoost predictive models and SHAP plots
 python -m pip install "statstudio[bayesian]"  # PyMC/ArviZ Bayesian analysis
 python -m pip install "statstudio[dev]"       # pytest, ruff, and PyInstaller
 ```
@@ -197,7 +199,7 @@ and are never written to project files.
 
 ## Current limitations
 
-- Optional features: `.xls`, `.sav`, Bayesian, and XGBoost require optional
+- Optional features: `.xls`, `.sav`, Bayesian, XGBoost, and SHAP require optional
   extras and are not part of the default install or CI.
 - Data and performance: tables and analysis frames are held in memory; very large
   imports and analyses are limited by RAM. Dense plots and large reports may be

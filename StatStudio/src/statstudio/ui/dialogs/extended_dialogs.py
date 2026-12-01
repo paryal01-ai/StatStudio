@@ -3,9 +3,13 @@ from __future__ import annotations
 import pandas as pd
 
 from statstudio.core.table import DataTable
+from PySide6.QtWidgets import QDialog, QMessageBox
+
 from statstudio.stats import distributions, hypothesis, predictive, quality, survival, timeseries
+from statstudio.stats.encoding import EncodingSpec, resolve_specs
 from statstudio.stats.results import AnalysisResult
 from statstudio.ui.dialogs.base import BaseDialog, combo_value, text_value
+from statstudio.ui.dialogs.encoding_dialog import EncodingReviewDialog
 from statstudio.ui.dialogs.stats_dialogs import (
     all_columns,
     binary_columns,
@@ -254,16 +258,22 @@ class PredictiveDialog(BaseDialog):
             ["CART", "Random Forest", "Neural Network", "SVM", "Naive Bayes", "XGBoost", "Auto Model"],
             default="CART",
         )
-        numeric = numeric_columns(table)
-        self.response_combo = self.add_combo("Response", all_columns(table), default=numeric[-1] if numeric else None)
-        self.predictors = self.add_multi("Predictors", [c for c in all_columns(table)], numeric[: min(4, len(numeric))])
+        self._encoding_specs: list[EncodingSpec] | None = None
+        self.response_combo = self.add_combo(
+            "Response",
+            all_columns(table),
+            default=None,
+            allow_none=True,
+            none_label="(select a response)",
+        )
+        self.predictors = self.add_multi("Predictors", [c for c in all_columns(table)], [])
         self.predictors.setMaximumHeight(130)
         self.criterion_combo = self.add_combo("Criterion", ["Auto", "Regression", "Classification"], default="Auto")
         self.validation_spin = self.add_float("Validation holdout (%)", 20.0, 0.0, 99.9, 1)
         self.seed_spin = self.add_int("Random seed", 42, 0, 2_000_000_000)
         self.imputation_combo = self.add_combo(
             "Missing values",
-            ["Drop rows", "Mean", "Median", "Mode", "Hybrid"],
+            ["Drop rows", "Mean + Mode", "Median + Mode"],
             default="Drop rows",
         )
         self.threshold_spin = self.add_float("Classification threshold", 0.5, 0.0, 1.0, 2)
@@ -453,14 +463,22 @@ class PredictiveDialog(BaseDialog):
             text = str(gamma)
             lowered = text.lower()
             self.gamma_combo.setCurrentText("Auto" if lowered == "auto" else "Scale" if lowered == "scale" else text)
+        encodings = params.pop("encodings", None)
+        if encodings:
+            try:
+                self._encoding_specs = [EncodingSpec.from_dict(item) for item in encodings]
+            except Exception:
+                self._encoding_specs = None
         imputation = params.pop("imputation", None)
         if imputation is not None:
             label = {
                 "drop": "Drop rows",
-                "mean": "Mean",
-                "median": "Median",
-                "mode": "Mode",
-                "hybrid": "Hybrid",
+                "mean_mode": "Mean + Mode",
+                "mean": "Mean + Mode",
+                "hybrid": "Mean + Mode",
+                "mode": "Mean + Mode",
+                "median_mode": "Median + Mode",
+                "median": "Median + Mode",
             }.get(str(imputation).lower(), "Drop rows")
             self.imputation_combo.setCurrentText(label)
         threshold = params.pop("threshold", None)
@@ -571,10 +589,8 @@ class PredictiveDialog(BaseDialog):
         solver = (combo_value(self.solver_combo) or "Lbfgs").lower()
         imputation = {
             "Drop rows": "drop",
-            "Mean": "mean",
-            "Median": "median",
-            "Mode": "mode",
-            "Hybrid": "hybrid",
+            "Mean + Mode": "mean_mode",
+            "Median + Mode": "median_mode",
         }.get(combo_value(self.imputation_combo) or "Drop rows", "drop")
         return {
             "df": self.df,
@@ -611,7 +627,45 @@ class PredictiveDialog(BaseDialog):
             "var_smoothing": self.var_smoothing_spin.value(),
             "activation": activation,
             "solver": solver,
+            "encodings": [spec.to_dict() for spec in self._encoding_specs] if self._encoding_specs else None,
         }
+
+    def accept(self) -> None:
+        try:
+            values = self._request()
+        except Exception as exc:
+            QMessageBox.critical(self, "Analysis failed", str(exc))
+            return
+        response = values.get("response")
+        predictors = values.get("predictors") or []
+        if not response or not predictors:
+            QMessageBox.warning(self, "Predictive Modeling", "Choose a response and at least one predictor.")
+            return
+        if self._encoding_specs is None:
+            source = self.df
+            frame = source[[response] + predictors].copy()
+            frame.attrs.update(source.attrs)
+            frame = frame.dropna(subset=[response])
+            counts = {predictor: int(frame[predictor].nunique(dropna=True)) for predictor in predictors}
+            numeric = {
+                predictor: bool(pd.api.types.is_numeric_dtype(frame[predictor]))
+                for predictor in predictors
+            }
+            family = {
+                "CART": "cart",
+                "Random Forest": "random_forest",
+                "Neural Network": "neural",
+                "SVM": "svm",
+                "Naive Bayes": "naive",
+                "XGBoost": "xgboost",
+                "Auto Model": "automl",
+            }.get(values.get("kind"), "")
+            specs = resolve_specs(frame, predictors, None, model_family=family)
+            dialog = EncodingReviewDialog(specs, counts, numeric, self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            self._encoding_specs = dialog.specs()
+        super().accept()
 
     @staticmethod
     def _run_request(values):
@@ -641,6 +695,7 @@ class PredictiveDialog(BaseDialog):
                 threshold=threshold,
                 class_weight=class_weight,
                 learning_curve=learning_curve,
+                encodings=values.get("encodings"),
             )
         if kind == "Random Forest":
             return predictive.random_forest(
@@ -659,6 +714,7 @@ class PredictiveDialog(BaseDialog):
                 threshold=threshold,
                 class_weight=class_weight,
                 learning_curve=learning_curve,
+                encodings=values.get("encodings"),
             )
         if kind == "Neural Network":
             return predictive.neural_network(
@@ -676,6 +732,7 @@ class PredictiveDialog(BaseDialog):
                 imputation=imputation,
                 threshold=threshold,
                 learning_curve=learning_curve,
+                encodings=values.get("encodings"),
             )
         if kind == "SVM":
             return predictive.svm_model(
@@ -691,6 +748,7 @@ class PredictiveDialog(BaseDialog):
                 threshold=threshold,
                 class_weight=class_weight,
                 learning_curve=learning_curve,
+                encodings=values.get("encodings"),
             )
         if kind == "Naive Bayes":
             return predictive.naive_bayes(
@@ -704,6 +762,7 @@ class PredictiveDialog(BaseDialog):
                 imputation=imputation,
                 threshold=threshold,
                 learning_curve=learning_curve,
+                encodings=values.get("encodings"),
             )
         if kind == "XGBoost":
             return predictive.xgboost_model(
@@ -725,6 +784,7 @@ class PredictiveDialog(BaseDialog):
                 threshold=threshold,
                 class_weight=class_weight,
                 learning_curve=learning_curve,
+                encodings=values.get("encodings"),
             )
         return predictive.automl(
             df=df,
@@ -756,6 +816,7 @@ class PredictiveDialog(BaseDialog):
             threshold=threshold,
             class_weight=class_weight,
             learning_curve=learning_curve,
+            encodings=values.get("encodings"),
         )
 
     def make_job(self):

@@ -99,7 +99,7 @@ def test_imputation_and_learning_curve(frame):
         imputation="median",
         learning_curve=True,
     )
-    assert result.params["imputation"] == "median"
+    assert result.params["imputation"] == "median_mode"
     assert "learning_curve" in _kinds(result)
     assert len(result.prediction_session.frame) > int(data["x"].notna().sum()) - 1
 
@@ -126,13 +126,7 @@ def test_categorical_imputation_modes():
     assert len(dropped) == 25
     assert "(missing)" not in set(dropped["cat"])
 
-    for method in ("mean", "median"):
-        prepared, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", method)
-        assert len(prepared) == 30
-        assert prepared["x"].isna().sum() == 0
-        assert int((prepared["cat"] == "(missing)").sum()) == 2
-
-    for method in ("mode", "hybrid"):
+    for method in ("mean", "mean_mode", "median", "median_mode", "mode", "hybrid"):
         prepared, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", method)
         assert len(prepared) == 30
         assert prepared["x"].isna().sum() == 0

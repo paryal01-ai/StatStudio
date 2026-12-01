@@ -242,3 +242,24 @@ def test_formula_palette_inserts_template(sample_table):
     dialog._insert_selected()
     assert "zscore" in dialog.expression_edit.toPlainText()
     dialog.deleteLater()
+
+def test_deferred_same_kind_plots_do_not_compare_dataframes(sample_table):
+    _app()
+    result = AnalysisResult(title="Graph", analysis_type="plot", source_table=sample_table.name)
+    data = sample_table.plot_df()
+    result.plots.append(PlotSpec("histogram", {"column": "x"}, title="Same", data=data))
+    result.plots.append(PlotSpec("histogram", {"column": "x"}, title="Same", data=data.iloc[:30]))
+    window = MainWindow(Project())
+    try:
+        window._add_table(sample_table)
+        window._show_plot_result(sample_table, result)
+        page = window._plot_pages_for_table(sample_table)[-1]
+        assert page.defer_plots
+        for _ in range(40):
+            _app().processEvents()
+            if not page._render_queue:
+                break
+        assert not page._render_queue
+        assert all(entry["figure"] is not None for entry in page._plot_views)
+    finally:
+        window.close()

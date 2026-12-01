@@ -103,12 +103,27 @@ software before regulated or publication-critical use.
   - Balanced class weights are available for CART, random forest, and SVM;
     binary XGBoost uses `scale_pos_weight`. Neural networks and Naive Bayes do
     not expose class-weight control.
-  - Missing predictors can be dropped (default), mean/median imputed, mode
-    imputed, or hybrid imputed. Mean/median fill numeric predictors and leave
-    categorical missing as a `(missing)` level; mode fills both numeric and
-    categorical predictors with their most frequent value; hybrid uses the mean
-    for numeric predictors and the mode for categorical predictors. Drop rows
-    removes any row with a missing numeric or categorical predictor.
+  - Predictors are encoded automatically and can be overridden per column in a
+    review dialog: continuous columns pass through (standardized for neural
+    networks and SVM), binary columns use 0/1 coding, ordered columns use
+    ordinal codes, nominal columns with at most 10 levels use drop-first
+    one-hot, and nominal columns with more levels use frequency encoding.
+    Available encodings also include all-levels one-hot, ordinal, binary,
+    frequency, and smoothed target encoding; ordinal level order can be edited
+    in the review dialog. Encoders are fit on the training rows only; unseen
+    levels map to zero counts, the training prior for target encoding, and zero
+    indicator columns.
+  - Missing predictors can be dropped (default), mean + mode imputed, or
+    median + mode imputed. The fill statistics are computed from the training
+    rows; numeric predictors use the mean or median, and categorical predictors
+    use the training mode. Drop rows removes any row with a missing numeric or
+    categorical predictor. Legacy `mean`, `median`, `mode`, and `hybrid`
+    settings map to the combined modes.
+  - Feature importance is summed back to the original variable so one-hot and
+    other multi-column encodings report a single net importance; an optional
+    detail table lists the encoded columns. When the `shap` package is
+    installed, SHAP importance and summary plots are added for supported
+    regression and binary classification models.
   - CART trees are drawn to a maximum display depth of four levels with a
     truncation note. Learning curves are opt-in, and partial dependence is
     computed for the top two numeric predictors for regression or binary

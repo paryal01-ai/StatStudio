@@ -24,6 +24,78 @@ def importance(spec: PlotSpec):
     return figure
 
 
+def shap_importance(spec: PlotSpec):
+    data = frame(spec)
+    if data.empty:
+        return new_figure()
+    feature_name = spec.params.get("feature", "Feature")
+    importance_name = spec.params.get("importance", "Mean |SHAP|")
+    if feature_name not in data.columns or importance_name not in data.columns:
+        return new_figure()
+    data = data.sort_values(importance_name, ascending=True)
+    figure = new_figure(7, max(3.2, 0.36 * len(data) + 1.4))
+    ax = figure.add_subplot(111)
+    ax.barh(data[feature_name].astype(str), numeric(data, importance_name), color=color(0))
+    style_axes(ax, spec.title or "SHAP Importance", str(importance_name), str(feature_name))
+    return figure
+
+
+def shap_summary(spec: PlotSpec):
+    data = frame(spec)
+    if data.empty:
+        return new_figure()
+    feature_name = spec.params.get("feature", "Feature")
+    level_name = spec.params.get("level", "Level")
+    value_name = spec.params.get("value", "SHAP")
+    missing = [name for name in (feature_name, level_name, value_name) if name not in data.columns]
+    if missing:
+        return new_figure()
+    data = data.copy()
+    data[value_name] = pd.to_numeric(data[value_name], errors="coerce")
+    data = data.dropna(subset=[value_name])
+    if data.empty:
+        return new_figure()
+    magnitude = (
+        data.groupby([feature_name, level_name])[value_name]
+        .apply(lambda values: float(np.mean(np.abs(values))))
+        .reset_index(name="_magnitude")
+    )
+    feature_order = (
+        magnitude.groupby(feature_name)["_magnitude"].sum().sort_values(ascending=True).index.tolist()
+    )
+    positions: list[tuple[float, object, object]] = []
+    labels: list[str] = []
+    position = 0.0
+    for feature in feature_order:
+        subset = magnitude[magnitude[feature_name] == feature].sort_values("_magnitude", ascending=False)
+        for _, row in subset.iterrows():
+            positions.append((position, row[feature_name], row[level_name]))
+            labels.append(str(row[level_name]))
+            position += 1.0
+        position += 0.6
+    figure = new_figure(7, max(3.2, 0.34 * max(1, len(positions)) + 1.6))
+    ax = figure.add_subplot(111)
+    rng = np.random.default_rng(0)
+    color_index = {feature: index for index, feature in enumerate(feature_order)}
+    for y, feature, level in positions:
+        values = data[(data[feature_name] == feature) & (data[level_name] == level)][value_name].to_numpy(dtype=float)
+        if not len(values):
+            continue
+        jitter = rng.uniform(-0.18, 0.18, size=len(values))
+        ax.scatter(
+            values,
+            y + jitter,
+            s=9,
+            alpha=0.55,
+            color=color(color_index.get(feature, 0)),
+            linewidths=0,
+        )
+    ax.axvline(0.0, color="#666666", linestyle="--", linewidth=1)
+    ax.set_yticks([position for position, _, _ in positions], labels, fontsize=8)
+    style_axes(ax, spec.title or "SHAP Summary", str(value_name), "")
+    return figure
+
+
 def confusion(spec: PlotSpec):
     labels = [str(v) for v in spec.params.get("labels", [])]
     matrix = np.asarray(spec.params.get("matrix", []), dtype=float)

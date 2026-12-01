@@ -320,6 +320,11 @@ class DataTable:
             frame = frame.loc[~frame.index.isin(self.excluded_rows)]
         if honor_modeling:
             frame = apply_modeling_types(frame, self.specs)
+            frame.attrs["modeling_types"] = {
+                column: spec.modeling_type
+                for column, spec in self.specs.items()
+                if column in frame.columns
+            }
         return frame
 
     def visible_df(self, include_excluded: bool = True) -> pd.DataFrame:

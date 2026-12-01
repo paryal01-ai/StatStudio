@@ -3234,6 +3234,8 @@ class MainWindow(QMainWindow):
                 "pr_curve",
                 "calibration",
                 "importance",
+                "shap_importance",
+                "shap_summary",
                 "line",
                 "actual_predicted",
                 "model_comparison",

@@ -5,7 +5,9 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from statstudio.core.project import Project
 from statstudio.stats import predictive
+from statstudio.stats.results import AnalysisResult
 from statstudio.ui.main_window import MainWindow
+from statstudio.ui.reports.report_view import ReportView
 
 
 @pytest.fixture(scope="module")
@@ -86,6 +88,7 @@ def test_predictive_plots_are_minimized_except_importance(app, sample_table):
             assert entry["toggle"].text() == "+"
             assert entry["splitter"].isHidden()
             assert entry["plot"].include_in_report is False
+            assert entry["figure"] is None
 
         included = {plot.kind for plot in result.plots if plot.include_in_report}
         assert included == {"importance"}
@@ -96,6 +99,12 @@ def test_predictive_plots_are_minimized_except_importance(app, sample_table):
         assert not entries["roc"]["splitter"].isHidden()
         assert entries["roc"]["plot"].include_in_report is True
         assert "roc" in {plot.kind for plot in result.plots if plot.include_in_report}
+        assert entries["roc"]["figure"] is None
+        for _ in range(10):
+            app.processEvents()
+            if entries["roc"]["figure"] is not None:
+                break
+        assert entries["roc"]["figure"] is not None
 
         view.refresh()
         refreshed = {entry["plot"].kind: entry for entry in view._plot_views}
@@ -136,3 +145,27 @@ def test_restored_live_predictive_report_keeps_save_predictions(app, sample_tabl
         assert entries["roc"]["plot"].include_in_report is False
     finally:
         window.close()
+
+def test_predictive_report_without_importance_expands_first_plot_lazily(app, sample_table):
+    result = AnalysisResult(title="Predictive", analysis_type="cart")
+    result.add_plot(
+        "histogram",
+        {"column": "x"},
+        title="Distribution",
+        data=sample_table.plot_df(),
+    )
+    view = ReportView(result)
+    try:
+        entry = view._plot_views[0]
+        assert entry["collapsed"] is False
+        assert entry["toggle"].text() == "-"
+        assert not entry["splitter"].isHidden()
+        assert entry["plot"].include_in_report is True
+        assert entry["figure"] is None
+        for _ in range(20):
+            app.processEvents()
+            if entry["figure"] is not None:
+                break
+        assert entry["figure"] is not None
+    finally:
+        view.deleteLater()

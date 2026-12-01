@@ -477,13 +477,13 @@ def test_predictive_dialog_restores_new_parameters(app, sample_table):
                 "learning_curve": True,
             }
         )
-        assert dialog.imputation_combo.currentText() == "Median"
+        assert dialog.imputation_combo.currentText() == "Median + Mode"
         assert dialog.threshold_spin.value() == pytest.approx(0.7)
         assert dialog.balance_check.isChecked()
         assert dialog.learning_curve_check.isChecked()
 
         dialog.apply_params({"imputation": "hybrid"})
-        assert dialog.imputation_combo.currentText() == "Hybrid"
+        assert dialog.imputation_combo.currentText() == "Mean + Mode"
     finally:
         dialog.deleteLater()
 
@@ -514,7 +514,7 @@ def test_predictive_dialog_forwards_new_parameters(app, sample_table, monkeypatc
         dialog.type_combo.setCurrentText("Random Forest")
         PredictiveDialog._run_request(dialog._request())
         values = captured["random_forest"]
-        assert values["imputation"] == "mode"
+        assert values["imputation"] == "mean_mode"
         assert values["threshold"] == pytest.approx(0.4)
         assert values["class_weight"] == "balanced"
         assert values["learning_curve"] is True
@@ -522,7 +522,7 @@ def test_predictive_dialog_forwards_new_parameters(app, sample_table, monkeypatc
         dialog.type_combo.setCurrentText("Neural Network")
         PredictiveDialog._run_request(dialog._request())
         values = captured["neural_network"]
-        assert values["imputation"] == "mode"
+        assert values["imputation"] == "mean_mode"
         assert values["threshold"] == pytest.approx(0.4)
         assert values["learning_curve"] is True
         assert "class_weight" not in values

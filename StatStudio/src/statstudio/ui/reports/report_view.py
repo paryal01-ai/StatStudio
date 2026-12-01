@@ -462,6 +462,7 @@ class ReportView(QWidget):
         if self.minimize_plots and self._plot_views and not any(plot.kind == "importance" for plot in self.result.plots):
             first = self._plot_views[0]
             if first.get("collapsed"):
+                first["collapsed"] = False
                 first["plot"].collapsed = False
                 first["plot"].include_in_report = True
                 self._apply_collapsed(first)
@@ -716,6 +717,7 @@ class ReportView(QWidget):
             "subset_button": subset_button,
             "selected_count": 0,
             "collapsed": collapsed_default,
+            "rendered": False,
             "syncing": False,
             "_selection_artists": [],
         }
@@ -749,16 +751,10 @@ class ReportView(QWidget):
 
         self._append_content(outer)
         self._plot_views.append(entry)
-        if defer:
-            placeholder = QLabel("Rendering plot...")
-            placeholder.setStyleSheet("color:#5a6270; padding:12px;")
-            body_layout = QVBoxLayout(body)
-            body_layout.setContentsMargins(0, 0, 0, 0)
-            body_layout.addWidget(placeholder)
-            for key in ("bins_label", "bins_spin", "bins_slider", "bubble_label", "bubble_slider", "bubble_value"):
-                entry[key].hide()
-            for key in ("brush_button", "reset_button", "y1_points_check", "y1_line_check", "y2_points_check", "y2_line_check"):
-                entry[key].hide()
+        if collapsed_default:
+            self._hide_until_rendered(entry)
+        elif defer:
+            self._show_render_placeholder(entry)
             self._render_queue.append(entry)
             self._render_timer.start()
         else:
@@ -767,10 +763,49 @@ class ReportView(QWidget):
         if self.minimize_plots:
             self._apply_collapsed(entry)
 
+    def _hide_until_rendered(self, entry: dict) -> None:
+        for key in ("bins_label", "bins_spin", "bins_slider", "bubble_label", "bubble_slider", "bubble_value"):
+            entry[key].hide()
+        for key in ("brush_button", "reset_button", "y1_points_check", "y1_line_check", "y2_points_check", "y2_line_check"):
+            entry[key].hide()
+
+    def _show_render_placeholder(self, entry: dict) -> None:
+        body = entry["body"]
+        layout = body.layout()
+        if layout is None:
+            layout = QVBoxLayout(body)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        placeholder = QLabel("Rendering plot...")
+        placeholder.setStyleSheet("color:#5a6270; padding:12px;")
+        layout.addWidget(placeholder)
+        self._hide_until_rendered(entry)
+
+    @staticmethod
+    def _has_entry(entries: list[dict], entry: dict) -> bool:
+        return any(item is entry for item in entries)
+
+    def _ensure_rendered(self, entry: dict) -> None:
+        if entry.get("rendered") or not self._has_entry(self._plot_views, entry):
+            return
+        if self._has_entry(self._render_queue, entry):
+            return
+        self._show_render_placeholder(entry)
+        self._render_queue.append(entry)
+        self._render_timer.start()
+
     def _render_next_queued(self) -> None:
         while self._render_queue:
             entry = self._render_queue.pop(0)
-            if entry not in self._plot_views:
+            if not self._has_entry(self._plot_views, entry):
+                continue
+            if self.minimize_plots and entry.get("collapsed") and not entry.get("rendered"):
                 continue
             self._render_plot_body(entry)
             self._update_details(entry)
@@ -783,6 +818,7 @@ class ReportView(QWidget):
     def _render_plot_body(self, entry: dict) -> None:
         plot = entry["plot"]
         body = entry["body"]
+        entry["rendered"] = True
         brush_was_active = entry["brush_button"].isChecked()
         layout = body.layout()
         if layout is None:
@@ -1196,7 +1232,10 @@ class ReportView(QWidget):
                 plot.row_ids = list(base[1]) if base[1] is not None else None
         plot.png_cache = None
         self._sync_replay_plot(plot)
-        self._render_plot_body(entry)
+        pending = self._has_entry(self._render_queue, entry)
+        hidden = self.minimize_plots and bool(entry.get("collapsed"))
+        if entry.get("rendered") or (not pending and not hidden):
+            self._render_plot_body(entry)
         self._refresh_heading(plot)
         if self.minimize_plots:
             self._apply_collapsed(entry)
@@ -1243,6 +1282,8 @@ class ReportView(QWidget):
         reset = entry.get("reset_button")
         if reset is not None:
             reset.setVisible(not collapsed and bool(entry.get("is_3d")))
+        if not collapsed:
+            self._ensure_rendered(entry)
 
     def _toggle_plot(self, plot, body: QWidget, toggle: QToolButton) -> None:
         plot.include_in_report = not plot.include_in_report
