@@ -6,13 +6,15 @@ import io
 from dataclasses import dataclass, field
 from typing import Any
 
-import pandas as pd
+import polars as pl
+
+from statstudio.core import dtypes
 
 
 @dataclass
 class ResultTable:
     title: str
-    frame: pd.DataFrame
+    frame: pl.DataFrame
     notes: str = ""
     include_in_report: bool = True
 
@@ -22,7 +24,7 @@ class PlotSpec:
     kind: str
     params: dict[str, Any] = field(default_factory=dict)
     title: str = ""
-    data: pd.DataFrame | None = None
+    data: pl.DataFrame | None = None
     row_ids: list[Any] | None = None
     include_in_report: bool = True
     collapsed: bool | None = None
@@ -72,7 +74,7 @@ class AnalysisResult:
     def add_table(
         self,
         title: str,
-        frame: pd.DataFrame,
+        frame: pl.DataFrame,
         notes: str = "",
         include_in_report: bool = True,
     ) -> None:
@@ -90,7 +92,7 @@ class AnalysisResult:
         kind: str,
         params: dict[str, Any] | None = None,
         title: str = "",
-        data: pd.DataFrame | None = None,
+        data: pl.DataFrame | None = None,
         row_ids: list[Any] | None = None,
         collapsed: bool | None = None,
         include_in_report: bool = True,
@@ -169,16 +171,24 @@ class AnalysisResult:
         return "".join(body)
 
 
-def _frame_html(frame: pd.DataFrame) -> str:
-    if frame is None or frame.empty:
+def _cell_html(value: Any) -> str:
+    if value is None or dtypes.is_missing(value):
+        return ""
+    if isinstance(value, float):
+        return f"{value:.6g}"
+    return html.escape(str(value))
+
+
+def _frame_html(frame: pl.DataFrame) -> str:
+    if frame is None or frame.height == 0:
         return "<div class='note'>No rows.</div>"
-    display = frame.copy()
-    for column in display.columns:
-        if pd.api.types.is_float_dtype(display[column]):
-            display[column] = display[column].map(
-                lambda value: "" if pd.isna(value) else f"{value:.6g}"
-            )
-    return display.to_html(index=False, classes="data", border=0, escape=True, na_rep="")
+    columns = list(frame.columns)
+    header = "".join(f"<th>{html.escape(str(column))}</th>" for column in columns)
+    body_rows = []
+    for row in frame.iter_rows():
+        cells = "".join(f"<td>{_cell_html(value)}</td>" for value in row)
+        body_rows.append(f"<tr>{cells}</tr>")
+    return f"<table class='data'><thead><tr>{header}</tr></thead><tbody>{''.join(body_rows)}</tbody></table>"
 
 
 def figure_png_base64(figure, dpi: int = 110) -> str:
@@ -250,7 +260,7 @@ def _plot_interactive_html(spec: PlotSpec, include_js: bool = True) -> str | Non
 
 
 def format_pvalue(value: float) -> str:
-    if value is None or pd.isna(value):
+    if value is None or dtypes.is_missing(value):
         return ""
     if value < 0.0001:
         return "<0.0001"
@@ -258,7 +268,7 @@ def format_pvalue(value: float) -> str:
 
 
 def format_number(value: float, digits: int = 4) -> str:
-    if value is None or pd.isna(value):
+    if value is None or dtypes.is_missing(value):
         return ""
     if abs(value) >= 1e6 or (value != 0 and abs(value) < 1e-4):
         return f"{value:.{digits}e}"
