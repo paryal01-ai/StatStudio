@@ -5,11 +5,13 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Iterable, Sequence
 
-import math
-
 import numpy as np
-import pandas as pd
-from pandas.api import types as ptypes
+import polars as pl
+
+from statstudio.core import dtypes
+
+
+ROW_ID = "__row_id__"
 
 
 @dataclass
@@ -53,15 +55,29 @@ class TableScript:
         return cls(**{key: value for key, value in payload.items() if key in known})
 
 
+def coerce_frame(frame: Any) -> pl.DataFrame:
+    """Return *frame* as a polars DataFrame.
+
+    Accepts polars natively and converts pandas-like frames (a temporary bridge
+    for callers that have not migrated yet).
+    """
+    if isinstance(frame, pl.DataFrame):
+        return frame
+    if hasattr(frame, "to_dict") and hasattr(frame, "columns"):
+        data = {}
+        for column in frame.columns:
+            series = frame[column]
+            data[str(column)] = series.tolist() if hasattr(series, "tolist") else list(series)
+        return pl.DataFrame(data, infer_schema_length=None)
+    return pl.DataFrame(frame)
+
+
 def format_value(spec: ColumnSpec | None, value: Any) -> str:
     """Render a cell using the column format with a safe fallback."""
     if value is None:
         return ""
-    try:
-        if pd.isna(value):
-            return ""
-    except (TypeError, ValueError):
-        pass
+    if dtypes.is_missing(value):
+        return ""
     pattern = (spec.format or "").strip() if spec is not None else ""
     if pattern:
         try:
@@ -75,54 +91,47 @@ def format_value(spec: ColumnSpec | None, value: Any) -> str:
     return str(value)
 
 
-def apply_missing_values(frame: pd.DataFrame, specs: dict[str, ColumnSpec]) -> pd.DataFrame:
+def apply_missing_values(frame: pl.DataFrame, specs: dict[str, ColumnSpec]) -> pl.DataFrame:
     """Replace user-declared missing-value tokens without mutating raw data."""
-    result = frame
+    expressions = []
     for column, spec in specs.items():
-        if not spec.missing_values or column not in result.columns:
+        if not spec.missing_values or column not in frame.columns:
             continue
         tokens = list(spec.missing_values)
         if not tokens:
             continue
-        if result is frame:
-            result = frame.copy()
-        result[column] = result[column].replace(tokens, np.nan)
-    return result
+        expressions.append(
+            pl.when(pl.col(column).is_in(tokens)).then(None).otherwise(pl.col(column)).alias(column)
+        )
+    if not expressions:
+        return frame
+    return frame.with_columns(expressions)
 
 
-def _infer_data_type(series: pd.Series) -> str:
-    if ptypes.is_bool_dtype(series.dtype):
-        return "categorical"
-    if ptypes.is_numeric_dtype(series.dtype):
-        return "numeric"
-    if ptypes.is_datetime64_any_dtype(series.dtype):
-        return "date"
-    if isinstance(series.dtype, pd.CategoricalDtype):
-        return "categorical"
-    return "text"
+def _infer_data_type(dtype: Any) -> str:
+    return dtypes.data_type(dtype)
 
 
-def _infer_modeling_type(series: pd.Series) -> str:
-    if ptypes.is_numeric_dtype(series.dtype) and not ptypes.is_bool_dtype(series.dtype):
-        return "continuous"
-    if ptypes.is_datetime64_any_dtype(series.dtype):
-        return "continuous"
-    return "nominal"
+def _infer_modeling_type(dtype: Any) -> str:
+    return dtypes.modeling_type(dtype)
 
 
-def infer_specs(df: pd.DataFrame, specs: dict[str, ColumnSpec] | None = None) -> dict[str, ColumnSpec]:
+def infer_specs(df: pl.DataFrame, specs: dict[str, ColumnSpec] | None = None) -> dict[str, ColumnSpec]:
     specs = {key: ColumnSpec.from_dict(value.to_dict()) for key, value in (specs or {}).items()}
+    schema = df.schema
     for column in df.columns:
+        if column == ROW_ID:
+            continue
         if column in specs:
             specs[column].name = str(column)
             continue
-        series = df[column]
+        dtype = schema.get(column)
         specs[column] = ColumnSpec(
             name=str(column),
-            data_type=_infer_data_type(series),
-            modeling_type=_infer_modeling_type(series),
+            data_type=_infer_data_type(dtype),
+            modeling_type=_infer_modeling_type(dtype),
         )
-    return {name: specs[name] for name in df.columns}
+    return {name: specs[name] for name in df.columns if name != ROW_ID}
 
 
 ROW_COLORS = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3", "#ff7f00", "#ffff33", "#a65628", "#999999"]
@@ -159,11 +168,11 @@ ROW_MARKERS = ["circle", "square", "diamond", "triangle", "cross", "x"]
 
 
 class DataTable:
-    """A DataFrame plus column and row metadata."""
+    """A polars DataFrame plus column and row metadata."""
 
     def __init__(
         self,
-        df: pd.DataFrame,
+        df: Any,
         name: str,
         source: str | None = None,
         specs: dict[str, ColumnSpec] | None = None,
@@ -180,11 +189,11 @@ class DataTable:
         formula_errors: dict[str, str] | None = None,
         modified: bool = False,
     ) -> None:
-        df = df.copy()
-        original_names = [str(column) for column in df.columns]
+        frame = coerce_frame(df)
+        original_names = [str(column) for column in frame.columns if column != ROW_ID]
         names: list[str] = []
         used: set[str] = set()
-        for index, column in enumerate(df.columns):
+        for index, column in enumerate(original_names):
             base = str(column).strip() or f"Column {index + 1}"
             col_name = base
             suffix = 2
@@ -193,19 +202,22 @@ class DataTable:
                 suffix += 1
             used.add(col_name)
             names.append(col_name)
-        df.columns = names
+        renames = {original: new for original, new in zip(original_names, names) if original != new}
+        if renames:
+            frame = frame.rename(renames)
         if specs:
             specs = {
                 new_name: specs[original]
                 for original, new_name in zip(original_names, names)
                 if original in specs
             }
-        if df.index.has_duplicates:
-            df = df.reset_index(drop=True)
-        self._df = df
+        if ROW_ID in frame.columns:
+            frame = frame.drop(ROW_ID)
+        frame = frame.with_row_index(ROW_ID).with_columns(pl.col(ROW_ID).cast(pl.Int64))
+        self._df = frame
         self.name = name
         self.source = source
-        self.specs = infer_specs(df, specs)
+        self.specs = infer_specs(frame, specs)
         self.metadata = dict(metadata or {})
         self.row_filter = row_filter
         self.sort_spec = list(sort_spec or [])
@@ -220,19 +232,19 @@ class DataTable:
         self.modified = modified
 
     @property
-    def data(self) -> pd.DataFrame:
-        return self._df
+    def data(self) -> pl.DataFrame:
+        return self._df.drop(ROW_ID)
 
     @property
     def columns(self) -> list[str]:
-        return [str(c) for c in self._df.columns]
+        return [column for column in self._df.columns if column != ROW_ID]
 
     @property
     def shape(self) -> tuple[int, int]:
-        return self._df.shape
+        return (self._df.height, len(self.columns))
 
     def __len__(self) -> int:
-        return len(self._df)
+        return self._df.height
 
     def spec(self, column: str) -> ColumnSpec:
         return self.specs[column]
@@ -273,17 +285,16 @@ class DataTable:
         if column not in self._df.columns:
             raise KeyError(column)
         series = self._df[column]
-        before_missing = int(series.isna().sum())
+        before_missing = int(series.null_count())
         if data_type == "numeric":
-            converted = pd.to_numeric(series, errors="coerce")
+            converted = series.cast(pl.Float64, strict=False)
         elif data_type == "date":
-            converted = pd.to_datetime(series, errors="coerce")
+            converted = series.cast(pl.Utf8).str.to_datetime(strict=False)
         elif data_type == "categorical":
-            converted = series.astype(object).where(series.notna(), None)
+            converted = series.cast(pl.Utf8)
         else:
-            converted = series.astype(object).where(series.notna(), None)
-            converted = converted.map(lambda value: value if pd.isna(value) else str(value))
-        self._df[column] = converted
+            converted = series.cast(pl.Utf8)
+        self._df = self._df.with_columns(converted.alias(column))
         spec = self.specs[column]
         spec.data_type = data_type
         if modeling_type:
@@ -293,91 +304,76 @@ class DataTable:
         else:
             spec.modeling_type = "continuous"
         self.modified = True
-        return max(0, int(converted.isna().sum()) - before_missing)
+        return max(0, int(converted.null_count()) - before_missing)
 
-    def latest(self, column: str | None = None) -> pd.Series:
+    def latest(self, column: str | None = None) -> pl.Series:
         if column is not None:
             return self._df[column]
-        return self._df.iloc[:, -1]
+        return self._df[self.columns[-1]]
 
-    def _source_frame(self) -> pd.DataFrame:
+    def _source_frame(self) -> pl.DataFrame:
         return apply_missing_values(self._df, self.specs)
 
-    def _filtered(self) -> pd.DataFrame:
+    def _filtered(self) -> pl.DataFrame:
         frame = self._source_frame()
         if self.row_filter:
             from statstudio.core.formulas import evaluate_formula
 
-            mask = evaluate_formula(frame, self.row_filter)
-            if not isinstance(mask, pd.Series):
+            mask = evaluate_formula(frame.drop(ROW_ID), self.row_filter)
+            if not isinstance(mask, pl.Series):
                 raise ValueError("Filter must produce a boolean column expression.")
-            frame = frame.loc[mask.fillna(False).astype(bool)]
+            frame = frame.with_columns(mask.alias("__mask__")).filter(pl.col("__mask__")).drop("__mask__")
         return frame
 
-    def analysis_df(self, include_excluded: bool = False, honor_modeling: bool = False) -> pd.DataFrame:
+    def analysis_df(self, include_excluded: bool = False, honor_modeling: bool = False) -> pl.DataFrame:
         frame = self._filtered()
         if not include_excluded and self.excluded_rows:
-            frame = frame.loc[~frame.index.isin(self.excluded_rows)]
+            frame = frame.filter(~pl.col(ROW_ID).is_in(list(self.excluded_rows)))
         if honor_modeling:
-            frame = apply_modeling_types(frame, self.specs)
-            frame.attrs["modeling_types"] = {
-                column: spec.modeling_type
-                for column, spec in self.specs.items()
-                if column in frame.columns
-            }
+            frame = apply_modeling_types(frame.drop(ROW_ID), self.specs)
+        else:
+            frame = frame.drop(ROW_ID)
         return frame
 
-    def visible_df(self, include_excluded: bool = True) -> pd.DataFrame:
-        """Visible rows: filter applied and hidden rows removed.
-
-        Excluded rows remain visible in the data table, so they are kept unless
-        ``include_excluded`` is explicitly False.
-        """
+    def visible_df(self, include_excluded: bool = True) -> pl.DataFrame:
+        """Visible rows: filter applied and hidden rows removed."""
         frame = self._filtered()
         drop = set(self.hidden_rows)
         if not include_excluded:
             drop |= set(self.excluded_rows)
         if drop:
-            frame = frame.loc[~frame.index.isin(drop)]
-        return frame
+            frame = frame.filter(~pl.col(ROW_ID).is_in(list(drop)))
+        return frame.drop(ROW_ID)
 
-    def plot_df(self) -> pd.DataFrame:
+    def plot_df(self) -> pl.DataFrame:
         """Rows used for plotting: filter applied, hidden and excluded removed."""
         frame = self._filtered()
         drop = set(self.excluded_rows) | set(self.hidden_rows)
         if drop:
-            frame = frame.loc[~frame.index.isin(drop)]
-        return frame
+            frame = frame.filter(~pl.col(ROW_ID).is_in(list(drop)))
+        return frame.drop(ROW_ID)
 
-    def display_df(self) -> pd.DataFrame:
+    def display_df(self) -> pl.DataFrame:
         frame = self._filtered()
         for column, ascending in reversed(self.sort_spec):
             if column not in frame.columns:
                 continue
             spec = self.specs.get(column)
-            if (
-                spec is not None
-                and spec.modeling_type == "continuous"
-                and not ptypes.is_numeric_dtype(frame[column])
-            ):
-                key = "__statstudio_sort_key__"
-                work = frame.copy()
-                work[key] = pd.to_numeric(work[column], errors="coerce")
-                work = work.sort_values(key, ascending=ascending, kind="stable", na_position="last")
-                frame = work.drop(columns=[key])
+            if spec is not None and spec.modeling_type == "continuous" and not dtypes.is_numeric(frame.schema[column]):
+                frame = frame.with_columns(pl.col(column).cast(pl.Float64, strict=False).alias("__sort__"))
+                frame = frame.sort("__sort__", descending=not ascending, nulls_last=True).drop("__sort__")
             else:
-                frame = frame.sort_values(column, ascending=ascending, kind="stable", na_position="last")
-        return frame
+                frame = frame.sort(column, descending=not ascending, nulls_last=True)
+        return frame.drop(ROW_ID)
 
     def set_filter(self, expression: str | None) -> None:
         if expression:
             from statstudio.core.formulas import evaluate_formula
 
-            mask = evaluate_formula(self._df, expression)
-            if not isinstance(mask, pd.Series):
+            mask = evaluate_formula(self._df.drop(ROW_ID), expression)
+            if not isinstance(mask, pl.Series):
                 raise ValueError("Filter must produce a boolean column expression.")
-            mask = mask.reindex(self._df.index, fill_value=False).fillna(False).astype(bool)
-            if len(mask) != len(self._df):
+            if len(mask) != self._df.height:
                 raise ValueError("Filter returned an unexpected number of rows.")
         self.row_filter = expression or None
         self.modified = True
@@ -392,30 +388,20 @@ class DataTable:
     def add_column(
         self,
         name: str,
-        values: pd.Series | Sequence[Any] | np.ndarray,
+        values: pl.Series | Sequence[Any] | np.ndarray,
         spec: ColumnSpec | None = None,
         formula: str | None = None,
     ) -> None:
         if name in self._df.columns:
             raise ValueError(f"Column {name!r} already exists.")
-        if isinstance(values, pd.Series):
-            if len(values) == len(self._df):
-                if values.index.equals(self._df.index):
-                    series = values
-                else:
-                    series = pd.Series(values.to_numpy(), index=self._df.index)
-            else:
-                series = values
-        else:
-            series = pd.Series(list(values), index=self._df.index)
-        if len(series) != len(self._df):
-            raise ValueError("New column length does not match table.")
-        self._df[name] = series
+        series = _values_to_series(name, values, self._df.height)
+        self._df = self._df.with_columns(series)
         if spec is None:
+            dtype = self._df.schema[name]
             spec = ColumnSpec(
                 name=name,
-                data_type=_infer_data_type(series),
-                modeling_type=_infer_modeling_type(series),
+                data_type=_infer_data_type(dtype),
+                modeling_type=_infer_modeling_type(dtype),
                 formula=formula,
             )
         else:
@@ -429,35 +415,28 @@ class DataTable:
     def insert_column(
         self,
         name: str,
-        values: pd.Series | Sequence[Any] | np.ndarray | None = None,
+        values: pl.Series | Sequence[Any] | np.ndarray | None = None,
         position: int | None = None,
         spec: ColumnSpec | None = None,
     ) -> None:
         if name in self._df.columns:
             raise ValueError(f"Column {name!r} already exists.")
         if values is None:
-            series = pd.Series([None] * len(self._df), index=self._df.index, dtype=object)
-        elif isinstance(values, pd.Series):
-            if len(values) == len(self._df):
-                series = pd.Series(values.to_numpy(), index=self._df.index) if not values.index.equals(self._df.index) else values
-            else:
-                raise ValueError("New column length does not match table.")
+            series = pl.Series(name, [None] * self._df.height)
         else:
-            series = pd.Series(list(values), index=self._df.index)
-        if len(series) != len(self._df):
-            raise ValueError("New column length does not match table.")
-        self._df[name] = series
+            series = _values_to_series(name, values, self._df.height)
+        self._df = self._df.with_columns(series)
         if position is not None:
-            columns = list(self._df.columns)
-            columns.remove(name)
+            columns = [column for column in self._df.columns if column not in {name, ROW_ID}]
             position = max(0, min(int(position), len(columns)))
             columns.insert(position, name)
-            self._df = self._df.loc[:, columns]
+            self._df = self._df.select([ROW_ID] + columns)
         if spec is None:
+            dtype = self._df.schema[name]
             spec = ColumnSpec(
                 name=name,
-                data_type=_infer_data_type(series),
-                modeling_type=_infer_modeling_type(series),
+                data_type=_infer_data_type(dtype),
+                modeling_type=_infer_modeling_type(dtype),
             )
         else:
             spec = ColumnSpec.from_dict(spec.to_dict())
@@ -466,72 +445,71 @@ class DataTable:
         self.modified = True
 
     def ensure_rows(self, count: int) -> None:
-        missing = int(count) - len(self._df)
+        missing = int(count) - self._df.height
         if missing > 0:
             add_rows(self, missing)
 
     def ensure_columns(self, count: int) -> None:
-        while len(self._df.columns) < int(count):
-            name = f"Column {len(self._df.columns) + 1}"
+        while len(self.columns) < int(count):
+            name = f"Column {len(self.columns) + 1}"
             while name in self._df.columns:
                 name = f"{name} (2)"
-            self.insert_column(name, pd.Series(np.nan, index=self._df.index, dtype=float))
+            self.insert_column(name, pl.Series(name, [None] * self._df.height))
 
     def set_cells(self, updates: Iterable[tuple[Any, str, Any]], parse: bool = True, strict: bool = False) -> None:
+        grouped: dict[str, list[tuple[Any, Any]]] = {}
         changed = False
         for row_id, column, value in updates:
-            if row_id not in self._df.index or column not in self._df.columns:
+            if column not in self._df.columns or column == ROW_ID:
                 if strict:
                     raise KeyError(f"Cell target does not exist: row {row_id!r}, column {column!r}")
                 continue
             spec = self.specs.get(column)
             if spec is not None and spec.formula:
                 continue
+            row_ids = set(self._df[ROW_ID].to_list())
+            if row_id not in row_ids:
+                if strict:
+                    raise KeyError(f"Cell target does not exist: row {row_id!r}, column {column!r}")
+                continue
             if parse and isinstance(value, str):
-                series = self._df[column]
+                dtype = self._df.schema[column]
                 text = value.strip()
                 if text == "":
-                    value = np.nan if ptypes.is_numeric_dtype(series.dtype) else None
-                elif ptypes.is_numeric_dtype(series.dtype):
+                    value = None
+                elif dtypes.is_numeric(dtype):
                     try:
                         value = float(text)
                     except ValueError:
                         continue
-                elif ptypes.is_datetime64_any_dtype(series.dtype):
-                    value = pd.to_datetime(text, errors="coerce")
-                if ptypes.is_integer_dtype(self._df[column].dtype):
-                    if isinstance(value, float) and not math.isnan(value) and value.is_integer():
-                        value = int(value)
-                    elif isinstance(value, float) and not math.isnan(value):
-                        self._df[column] = self._df[column].astype(float)
-            self._df.at[row_id, column] = value
+                elif dtypes.is_temporal(dtype):
+                    try:
+                        value = datetime.fromisoformat(text)
+                    except ValueError:
+                        continue
+            grouped.setdefault(column, []).append((row_id, value))
             changed = True
+        for column, entries in grouped.items():
+            expression = pl.col(column)
+            for row_id, value in entries:
+                expression = pl.when(pl.col(ROW_ID) == row_id).then(pl.lit(value)).otherwise(expression)
+            self._df = self._df.with_columns(expression.alias(column))
         if changed:
             self.recompute_formulas()
             self.modified = True
 
-    def replace_column(self, name: str, values: pd.Series | Sequence[Any]) -> None:
+    def replace_column(self, name: str, values: pl.Series | Sequence[Any]) -> None:
         if name not in self._df.columns:
             raise KeyError(name)
-        if isinstance(values, pd.Series):
-            if len(values) != len(self._df):
-                raise ValueError(
-                    f"Column '{name}' replacement has {len(values)} values but the table has {len(self._df)} rows."
-                )
-            if values.index.equals(self._df.index):
-                series = values
-            else:
-                series = pd.Series(values.to_numpy(), index=self._df.index)
-        else:
-            items = list(values)
-            if len(items) != len(self._df):
-                raise ValueError(
-                    f"Column '{name}' replacement has {len(items)} values but the table has {len(self._df)} rows."
-                )
-            series = pd.Series(items, index=self._df.index)
-        self._df[name] = series
-        self.specs[name].data_type = _infer_data_type(self._df[name])
-        self.specs[name].modeling_type = _infer_modeling_type(self._df[name])
+        series = _values_to_series(name, values, self._df.height)
+        if len(series) != self._df.height:
+            raise ValueError(
+                f"Column '{name}' replacement has {len(series)} values but the table has {self._df.height} rows."
+            )
+        self._df = self._df.with_columns(series.alias(name))
+        dtype = self._df.schema[name]
+        self.specs[name].data_type = _infer_data_type(dtype)
+        self.specs[name].modeling_type = _infer_modeling_type(dtype)
         self.specs[name].formula = None
         self.formula_errors.pop(name, None)
         self.recompute_formulas()
@@ -541,7 +519,7 @@ class DataTable:
         from statstudio.core.formulas import formula_references_column
 
         columns = [c for c in columns if c in self._df.columns]
-        self._df = self._df.drop(columns=columns)
+        self._df = self._df.drop(columns)
         for column in columns:
             self.specs.pop(column, None)
             self.hidden_columns.discard(column)
@@ -563,7 +541,7 @@ class DataTable:
             raise ValueError(f"Column {new!r} already exists.")
         from statstudio.core.formulas import rename_column_in_formula
 
-        self._df = self._df.rename(columns={old: new})
+        self._df = self._df.rename({old: new})
         spec = self.specs.pop(old)
         spec.name = new
         self.specs[new] = spec
@@ -642,7 +620,7 @@ class DataTable:
 
     def prune_row_states(self) -> None:
         """Drop row-state entries whose rows no longer exist."""
-        valid = set(self._df.index)
+        valid = set(self._df[ROW_ID].to_list())
         self.excluded_rows.intersection_update(valid)
         self.hidden_rows.intersection_update(valid)
         for mapping in (self.row_labels, self.row_colors, self.row_markers):
@@ -670,8 +648,8 @@ class DataTable:
             for column in cycle:
                 cyclic.add(column)
                 self.formula_errors[column] = message
-                if not self._df[column].isna().all():
-                    self._df[column] = np.nan
+                if self._df[column].null_count() != self._df.height:
+                    self._df = self._df.with_columns(pl.lit(None).alias(column))
                     changed = True
         if cyclic:
             for column, spec in formula_columns.items():
@@ -679,8 +657,8 @@ class DataTable:
                     continue
                 if formula_dependencies(spec.formula, formula_columns) & cyclic:
                     self.formula_errors[column] = "Formula depends on a circular formula reference."
-                    if not self._df[column].isna().all():
-                        self._df[column] = np.nan
+                    if self._df[column].null_count() != self._df.height:
+                        self._df = self._df.with_columns(pl.lit(None).alias(column))
                         changed = True
         for column in formula_evaluation_order(formula_columns):
             if column in cyclic:
@@ -689,18 +667,19 @@ class DataTable:
             if not expression:
                 continue
             try:
-                series = formula_to_series(self._source_frame(), expression, name=column)
+                series = formula_to_series(self._source_frame().drop(ROW_ID), expression, name=column)
             except FormulaError as exc:
                 self.formula_errors[column] = str(exc)
-                if not self._df[column].isna().all():
-                    self._df[column] = np.nan
+                if self._df[column].null_count() != self._df.height:
+                    self._df = self._df.with_columns(pl.lit(None).alias(column))
                     changed = True
                 continue
             else:
                 self.formula_errors.pop(column, None)
-            series = series.reindex(self._df.index)
+            if len(series) != self._df.height:
+                continue
             if not self._df[column].equals(series):
-                self._df[column] = series
+                self._df = self._df.with_columns(series.alias(column))
                 changed = True
         if changed:
             self.modified = True
@@ -711,7 +690,7 @@ class DataTable:
 
     def copy(self, name: str | None = None) -> "DataTable":
         return DataTable(
-            self._df.copy(),
+            self._df.clone(),
             name=name or self.name,
             source=self.source,
             specs={k: ColumnSpec.from_dict(v.to_dict()) for k, v in self.specs.items()},
@@ -729,12 +708,13 @@ class DataTable:
             modified=self.modified,
         )
 
-    def subset(self, rows: pd.Series | np.ndarray | None = None, columns: Sequence[str] | None = None, name: str | None = None) -> "DataTable":
+    def subset(self, rows: pl.Series | np.ndarray | None = None, columns: Sequence[str] | None = None, name: str | None = None) -> "DataTable":
         frame = self.analysis_df(include_excluded=True)
         if rows is not None:
-            frame = frame.loc[rows]
+            mask = rows.to_list() if isinstance(rows, pl.Series) else list(rows)
+            frame = frame.with_columns(pl.Series("__mask__", mask)).filter(pl.col("__mask__")).drop("__mask__")
         if columns is not None:
-            frame = frame.loc[:, list(columns)]
+            frame = frame.select(list(columns))
         selected = list(frame.columns)
         from statstudio.core.formulas import formula_references_column
 
@@ -747,14 +727,13 @@ class DataTable:
             if spec.formula and any(formula_references_column(spec.formula, missing) for missing in removed):
                 spec.formula = None
             specs[column] = spec
-        result = DataTable(
-            frame.reset_index(drop=True),
+        return DataTable(
+            frame,
             name=name or f"{self.name} Subset",
             source=f"Subset of {self.name}",
             specs=specs,
             metadata=dict(self.metadata),
         )
-        return result
 
     def to_payload(self, data_file: str | None = None) -> dict[str, Any]:
         return {
@@ -776,7 +755,7 @@ class DataTable:
         }
 
     @classmethod
-    def from_payload(cls, df: pd.DataFrame, payload: dict[str, Any]) -> "DataTable":
+    def from_payload(cls, df: Any, payload: dict[str, Any]) -> "DataTable":
         spec_payload = payload.get("specs", {})
         if not isinstance(spec_payload, dict):
             raise ValueError("Column specifications must be a mapping.")
@@ -785,8 +764,17 @@ class DataTable:
             if not isinstance(value, dict):
                 raise ValueError(f"Invalid column specification for {key!r}.")
             specs[str(key)] = ColumnSpec.from_dict(value)
-        encoded_map = {_encode_row_key(row_id): row_id for row_id in df.index}
-        legacy_map = {str(row_id): row_id for row_id in df.index}
+        frame = coerce_frame(df)
+        encoded_map = {}
+        legacy_map = {}
+        if ROW_ID in frame.columns:
+            for row_id in frame[ROW_ID].to_list():
+                encoded_map[_encode_row_key(row_id)] = row_id
+                legacy_map[str(row_id)] = row_id
+        else:
+            for index, row_id in enumerate(range(frame.height)):
+                encoded_map[_encode_row_key(index)] = index
+                legacy_map[str(index)] = index
 
         def restore_ids(values: Iterable[Any]) -> list[Any]:
             return [legacy_map.get(str(v), v) for v in values or []]
@@ -805,7 +793,7 @@ class DataTable:
             return restored
 
         return cls(
-            df,
+            frame,
             name=payload.get("name", "Table"),
             source=payload.get("source"),
             specs=specs,
@@ -823,6 +811,24 @@ class DataTable:
         )
 
 
+def _values_to_series(name: str, values: Any, length: int) -> pl.Series:
+    if isinstance(values, pl.Series):
+        series = values
+        if len(series) != length:
+            raise ValueError("New column length does not match table.")
+        return series.alias(name)
+    if isinstance(values, np.ndarray) and values.ndim == 1:
+        if len(values) != length:
+            raise ValueError("New column length does not match table.")
+        return pl.Series(name, values.tolist())
+    if hasattr(values, "tolist") and not isinstance(values, (str, bytes)):
+        values = values.tolist()
+    items = list(values)
+    if len(items) != length:
+        raise ValueError("New column length does not match table.")
+    return pl.Series(name, items, strict=False)
+
+
 def ensure_unique_name(name: str, existing: Iterable[str]) -> str:
     existing = set(existing)
     if name not in existing:
@@ -834,7 +840,7 @@ def ensure_unique_name(name: str, existing: Iterable[str]) -> str:
 
 
 def restore_table(target: "DataTable", snapshot: "DataTable") -> None:
-    target._df = snapshot._df.copy()
+    target._df = snapshot._df.clone()
     target.name = snapshot.name
     target.source = snapshot.source
     target.specs = {k: ColumnSpec.from_dict(v.to_dict()) for k, v in snapshot.specs.items()}
@@ -852,45 +858,39 @@ def restore_table(target: "DataTable", snapshot: "DataTable") -> None:
     target.modified = snapshot.modified
 
 
-def apply_modeling_types(df: pd.DataFrame, specs: dict[str, ColumnSpec]) -> pd.DataFrame:
+def apply_modeling_types(df: pl.DataFrame, specs: dict[str, ColumnSpec]) -> pl.DataFrame:
     """Coerce columns marked nominal/ordinal so analyses treat them as categorical."""
-    frame = df.copy()
+    frame = df
+    expressions = []
     for column, spec in specs.items():
         if column not in frame.columns:
             continue
         if spec.modeling_type in {"nominal", "ordinal"}:
-            series = frame[column]
-            if ptypes.is_numeric_dtype(series.dtype) and not ptypes.is_bool_dtype(series.dtype):
-                def label(value: Any) -> Any:
-                    if pd.isna(value):
-                        return None
-                    if isinstance(value, (float, np.floating)) and float(value).is_integer():
-                        return str(int(value))
-                    return str(value)
-
-                frame[column] = series.map(label).astype(object)
+            dtype = frame.schema[column]
+            if dtypes.is_numeric(dtype) and not dtypes.is_boolean(dtype):
+                expressions.append(pl.col(column).cast(pl.Utf8).alias(column))
+    if expressions:
+        frame = frame.with_columns(expressions)
     return frame
 
 
 def add_rows(target: "DataTable", count: int) -> None:
     if count <= 0:
         return
-    start = len(target._df)
-    new_index = pd.RangeIndex(start, start + count)
-    if len(target._df) and new_index.intersection(target._df.index).size:
-        numeric_index = [int(v) for v in target._df.index if isinstance(v, (int, np.integer))]
-        start = max(numeric_index, default=start) + 1
-        new_index = pd.RangeIndex(start, start + count)
-    data: dict[str, pd.Series] = {}
-    for column_name in target._df.columns:
-        series = target._df[column_name]
-        if ptypes.is_numeric_dtype(series.dtype) and not ptypes.is_bool_dtype(series.dtype):
-            data[column_name] = pd.Series(np.nan, index=new_index, dtype=float)
-        elif ptypes.is_datetime64_any_dtype(series.dtype):
-            data[column_name] = pd.Series(pd.NaT, index=new_index, dtype=series.dtype)
+    columns: dict[str, Any] = {}
+    schema = target._df.schema
+    start = target._df.height
+    new_ids = list(range(start, start + count))
+    columns[ROW_ID] = pl.Series(ROW_ID, new_ids, dtype=pl.Int64)
+    for column_name in target.columns:
+        dtype = schema[column_name]
+        if dtypes.is_numeric(dtype):
+            columns[column_name] = pl.Series(column_name, [None] * count, dtype=pl.Float64)
+        elif dtypes.is_temporal(dtype):
+            columns[column_name] = pl.Series(column_name, [None] * count, dtype=dtype)
         else:
-            data[column_name] = pd.Series(None, index=new_index, dtype=object)
-    blank = pd.DataFrame(data, index=new_index)
-    target._df = pd.concat([target._df, blank])
+            columns[column_name] = pl.Series(column_name, [None] * count, dtype=pl.Utf8)
+    blank = pl.DataFrame(columns)
+    target._df = pl.concat([target._df, blank.select(target._df.columns)], how="vertical_relaxed")
     target.recompute_formulas()
     target.modified = True

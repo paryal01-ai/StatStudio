@@ -1,92 +1,155 @@
 from __future__ import annotations
 
 import ast
+import datetime as _dt
 import keyword
+import math
 import operator
 import re
 from typing import Any, Callable, Iterable
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 
 class FormulaError(ValueError):
     pass
 
 
-def _series_or_scalar(value: Any, index: pd.Index) -> Any:
-    if isinstance(value, pd.Series):
-        return value
-    if isinstance(value, np.ndarray):
-        if value.ndim == 1 and len(value) == len(index):
-            return pd.Series(value, index=index)
-        return value
-    if isinstance(value, pd.Index):
-        return pd.Series(value, index=index)
-    return value
-
-
+# ---------------------------------------------------------------------------
+# Series/scalar helpers (polars Series + numpy arrays)
+# ---------------------------------------------------------------------------
 def _is_series(value: Any) -> bool:
-    return isinstance(value, pd.Series)
+    return isinstance(value, pl.Series)
 
 
+def _is_array(value: Any) -> bool:
+    return isinstance(value, np.ndarray) and value.ndim == 1
+
+
+def _length(values: Iterable[Any]) -> int | None:
+    for value in values:
+        if _is_series(value):
+            return len(value)
+        if _is_array(value):
+            return value.shape[0]
+    return None
+
+
+def _numeric_array(value: Any, length: int) -> np.ndarray:
+    if _is_series(value):
+        return value.cast(pl.Float64, strict=False).to_numpy()
+    if _is_array(value):
+        if value.dtype == object:
+            return np.asarray([_as_float(item) for item in value], dtype=float)
+        return value.astype(float)
+    return np.full(length, _as_float(value), dtype=float)
+
+
+def _object_array(value: Any, length: int) -> np.ndarray:
+    if _is_series(value):
+        return np.asarray(value.to_list(), dtype=object)
+    if _is_array(value):
+        return value.astype(object)
+    return np.full(length, value, dtype=object)
+
+
+def _has_missing(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, (float, np.floating)):
+        return bool(math.isnan(float(value)))
+    return False
+
+
+def _as_float(value: Any) -> float:
+    if _has_missing(value):
+        return float("nan")
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def _series(values: Any, name: str = "") -> pl.Series:
+    if isinstance(values, pl.Series):
+        return values
+    return pl.Series(name, list(values))
+
+
+def _scalar_or_series(result: np.ndarray, length: int | None) -> Any:
+    if length is None:
+        return result
+    return pl.Series("", result.tolist())
+
+
+def _replace_nonfinite(values: np.ndarray) -> np.ndarray:
+    if values.dtype == bool or values.dtype == object:
+        return values
+    array = np.asarray(values, dtype=float)
+    array[~np.isfinite(array)] = np.nan
+    return array
+
+
+# ---------------------------------------------------------------------------
+# Operators
+# ---------------------------------------------------------------------------
 def _logical_and(left: Any, right: Any) -> Any:
-    if _is_series(left) or _is_series(right):
-        return left & right
-    return bool(left) and bool(right)
+    length = _length([left, right])
+    if length is None:
+        return bool(left) and bool(right)
+    la = _object_array(left, length)
+    ra = _object_array(right, length)
+    return pl.Series("", [bool(a) and bool(b) for a, b in zip(la, ra)])
 
 
 def _logical_or(left: Any, right: Any) -> Any:
-    if _is_series(left) or _is_series(right):
-        return left | right
-    return bool(left) or bool(right)
+    length = _length([left, right])
+    if length is None:
+        return bool(left) or bool(right)
+    la = _object_array(left, length)
+    ra = _object_array(right, length)
+    return pl.Series("", [bool(a) or bool(b) for a, b in zip(la, ra)])
 
 
 def _logical_not(value: Any) -> Any:
     if _is_series(value):
-        if pd.api.types.is_bool_dtype(value.dtype) or pd.api.types.is_numeric_dtype(value.dtype):
-            return value.map(lambda item: np.nan if pd.isna(item) else not bool(item))
-        try:
-            return value.map(lambda item: np.nan if pd.isna(item) else not bool(item))
-        except (TypeError, ValueError) as exc:
-            raise FormulaError("Cannot apply 'not' to this column.") from exc
-    if pd.isna(value):
+        items = value.to_list()
+        return pl.Series("", [None if _has_missing(item) else (not bool(item)) for item in items])
+    if _has_missing(value):
         return np.nan
     return not bool(value)
 
 
 def _safe_binop(function: Callable[[Any, Any], Any], left: Any, right: Any) -> Any:
-    series = _is_series(left) or _is_series(right)
+    length = _length([left, right])
+    if length is None:
+        try:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                result = function(left, right)
+        except ZeroDivisionError:
+            return np.nan
+        except (TypeError, ValueError) as exc:
+            raise FormulaError(f"Invalid arithmetic: {exc}") from exc
+        if isinstance(result, (float, np.floating)) and not np.isfinite(result):
+            return np.nan
+        return result
     try:
+        la = _numeric_array(left, length)
+        ra = _numeric_array(right, length)
         with np.errstate(divide="ignore", invalid="ignore"):
-            result = function(left, right)
-    except ZeroDivisionError:
-        if series:
-            index = left.index if _is_series(left) else right.index
-            return pd.Series(np.nan, index=index, dtype=float)
-        return np.nan
+            result = function(la, ra)
     except (TypeError, ValueError) as exc:
         raise FormulaError(f"Invalid arithmetic: {exc}") from exc
-    if series and isinstance(result, pd.Series):
-        if function in (operator.floordiv, operator.mod):
-            if _is_series(right):
-                zero = pd.to_numeric(right, errors="coerce").reindex(result.index).eq(0).to_numpy()
-            else:
-                try:
-                    zero = float(right) == 0.0
-                except (TypeError, ValueError):
-                    zero = False
-            result = result.mask(zero, np.nan)
-        return result.replace([np.inf, -np.inf], np.nan)
-    if isinstance(result, (float, np.floating)) and np.isinf(result):
-        return np.nan
-    return result
+    return pl.Series("", _replace_nonfinite(np.asarray(result, dtype=float)).tolist())
 
 
 def _membership_values(value: Any) -> list[Any]:
     if isinstance(value, str):
         return [value]
-    if isinstance(value, (pd.Series, np.ndarray, list, tuple, set, frozenset, dict)):
+    if _is_series(value):
+        return value.to_list()
+    if isinstance(value, (np.ndarray, list, tuple, set, frozenset, dict)):
         return list(value)
     try:
         return list(value)
@@ -95,137 +158,176 @@ def _membership_values(value: Any) -> list[Any]:
 
 
 def _where(condition: Any, when_true: Any, when_false: Any) -> Any:
-    if _is_series(condition):
-        if not _is_series(when_true):
-            when_true = pd.Series(when_true, index=condition.index)
-        if not _is_series(when_false):
-            when_false = pd.Series(when_false, index=condition.index)
-        return when_true.where(condition, when_false)
-    if pd.isna(condition):
+    if _is_series(condition) or _is_array(condition):
+        length = _length([condition, when_true, when_false])
+        if length is None:
+            length = len(condition)
+        truth = (
+            np.asarray(condition.to_list(), dtype=object)
+            if _is_series(condition)
+            else np.asarray(condition, dtype=object)
+        )
+        true_values = _object_array(when_true, length)
+        false_values = _object_array(when_false, length)
+        result = [t if bool(c) else f for c, t, f in zip(truth, true_values, false_values)]
+        return pl.Series("", result, strict=False)
+    if _has_missing(condition):
         return np.nan
     return when_true if bool(condition) else when_false
 
 
+def _if_missing(value: Any, replacement: Any) -> Any:
+    if _is_series(value):
+        return value.fill_null(replacement)
+    return replacement if _has_missing(value) else value
+
+
 def _safe_round(value: Any, decimals: int = 0) -> Any:
-    return np.round(value, decimals)
+    if _is_series(value):
+        return pl.Series("", np.round(value.cast(pl.Float64, strict=False).to_numpy(), int(decimals)).tolist())
+    return np.round(value, int(decimals))
 
 
 def _zscore(value: Any) -> Any:
     if _is_series(value):
-        std = value.std(ddof=1)
-        if not std or pd.isna(std):
-            return pd.Series(np.nan, index=value.index)
-        return (value - value.mean()) / std
+        array = value.cast(pl.Float64, strict=False).to_numpy()
+        std = np.nanstd(array, ddof=1) if np.count_nonzero(np.isfinite(array)) > 1 else np.nan
+        if not np.isfinite(std) or std == 0:
+            return pl.Series("", [np.nan] * len(array))
+        return pl.Series("", ((array - np.nanmean(array)) / std).tolist())
     return 0.0
 
 
 def _normalize(value: Any) -> Any:
     if _is_series(value):
-        minimum, maximum = value.min(), value.max()
-        if maximum == minimum:
-            return pd.Series(np.nan, index=value.index)
-        return (value - minimum) / (maximum - minimum)
+        array = value.cast(pl.Float64, strict=False).to_numpy()
+        low, high = np.nanmin(array), np.nanmax(array)
+        if high == low:
+            return pl.Series("", [np.nan] * len(array))
+        return pl.Series("", ((array - low) / (high - low)).tolist())
     return 0.0
 
 
 def _rank(value: Any) -> Any:
     if _is_series(value):
-        return value.rank(method="average")
+        return value.cast(pl.Float64, strict=False).rank(method="average")
     return 1.0
 
 
-def _is_missing_scalar(value: Any) -> bool:
-    try:
-        result = pd.isna(value)
-    except (TypeError, ValueError):
-        return False
-    return bool(result) if np.isscalar(result) else False
+def _agg(function: Callable[[np.ndarray], Any], value: Any) -> Any:
+    if _is_series(value):
+        return function(value.cast(pl.Float64, strict=False).to_numpy())
+    return function(np.asarray([value], dtype=float))
 
 
 def _concat(*values: Any) -> Any:
-    index = next((v.index for v in values if _is_series(v)), None)
-    if index is None:
-        if any(_is_missing_scalar(value) for value in values):
+    length = _length(values)
+    if length is None:
+        if any(_has_missing(value) for value in values):
             return np.nan
         return "".join(str(value) for value in values)
-    frames: list[pd.Series] = []
-    for value in values:
-        if _is_series(value):
-            frames.append(value.reindex(index).astype("string"))
-        elif _is_missing_scalar(value):
-            frames.append(pd.Series([pd.NA] * len(index), index=index, dtype="string"))
+    columns = [_object_array(value, length) for value in values]
+    result = []
+    for row in zip(*columns):
+        if any(_has_missing(item) for item in row):
+            result.append(None)
         else:
-            frames.append(pd.Series([str(value)] * len(index), index=index, dtype="string"))
-    result = frames[0]
-    for frame in frames[1:]:
-        result = result + frame
-    return result
+            result.append("".join("" if item is None else str(item) for item in row))
+    return pl.Series("", result)
+
+
+def _string_map(value: Any, function: Callable[[str], Any]) -> Any:
+    if _is_series(value):
+        return pl.Series("", [None if _has_missing(item) else function(str(item)) for item in value.to_list()])
+    return np.nan if _has_missing(value) else function(str(value))
 
 
 def _contains(value: Any, pattern: str, case: bool = True, regex: bool = False) -> Any:
-    if _is_series(value):
-        return value.astype("string").str.contains(str(pattern), case=case, regex=regex, na=False)
-    if _is_missing_scalar(value):
-        return False
-    text = str(value)
     needle = str(pattern)
-    if regex:
-        return re.search(needle, text, 0 if case else re.IGNORECASE) is not None
-    if case:
-        return needle in text
-    return needle.lower() in text.lower()
+
+    def check(text: str) -> bool:
+        if regex:
+            return re.search(needle, text, 0 if case else re.IGNORECASE) is not None
+        return needle in text if case else needle.lower() in text.lower()
+
+    if _is_series(value):
+        return pl.Series("", [False if _has_missing(item) else check(str(item)) for item in value.to_list()])
+    if _has_missing(value):
+        return False
+    return check(str(value))
 
 
 def _starts_with(value: Any, prefix: str, case: bool = True) -> Any:
+    def check(text: str) -> bool:
+        return text.startswith(prefix) if case else text.lower().startswith(prefix.lower())
+
     if _is_series(value):
-        return value.astype("string").str.contains(rf"^{re.escape(str(prefix))}", case=case, regex=True, na=False)
-    if _is_missing_scalar(value):
+        return pl.Series("", [False if _has_missing(item) else check(str(item)) for item in value.to_list()])
+    if _has_missing(value):
         return False
-    text, needle = str(value), str(prefix)
-    if case:
-        return text.startswith(needle)
-    return text.lower().startswith(needle.lower())
+    return check(str(value))
 
 
 def _ends_with(value: Any, suffix: str, case: bool = True) -> Any:
+    def check(text: str) -> bool:
+        return text.endswith(suffix) if case else text.lower().endswith(suffix.lower())
+
     if _is_series(value):
-        return value.astype("string").str.contains(rf"{re.escape(str(suffix))}$", case=case, regex=True, na=False)
-    if _is_missing_scalar(value):
+        return pl.Series("", [False if _has_missing(item) else check(str(item)) for item in value.to_list()])
+    if _has_missing(value):
         return False
-    text, needle = str(value), str(suffix)
-    if case:
-        return text.endswith(needle)
-    return text.lower().endswith(needle.lower())
+    return check(str(value))
 
 
 def _lower(value: Any) -> Any:
-    if _is_series(value):
-        return value.astype("string").str.lower()
-    return np.nan if _is_missing_scalar(value) else str(value).lower()
+    return _string_map(value, str.lower)
 
 
 def _upper(value: Any) -> Any:
-    if _is_series(value):
-        return value.astype("string").str.upper()
-    return np.nan if _is_missing_scalar(value) else str(value).upper()
+    return _string_map(value, str.upper)
 
 
 def _strip(value: Any) -> Any:
-    if _is_series(value):
-        return value.astype("string").str.strip()
-    return np.nan if _is_missing_scalar(value) else str(value).strip()
+    return _string_map(value, str.strip)
 
 
 def _replace(value: Any, old: str, new: str) -> Any:
-    if _is_series(value):
-        return value.astype("string").str.replace(str(old), str(new), regex=False)
-    return np.nan if _is_missing_scalar(value) else str(value).replace(str(old), str(new))
+    return _string_map(value, lambda text: text.replace(str(old), str(new)))
 
 
-def _if_missing(value: Any, replacement: Any) -> Any:
+def _missing_mask(value: pl.Series) -> pl.Series:
+    if value.dtype in (pl.Float32, pl.Float64):
+        return value.is_null() | value.is_nan()
+    return value.is_null()
+
+
+def _parse_datetime(value: Any) -> Any:
     if _is_series(value):
-        return value.fillna(replacement)
-    return replacement if pd.isna(value) else value
+        if value.dtype in (pl.Date, pl.Datetime):
+            return value
+        return value.cast(pl.Utf8).str.to_datetime(strict=False)
+    if _has_missing(value):
+        return None
+    if isinstance(value, (pl.Date, pl.Datetime)):
+        return value
+    try:
+        return _dt.datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def _date_part(value: Any, part: str) -> Any:
+    if _is_series(value):
+        parsed = _parse_datetime(value)
+        if parsed is None:
+            return pl.Series("", [None] * len(value))
+        if part == "year":
+            return parsed.dt.year()
+        if part == "month":
+            return parsed.dt.month()
+        return parsed.dt.day()
+    parsed = _parse_datetime(value)
+    return getattr(parsed, part) if parsed is not None else np.nan
 
 
 def _functions() -> dict[str, Callable[..., Any]]:
@@ -235,36 +337,36 @@ def _functions() -> dict[str, Callable[..., Any]]:
         "where": _where,
         "ifelse": _where,
         "if_missing": _if_missing,
-        "is_missing": pd.isna,
-        "isnull": pd.isna,
-        "isna": pd.isna,
-        "notnull": pd.notna,
-        "notmissing": pd.notna,
-        "abs": np.abs,
-        "sqrt": np.sqrt,
-        "log": np.log,
-        "ln": np.log,
-        "log10": np.log10,
-        "log2": np.log2,
-        "pow": np.power,
-        "exp": np.exp,
-        "sin": np.sin,
-        "cos": np.cos,
-        "tan": np.tan,
-        "floor": np.floor,
-        "ceil": np.ceil,
+        "is_missing": lambda value: _missing_mask(value) if _is_series(value) else _has_missing(value),
+        "isnull": lambda value: _missing_mask(value) if _is_series(value) else _has_missing(value),
+        "isna": lambda value: _missing_mask(value) if _is_series(value) else _has_missing(value),
+        "notnull": lambda value: ~_missing_mask(value) if _is_series(value) else (not _has_missing(value)),
+        "notmissing": lambda value: ~_missing_mask(value) if _is_series(value) else (not _has_missing(value)),
+        "abs": lambda value: value.abs() if _is_series(value) else (np.nan if _has_missing(value) else abs(value)),
+        "sqrt": lambda value: _unary(value, np.sqrt),
+        "log": lambda value: _unary(value, np.log),
+        "ln": lambda value: _unary(value, np.log),
+        "log10": lambda value: _unary(value, np.log10),
+        "log2": lambda value: _unary(value, np.log2),
+        "exp": lambda value: _unary(value, np.exp),
+        "sin": lambda value: _unary(value, np.sin),
+        "cos": lambda value: _unary(value, np.cos),
+        "tan": lambda value: _unary(value, np.tan),
+        "floor": lambda value: _unary(value, np.floor),
+        "ceil": lambda value: _unary(value, np.ceil),
+        "pow": lambda left, right: _safe_binop(np.power, left, right),
         "round": _safe_round,
-        "minimum": np.minimum,
-        "maximum": np.maximum,
-        "min": np.minimum,
-        "max": np.maximum,
-        "mean": lambda v: v.mean() if _is_series(v) else v,
-        "median": lambda v: v.median() if _is_series(v) else v,
-        "std": lambda v: v.std() if _is_series(v) else 0.0,
-        "var": lambda v: v.var() if _is_series(v) else 0.0,
-        "sum": lambda v: v.sum() if _is_series(v) else v,
-        "count": lambda v: v.count() if _is_series(v) else int(not pd.isna(v)),
-        "quantile": lambda v, q: v.quantile(q) if _is_series(v) else v,
+        "minimum": lambda left, right: _safe_binop(np.minimum, left, right),
+        "maximum": lambda left, right: _safe_binop(np.maximum, left, right),
+        "min": lambda left, right: _safe_binop(np.minimum, left, right),
+        "max": lambda left, right: _safe_binop(np.maximum, left, right),
+        "mean": lambda value: _agg(np.nanmean, value),
+        "median": lambda value: _agg(np.nanmedian, value),
+        "std": lambda value: _agg(lambda a: np.nanstd(a, ddof=1), value),
+        "var": lambda value: _agg(lambda a: np.nanvar(a, ddof=1), value),
+        "sum": lambda value: _agg(np.nansum, value),
+        "count": lambda value: (int(value.drop_nulls().len())) if _is_series(value) else int(not _has_missing(value)),
+        "quantile": lambda value, q: _agg(lambda a: np.nanquantile(a, float(q)), value),
         "zscore": _zscore,
         "normalize": _normalize,
         "rank": _rank,
@@ -276,12 +378,25 @@ def _functions() -> dict[str, Callable[..., Any]]:
         "startswith": _starts_with,
         "endswith": _ends_with,
         "replace": _replace,
-        "year": lambda v: pd.to_datetime(v).dt.year if _is_series(v) else pd.to_datetime(v).year,
-        "month": lambda v: pd.to_datetime(v).dt.month if _is_series(v) else pd.to_datetime(v).month,
-        "day": lambda v: pd.to_datetime(v).dt.day if _is_series(v) else pd.to_datetime(v).day,
-        "today": pd.Timestamp.today,
+        "year": lambda value: _date_part(value, "year"),
+        "month": lambda value: _date_part(value, "month"),
+        "day": lambda value: _date_part(value, "day"),
+        "today": lambda: _dt.datetime.now(),
         "row": lambda: None,
     }
+
+
+def _unary(value: Any, function: Callable[[np.ndarray], np.ndarray]) -> Any:
+    if _is_series(value):
+        array = value.cast(pl.Float64, strict=False).to_numpy()
+        with np.errstate(invalid="ignore"):
+            result = function(array)
+        return pl.Series("", _replace_nonfinite(np.asarray(result, dtype=float)).tolist())
+    try:
+        result = function(_as_float(value))
+    except (TypeError, ValueError) as exc:
+        raise FormulaError(f"Invalid arithmetic: {exc}") from exc
+    return np.nan if not np.isfinite(result) else result
 
 
 _BINOPS = {
@@ -294,13 +409,6 @@ _BINOPS = {
     ast.Pow: operator.pow,
 }
 
-_ALLOWED_KEYWORDS = {
-    "contains": {"case", "regex"},
-    "startswith": {"case"},
-    "endswith": {"case"},
-    "round": {"decimals"},
-}
-
 _CMPOPS = {
     ast.Eq: operator.eq,
     ast.NotEq: operator.ne,
@@ -310,16 +418,23 @@ _CMPOPS = {
     ast.GtE: operator.ge,
 }
 
+_ALLOWED_KEYWORDS = {
+    "contains": {"case", "regex"},
+    "startswith": {"case"},
+    "endswith": {"case"},
+    "round": {"decimals"},
+}
+
 
 class _Evaluator:
-    def __init__(self, df: pd.DataFrame) -> None:
+    def __init__(self, df: pl.DataFrame) -> None:
         self.df = df
         self.functions = _functions()
         self.functions["col"] = self._column
         self.functions["Q"] = self._column
-        self.functions["row"] = lambda: pd.Series(np.arange(1, len(self.df) + 1), index=self.df.index)
+        self.functions["row"] = lambda: pl.Series("", np.arange(1, self.df.height + 1).tolist())
 
-    def _column(self, name: str) -> pd.Series:
+    def _column(self, name: str) -> pl.Series:
         if name not in self.df.columns:
             raise FormulaError(f"Unknown column: {name!r}")
         return self.df[name]
@@ -335,7 +450,7 @@ class _Evaluator:
         method = getattr(self, f"visit_{type(node).__name__}", None)
         if method is None:
             raise FormulaError(f"Unsupported syntax: {type(node).__name__}")
-        return method(node)  # type: ignore[no-any-return]
+        return method(node)
 
     def visit_Constant(self, node: ast.Constant) -> Any:
         return node.value
@@ -352,14 +467,16 @@ class _Evaluator:
         )
 
     def visit_BinOp(self, node: ast.BinOp) -> Any:
-        op = _BINOPS.get(type(node.op))
-        if op is None:
+        operation = _BINOPS.get(type(node.op))
+        if operation is None:
             raise FormulaError("Unsupported operator.")
-        return _safe_binop(op, self.visit(node.left), self.visit(node.right))
+        return _safe_binop(operation, self.visit(node.left), self.visit(node.right))
 
     def visit_UnaryOp(self, node: ast.UnaryOp) -> Any:
         value = self.visit(node.operand)
         if isinstance(node.op, ast.USub):
+            if _is_series(value):
+                return -value.cast(pl.Float64, strict=False)
             return -value
         if isinstance(node.op, ast.UAdd):
             return value
@@ -370,11 +487,6 @@ class _Evaluator:
     def visit_BoolOp(self, node: ast.BoolOp) -> Any:
         result = self.visit(node.values[0])
         for operand in node.values[1:]:
-            if not _is_series(result):
-                if isinstance(node.op, ast.And) and not bool(result):
-                    return False
-                if isinstance(node.op, ast.Or) and bool(result):
-                    return True
             value = self.visit(operand)
             if isinstance(node.op, ast.And):
                 result = _logical_and(result, value)
@@ -390,34 +502,24 @@ class _Evaluator:
         for op_node, comparator_node in zip(node.ops, node.comparators):
             right = self.visit(comparator_node)
             if isinstance(op_node, ast.In):
-                if _is_series(left):
-                    piece = left.isin(_membership_values(right))
-                elif _is_series(right):
-                    piece = right.isin([left])
-                else:
-                    piece = left in right
+                result = _membership(left, right, negate=False)
             elif isinstance(op_node, ast.NotIn):
-                if _is_series(left):
-                    piece = ~left.isin(_membership_values(right))
-                elif _is_series(right):
-                    piece = ~right.isin([left])
-                else:
-                    piece = left not in right
+                result = _membership(left, right, negate=True)
             elif isinstance(op_node, (ast.Is, ast.IsNot)):
-                if right is None:
-                    piece = pd.isna(left)
-                elif left is None:
-                    piece = pd.isna(right)
+                if _is_series(left):
+                    piece = _missing_mask(left)
+                elif _is_series(right):
+                    piece = _missing_mask(right)
                 else:
-                    piece = (left is right)
+                    piece = _has_missing(left) if right is None else (left is right)
                 if isinstance(op_node, ast.IsNot):
                     piece = _logical_not(piece) if not _is_series(piece) else ~piece
+                result = _logical_and(result, piece)
             else:
-                op = _CMPOPS.get(type(op_node))
-                if op is None:
+                operation = _CMPOPS.get(type(op_node))
+                if operation is None:
                     raise FormulaError("Unsupported comparison.")
-                piece = op(left, right)
-            result = _logical_and(result, piece)
+                result = _logical_and(result, _compare(operation, left, right))
             left = right
         return result
 
@@ -437,14 +539,13 @@ class _Evaluator:
                 name = keyword_node.arg or "**"
                 raise FormulaError(f"Keyword argument {name!r} is not supported for {node.func.id}.")
             keywords[keyword_node.arg] = self.visit(keyword_node.value)
-        args = [self.visit(arg) for arg in node.args]
+        args = [self.visit(argument) for argument in node.args]
         try:
-            result = function(*args, **keywords)
+            return function(*args, **keywords)
         except FormulaError:
             raise
         except Exception as exc:
             raise FormulaError(f"Error calling {node.func.id}: {exc}") from exc
-        return _series_or_scalar(result, self.df.index)
 
     def visit_Attribute(self, node: ast.Attribute) -> Any:
         raise FormulaError("Attribute access is not allowed in formulas.")
@@ -452,27 +553,75 @@ class _Evaluator:
     def visit_Subscript(self, node: ast.Subscript) -> Any:
         raise FormulaError("Subscript access is not allowed in formulas.")
 
+    def visit_List(self, node: ast.List) -> Any:
+        return [self.visit(element) for element in node.elts]
 
-def evaluate_formula(df: pd.DataFrame, expression: str) -> Any:
+    def visit_Tuple(self, node: ast.Tuple) -> Any:
+        return tuple(self.visit(element) for element in node.elts)
+
+    def visit_Set(self, node: ast.Set) -> Any:
+        return {self.visit(element) for element in node.elts}
+
+    def visit_Dict(self, node: ast.Dict) -> Any:
+        return {
+            self.visit(key): self.visit(value)
+            for key, value in zip(node.keys, node.values)
+            if key is not None
+        }
+
+
+def _membership(left: Any, right: Any, *, negate: bool) -> Any:
+    values = _membership_values(right)
+    if _is_series(left):
+        items = left.to_list()
+        result = [item in values for item in items]
+        if negate:
+            result = [not item for item in result]
+        return pl.Series("", result)
+    if _is_series(right):
+        items = right.to_list()
+        result = [left in [item] for item in items]
+        if negate:
+            result = [not item for item in result]
+        return pl.Series("", result)
+    result = left in values
+    return (not result) if negate else result
+
+
+def _compare(operation: Callable[[Any, Any], Any], left: Any, right: Any) -> Any:
+    length = _length([left, right])
+    if length is None:
+        try:
+            return operation(left, right)
+        except TypeError:
+            if _has_missing(left) or _has_missing(right):
+                return False
+            raise FormulaError("Invalid comparison.")
+    la = _object_array(left, length)
+    ra = _object_array(right, length)
+    result = []
+    for a, b in zip(la, ra):
+        try:
+            result.append(bool(operation(a, b)))
+        except TypeError:
+            result.append(False)
+    return pl.Series("", result)
+
+
+def evaluate_formula(df: pl.DataFrame, expression: str) -> Any:
     if not expression or not expression.strip():
         raise FormulaError("Formula is empty.")
-    evaluator = _Evaluator(df)
-    result = evaluator.evaluate(expression)
-    result = _series_or_scalar(result, df.index)
-    if isinstance(result, np.ndarray) and result.ndim != 1:
-        raise FormulaError("Formula must produce a single column.")
-    return result
+    return _Evaluator(df).evaluate(expression)
 
 
-def formula_to_series(df: pd.DataFrame, expression: str, name: str | None = None) -> pd.Series:
+def formula_to_series(df: pl.DataFrame, expression: str, name: str | None = None) -> pl.Series:
     result = evaluate_formula(df, expression)
-    if isinstance(result, pd.Series):
+    if _is_series(result):
         series = result
     else:
-        series = pd.Series([result] * len(df), index=df.index)
+        series = pl.Series("", [result] * df.height)
     if name:
-        series = series.copy()
-        series.name = name
+        series = series.alias(name)
     return series
 
 
@@ -500,7 +649,7 @@ def rename_column_in_formula(expression: str, old: str, new: str) -> str:
 
         def visit_Call(self, node: ast.Call) -> ast.AST:
             node.args = [self.visit(argument) for argument in node.args]
-            node.keywords = [self.visit(keyword) for keyword in node.keywords]
+            node.keywords = [self.visit(keyword_) for keyword_ in node.keywords]
             if isinstance(node.func, ast.Name) and node.func.id in {"col", "Q"} and node.args:
                 argument = node.args[0]
                 if isinstance(argument, ast.Constant) and argument.value == old:
@@ -542,17 +691,18 @@ def formula_references_column(expression: str, column: str) -> bool:
     return False
 
 
-def validate_formula(df: pd.DataFrame, expression: str) -> tuple[bool, str]:
+def validate_formula(df: pl.DataFrame, expression: str) -> tuple[bool, str]:
     try:
         result = evaluate_formula(df, expression)
-        if isinstance(result, pd.Series):
-            return True, f"Valid: {len(result)} rows, {int(result.isna().sum())} missing"
+        if _is_series(result):
+            missing = int(_missing_mask(result).sum())
+            return True, f"Valid: {len(result)} rows, {missing} missing"
         return True, f"Valid: scalar value {result!r}"
     except Exception as exc:
         return False, str(exc)
 
+
 def formula_dependencies(expression: str, columns: Iterable[str]) -> set[str]:
-    """Return column names referenced by a formula."""
     names = {str(column) for column in columns}
     try:
         tree = ast.parse(expression, mode="eval")
@@ -580,7 +730,6 @@ def formula_dependencies(expression: str, columns: Iterable[str]) -> set[str]:
 
 
 def formula_evaluation_order(specs: dict[str, Any]) -> list[str]:
-    """Topological order for formula columns; cycles are omitted."""
     formula_columns = {name for name, spec in specs.items() if getattr(spec, "formula", None)}
     dependencies = {
         name: formula_dependencies(specs[name].formula, formula_columns) & formula_columns
@@ -599,7 +748,6 @@ def formula_evaluation_order(specs: dict[str, Any]) -> list[str]:
 
 
 def find_formula_cycles(specs: dict[str, Any]) -> list[list[str]]:
-    """Return strongly connected components that contain a cycle."""
     formula_columns = {name for name, spec in specs.items() if getattr(spec, "formula", None)}
     dependencies = {
         name: formula_dependencies(specs[name].formula, formula_columns) & formula_columns
