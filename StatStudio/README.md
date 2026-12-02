@@ -68,7 +68,7 @@ For a development checkout, see [Run from source](#run-from-source).
   per-column encoding with an override review, holdout/cross-validation,
   performance metrics, net feature importance grouped by original variable,
   confusion matrices, ROC and Actual vs Predicted plots, optional SHAP plots,
-  and model-specific tuning for cp, mtry, split criterion, random-forest depth,
+  and model-specific tuning for cp, max features, split criterion, random-forest depth,
   neural decay/iterations/activation/solver, XGBoost sampling/regularization,
   SVM C/gamma, Naive Bayes variance smoothing, holdouts up to 99.9% when enough
   training data remains, and unlimited tree depth

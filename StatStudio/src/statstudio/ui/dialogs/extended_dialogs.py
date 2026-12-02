@@ -288,7 +288,12 @@ class PredictiveDialog(BaseDialog):
         self.lr_spin = self.add_float("Learning rate", 0.1, 0.001, 1.0, 4)
         self.folds_spin = self.add_int("CV folds (Auto Model)", 5, 2, 20)
         self.cp_spin = self.add_float("Complexity parameter (cp)", 0.0, 0.0, 1e6, 6)
-        self.mtry_spin = self.add_int("Predictors per split (0 = all)", 0, 0, 1_000_000)
+        self.max_features_combo = self.add_combo(
+            "Max features per split",
+            ["Auto", "sqrt", "log2", "All"],
+            default="Auto",
+        )
+        self.max_features_combo.setEditable(True)
         self.decay_spin = self.add_float("Weight decay (neural)", 0.0001, 0.0, 1e6, 6)
         self.max_iter_spin = self.add_int("Max iterations (neural)", 500, 200, 100000)
         self.subsample_spin = self.add_float("Row subsample (XGBoost)", 1.0, 0.01, 1.0, 4)
@@ -340,7 +345,7 @@ class PredictiveDialog(BaseDialog):
                 "unlimited_depth_check",
                 "leaf_spin",
                 "trees_spin",
-                "mtry_spin",
+                "max_features_combo",
                 "rf_criterion_combo",
             },
             "Neural Network": {"criterion_combo", "hidden_spin", "decay_spin", "max_iter_spin", "activation_combo", "solver_combo"},
@@ -364,7 +369,7 @@ class PredictiveDialog(BaseDialog):
                 "boost_depth_spin",
                 "leaf_spin",
                 "trees_spin",
-                "mtry_spin",
+                "max_features_combo",
                 "hidden_spin",
                 "rounds_spin",
                 "lr_spin",
@@ -388,7 +393,7 @@ class PredictiveDialog(BaseDialog):
             "boost_depth_spin": self.boost_depth_spin,
             "leaf_spin": self.leaf_spin,
             "trees_spin": self.trees_spin,
-            "mtry_spin": self.mtry_spin,
+            "max_features_combo": self.max_features_combo,
             "hidden_spin": self.hidden_spin,
             "rounds_spin": self.rounds_spin,
             "lr_spin": self.lr_spin,
@@ -511,10 +516,19 @@ class PredictiveDialog(BaseDialog):
             if key in params:
                 value = params.pop(key)
                 combo.setCurrentText(labels.get(str(value).lower(), str(value).title()))
-        for key in ("mtry", "rf_mtry"):
+        for key in ("max_features", "rf_max_features", "mtry", "rf_mtry"):
             if key in params:
                 value = params.pop(key)
-                self.mtry_spin.setValue(0 if value is None else int(value))
+                if value is None:
+                    text = "All"
+                elif isinstance(value, str):
+                    text = {"auto": "Auto", "sqrt": "sqrt", "log2": "log2", "all": "All"}.get(
+                        value.strip().lower(), str(value)
+                    )
+                else:
+                    text = str(int(value))
+                self.max_features_combo.setCurrentText(text)
+                break
         if "max_depth" in params:
             value = params.pop("max_depth")
             self.unlimited_depth_check.setChecked(value is None)
@@ -592,6 +606,14 @@ class PredictiveDialog(BaseDialog):
             "Mean + Mode": "mean_mode",
             "Median + Mode": "median_mode",
         }.get(combo_value(self.imputation_combo) or "Drop rows", "drop")
+        max_features_text = (self.max_features_combo.currentText() or "Auto").strip().lower()
+        if max_features_text in {"auto", "sqrt", "log2", "all"}:
+            max_features: int | str = max_features_text
+        else:
+            try:
+                max_features = int(max_features_text)
+            except ValueError:
+                max_features = "auto"
         return {
             "df": self.df,
             "response": response,
@@ -607,7 +629,7 @@ class PredictiveDialog(BaseDialog):
             "max_depth": None if unlimited_depth else self.depth_spin.value(),
             "boost_depth": self.boost_depth_spin.value(),
             "cp": self.cp_spin.value(),
-            "mtry": self.mtry_spin.value() or None,
+            "max_features": max_features,
             "leaf": self.leaf_spin.value(),
             "trees": self.trees_spin.value(),
             "hidden": self.hidden_spin.value(),
@@ -704,7 +726,7 @@ class PredictiveDialog(BaseDialog):
                 predictors=predictors,
                 criterion=criterion,
                 trees=values["trees"],
-                mtry=values["mtry"],
+                max_features=values["max_features"],
                 min_leaf=values["leaf"],
                 max_depth=values["max_depth"],
                 split_criterion=values["rf_criterion"],
@@ -797,7 +819,7 @@ class PredictiveDialog(BaseDialog):
             max_depth=values["max_depth"],
             cp=values["cp"],
             rf_trees=values["trees"],
-            rf_mtry=values["mtry"],
+            rf_max_features=values["max_features"],
             rf_min_leaf=values["leaf"],
             rounds=values["rounds"],
             boost_depth=values["boost_depth"],

@@ -262,6 +262,27 @@ def test_model_summary_uses_display_names(frame):
     assert svm_summary.loc[svm_summary["Metric"] == "Model", "Value"].iloc[0] == "Support Vector Machine"
 
 
+def test_random_forest_max_features_defaults_and_mapping(frame):
+    binary = frame.assign(target=(frame["x"] > frame["x"].median()).astype(int))
+    default = predictive.random_forest(binary, "target", ["x", "z"], validation=20, trees=10, seed=1)
+    assert default.prediction_session.model.max_features == "sqrt"
+
+    all_features = predictive.random_forest(
+        binary, "target", ["x", "z"], validation=20, trees=10, seed=1, max_features="all"
+    )
+    assert all_features.prediction_session.model.max_features is None
+
+    fixed = predictive.random_forest(
+        binary, "target", ["x", "z"], validation=20, trees=10, seed=1, max_features=1
+    )
+    assert fixed.prediction_session.model.max_features == 1
+
+    legacy = predictive.random_forest(
+        binary, "target", ["x", "z"], validation=20, trees=10, seed=1, mtry=1
+    )
+    assert legacy.prediction_session.model.max_features == 1
+
+
 def test_svm_pipeline_scales_features_and_target(frame):
     from sklearn.compose import TransformedTargetRegressor
     from sklearn.pipeline import Pipeline

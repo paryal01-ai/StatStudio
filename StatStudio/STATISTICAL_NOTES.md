@@ -90,7 +90,9 @@ software before regulated or publication-critical use.
     (LBFGS, Adam, or SGD) are configurable, defaulting to logistic/LBFGS.
   - Random forests can bound tree depth (unlimited by default) and choose a
     split criterion (Gini/entropy for classification, squared/absolute error
-    for regression); splitting uses `mtry` predictors per node.
+    for regression); the predictors evaluated per split follow scikit-learn's
+    `max_features`: Auto uses the estimator default (sqrt for classification,
+    all for regression), with sqrt, log2, all, or a fixed count also available.
   - Naive Bayes adds a variance-smoothing term to feature variances
     (default 1e-9) for numerical stability.
   - Auto Model's XGBoost candidate tunes row/column subsampling, minimum child

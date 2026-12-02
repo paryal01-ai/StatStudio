@@ -6474,7 +6474,7 @@
         "Set Response and check the Predictors to use.",
         "Set Criterion to Auto (default), Regression, or Classification to control the task.",
         "Set Validation holdout (%) (20 default) and Random seed (42).",
-        "Adjust the model settings shown for the selected model, including tree depth, leaf size, complexity parameter (cp), predictors per split (mtry), split criterion, trees, hidden units, weight decay, maximum iterations, activation and solver, boosting rounds, learning rate, XGBoost subsampling and regularization, SVM cost C and gamma, Naive Bayes variance smoothing, or CV folds (Auto Model).",
+        "Adjust the model settings shown for the selected model, including tree depth, leaf size, complexity parameter (cp), max features per split, split criterion, trees, hidden units, weight decay, maximum iterations, activation and solver, boosting rounds, learning rate, XGBoost subsampling and regularization, SVM cost C and gamma, Naive Bayes variance smoothing, or CV folds (Auto Model).",
         "Choose Missing values: Drop rows (default), Mean, Median, Mode, or Hybrid. Mean/Median fill numeric predictors; Mode fills numeric and categorical predictors with their most frequent value; Hybrid uses the mean for numeric and the mode for categorical predictors.",
         "For binary classification, set Classification threshold (0.5 default) and optionally Balance class weights.",
         "Enable Learning curve (slower) when you want training-size diagnostics; it is off by default.",
@@ -6491,7 +6491,7 @@
       ],
       "capabilities": [
         "Decision Tree, random forest, XGBoost, SVM, neural network, naive Bayes, and AutoML-style model comparison.",
-        "Model-specific tuning for Decision Tree cp, forest mtry, neural decay and iterations, XGBoost sampling and regularization, and SVM C/gamma.",
+        "Model-specific tuning for Decision Tree cp, forest max features, neural decay and iterations, XGBoost sampling and regularization, and SVM C/gamma.",
         "Cross-validation with per-fold results, holdout handling, variable importance, and threshold-aware metrics.",
         "Classification diagnostics: confusion matrix, per-class report, binary and one-vs-rest ROC, precision-recall, calibration, lift/gain, log loss, and Brier score.",
         "Regression diagnostics: Actual vs Predicted, residuals vs fitted, normal Q-Q, residuals vs order, RMSE, MAE, R-squared, and MAPE.",
@@ -6586,8 +6586,8 @@
           "guidance": "Minimum cost-complexity improvement required to split a Decision Tree; also controls the Decision Tree candidate in Auto Model. Larger values prune more aggressively."
         },
         {
-          "field": "Predictors per split",
-          "guidance": "Maximum features considered at each split for Random Forest and the forest candidate in Auto Model. Use 0 for all predictors; large values cover wide datasets."
+          "field": "Max features per split",
+          "guidance": "Features considered at each split for Random Forest and the forest candidate in Auto Model. Auto uses the scikit-learn default (sqrt for classification, all for regression); sqrt, log2, All, or a fixed count can be set."
         },
         {
           "field": "Split criterion (Random Forest)",

@@ -1047,12 +1047,27 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
     if kind == "random_forest":
         common = dict(
             n_estimators=params.get("trees", 100),
-            max_features=params.get("mtry"),
             max_depth=params.get("max_depth"),
             min_samples_leaf=params.get("min_leaf", 1),
             random_state=params.get("seed", 42),
             n_jobs=-1,
         )
+        max_features = params.get("max_features", params.get("mtry", "auto"))
+        if max_features is None:
+            common["max_features"] = None
+        elif isinstance(max_features, str):
+            text = max_features.strip().lower()
+            if text in {"sqrt", "log2"}:
+                common["max_features"] = text
+            elif text in {"all", "none", ""}:
+                common["max_features"] = None
+            elif text != "auto":
+                try:
+                    common["max_features"] = int(text)
+                except ValueError:
+                    pass
+        else:
+            common["max_features"] = max_features
         if classification:
             common["class_weight"] = params.get("class_weight")
         split_criterion = params.get("split_criterion")
@@ -1380,6 +1395,7 @@ def random_forest(
     predictors: Sequence[str] | None = None,
     criterion: str = "auto",
     trees: int = 100,
+    max_features: int | float | str | None = "auto",
     mtry: int | None = None,
     min_leaf: int = 1,
     max_depth: int | None = None,
@@ -1392,6 +1408,8 @@ def random_forest(
     learning_curve: bool = False,
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
 ) -> AnalysisResult:
+    if mtry is not None:
+        max_features = mtry
     return _run_model(
         "random_forest",
         f"Random Forest: {response}",
@@ -1401,7 +1419,7 @@ def random_forest(
         criterion,
         validation,
         seed,
-        {"trees": trees, "mtry": mtry, "min_leaf": min_leaf, "max_depth": max_depth, "split_criterion": split_criterion},
+        {"trees": trees, "max_features": max_features, "min_leaf": min_leaf, "max_depth": max_depth, "split_criterion": split_criterion},
         {"Trees": trees},
         imputation=imputation,
         threshold=threshold,
@@ -1506,6 +1524,7 @@ def automl(
     max_depth: int | None = 6,
     cp: float = 0.0,
     rf_trees: int = 100,
+    rf_max_features: int | float | str | None = "auto",
     rf_mtry: int | None = None,
     rf_min_leaf: int = 1,
     rounds: int = 100,
@@ -1574,9 +1593,11 @@ def automl(
         negative = float(np.sum(y_train == 0))
         if positive > 0:
             xgb_params["scale_pos_weight"] = negative / positive
+    if rf_mtry is not None:
+        rf_max_features = rf_mtry
     candidates = {
         "Decision Tree": _model_wrapper("cart", classification, {"max_depth": max_depth, "cp": cp, "seed": seed, "class_weight": cart_weight}),
-        "Random Forest": _model_wrapper("random_forest", classification, {"trees": rf_trees, "mtry": rf_mtry, "min_leaf": rf_min_leaf, "seed": seed, "class_weight": forest_weight}),
+        "Random Forest": _model_wrapper("random_forest", classification, {"trees": rf_trees, "max_features": rf_max_features, "min_leaf": rf_min_leaf, "seed": seed, "class_weight": forest_weight}),
         "Neural Network": _model_wrapper("neural", classification, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver, "seed": seed}),
     }
     try:
@@ -1651,7 +1672,7 @@ def automl(
         "max_depth": max_depth,
         "cp": cp,
         "rf_trees": rf_trees,
-        "rf_mtry": rf_mtry,
+        "rf_max_features": rf_max_features,
         "rf_min_leaf": rf_min_leaf,
         "rounds": rounds,
         "boost_depth": boost_depth,

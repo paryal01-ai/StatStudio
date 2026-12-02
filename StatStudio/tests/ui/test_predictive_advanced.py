@@ -37,7 +37,7 @@ def test_predictive_dialog_exposes_advanced_controls(app, sample_table):
         for name in ("cp_spin",):
             assert _visible(dialog, name)
         for name in (
-            "mtry_spin",
+            "max_features_combo",
             "decay_spin",
             "max_iter_spin",
             "subsample_spin",
@@ -51,7 +51,7 @@ def test_predictive_dialog_exposes_advanced_controls(app, sample_table):
             assert not _visible(dialog, name)
 
         dialog.type_combo.setCurrentText("Random Forest")
-        for name in ("mtry_spin", "depth_spin", "unlimited_depth_check", "rf_criterion_combo"):
+        for name in ("max_features_combo", "depth_spin", "unlimited_depth_check", "rf_criterion_combo"):
             assert _visible(dialog, name)
 
         dialog.type_combo.setCurrentText("Neural Network")
@@ -80,7 +80,7 @@ def test_predictive_dialog_exposes_advanced_controls(app, sample_table):
         dialog.type_combo.setCurrentText("Auto Model")
         for name in (
             "cp_spin",
-            "mtry_spin",
+            "max_features_combo",
             "decay_spin",
             "max_iter_spin",
             "boost_depth_spin",
@@ -107,7 +107,7 @@ def test_predictive_dialog_restores_all_saved_parameters(app, sample_table):
                 "response": "y",
                 "predictors": ["x"],
                 "trees": 250,
-                "mtry": 2,
+                "max_features": 2,
                 "cp": 0.0123,
                 "decay": 0.05,
                 "max_iter": 750,
@@ -129,7 +129,7 @@ def test_predictive_dialog_restores_all_saved_parameters(app, sample_table):
         )
         assert dialog.type_combo.currentText() == "Random Forest"
         assert dialog.trees_spin.value() == 250
-        assert dialog.mtry_spin.value() == 2
+        assert dialog.max_features_combo.currentText() == "2"
         assert dialog.cp_spin.value() == pytest.approx(0.0123)
         assert dialog.decay_spin.value() == pytest.approx(0.05)
         assert dialog.max_iter_spin.value() == 750
@@ -150,7 +150,7 @@ def test_predictive_dialog_restores_all_saved_parameters(app, sample_table):
 
         dialog.apply_params({"trees": 300, "mtry": None})
         assert dialog.trees_spin.value() == 300
-        assert dialog.mtry_spin.value() == 0
+        assert dialog.max_features_combo.currentText() == "All"
     finally:
         dialog.deleteLater()
 
@@ -183,7 +183,7 @@ def test_predictive_dialog_passes_advanced_parameters(app, sample_table, monkeyp
                 "learning_rate": 0.05,
                 "folds": 4,
                 "cp": 0.02,
-                "mtry": 2,
+                "max_features": 2,
                 "decay": 0.01,
                 "max_iter": 600,
                 "subsample": 0.9,
@@ -213,7 +213,7 @@ def test_predictive_dialog_passes_advanced_parameters(app, sample_table, monkeyp
         PredictiveDialog._run_request(dialog._request())
         values = captured["random_forest"]
         assert values["trees"] == 120
-        assert values["mtry"] == 2
+        assert values["max_features"] == 2
         assert values["min_leaf"] == 3
         assert values["max_depth"] == 5
         assert values["split_criterion"] == "entropy"
@@ -257,7 +257,7 @@ def test_predictive_dialog_passes_advanced_parameters(app, sample_table, monkeyp
         assert values["max_depth"] == 5
         assert values["cp"] == pytest.approx(0.02)
         assert values["rf_trees"] == 120
-        assert values["rf_mtry"] == 2
+        assert values["rf_max_features"] == 2
         assert values["rf_min_leaf"] == 3
         assert values["rounds"] == 80
         assert values["boost_depth"] == 2
@@ -309,10 +309,10 @@ def test_predictive_dialog_unlimited_depth_and_wide_ranges(app, sample_table):
         assert dialog._request()["max_depth"] == dialog.depth_spin.value()
 
         dialog.validation_spin.setValue(75.0)
-        dialog.mtry_spin.setValue(2500)
+        dialog.max_features_combo.setCurrentText("2500")
         values = dialog._request()
         assert values["validation"] == pytest.approx(75.0)
-        assert values["mtry"] == 2500
+        assert values["max_features"] == 2500
     finally:
         dialog.deleteLater()
 

@@ -23,12 +23,12 @@ from statstudio.stats.results import AnalysisResult
                 "response": "y",
                 "predictors": ["x"],
                 "trees": 250,
-                "mtry": 3,
+                "max_features": 3,
                 "min_leaf": 2,
                 "max_depth": 4,
                 "split_criterion": "entropy",
             },
-            ("trees=250", "mtry=3", "min_leaf=2", "max_depth=4", "split_criterion='entropy'"),
+            ("trees=250", "max_features=3", "min_leaf=2", "max_depth=4", "split_criterion='entropy'"),
         ),
         (
             "neural",
@@ -124,7 +124,7 @@ def test_automl_result_and_replay_preserve_all_candidate_parameters():
         max_depth=None,
         cp=0.01,
         rf_trees=10,
-        rf_mtry=1,
+        rf_max_features=1,
         rf_min_leaf=4,
         rounds=10,
         boost_depth=2,
@@ -147,7 +147,7 @@ def test_automl_result_and_replay_preserve_all_candidate_parameters():
         "max_depth=None",
         "cp=0.01",
         "rf_trees=10",
-        "rf_mtry=1",
+        "rf_max_features=1",
         "rf_min_leaf=4",
         "rounds=10",
         "boost_depth=2",
@@ -164,3 +164,13 @@ def test_automl_result_and_replay_preserve_all_candidate_parameters():
         "solver='adam'",
     ):
         assert fragment in code
+
+
+def test_random_forest_replay_accepts_legacy_mtry():
+    result = AnalysisResult(
+        title="Model",
+        analysis_type="random_forest",
+        params={"response": "y", "predictors": ["x"], "mtry": 3},
+    )
+    code = scripting.analysis_code(result, "table")
+    assert "mtry=3" in code

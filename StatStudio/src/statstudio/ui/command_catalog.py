@@ -223,8 +223,8 @@ SPECS: tuple[HubCommandSpec, ...] = (
         "analyze.predictive-forest",
         ("Analyze", "Regression & Multivariate", "Predictive Modeling", "Random Forest..."),
         "Model",
-        "Fit a random forest with tree, mtry, depth, and split-criterion tuning.",
-        ("predictive", "machine learning", "random forest", "mtry", "bagging"),
+        "Fit a random forest with tree, max-features, depth, and split-criterion tuning.",
+        ("predictive", "machine learning", "random forest", "max features", "bagging"),
     ),
     HubCommandSpec(
         "analyze.predictive-neural",
