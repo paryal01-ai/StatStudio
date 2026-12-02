@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from sklearn.base import clone
 from sklearn.calibration import calibration_curve
 from sklearn.compose import TransformedTargetRegressor
@@ -34,6 +34,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC, SVR
 
+from statstudio.core import dtypes
 from statstudio.stats.encoding import (
     ColumnEncoder,
     EncodingSpec,
@@ -64,8 +65,8 @@ class PredictionSession:
 
     title: str
     response: str
-    frame: pd.DataFrame
-    encoded: np.ndarray
+    frame: pl.DataFrame
+    encoded: pl.DataFrame | np.ndarray
     model: Any
     feature_names: list[str]
     classification: bool
@@ -77,7 +78,7 @@ class PredictionSession:
     encoders: dict[str, ColumnEncoder] = field(default_factory=dict, repr=False)
     specs: list[EncodingSpec] = field(default_factory=list, repr=False)
 
-    def to_frame(self) -> pd.DataFrame:
+    def to_frame(self) -> pl.DataFrame:
         def unique_name(base: str, used: set[str]) -> str:
             if base not in used:
                 used.add(base)
@@ -89,17 +90,17 @@ class PredictionSession:
             used.add(name)
             return name
 
-        frame = self.frame.reset_index(drop=True).copy()
+        frame = self.frame.clone()
         used = set(frame.columns)
         actual_name = "Actual"
         if self.response in frame.columns and self.response != actual_name:
             actual_name = unique_name("Actual", used)
-            frame = frame.rename(columns={self.response: actual_name})
+            frame = frame.rename({self.response: actual_name})
         split_name = unique_name("Split", used)
-        split = np.full(len(frame), "Train", dtype=object)
+        split = np.full(frame.height, "Train", dtype=object)
         if len(self.test_idx):
             split[np.asarray(self.test_idx, dtype=int)] = "Test"
-        frame[split_name] = split
+        frame = frame.with_columns(pl.Series(split_name, split))
         prediction_name = unique_name("Prediction", used)
         if self.classification:
             probability = None
@@ -108,36 +109,57 @@ class PredictionSession:
                     probability = np.asarray(self.model.predict_proba(self.encoded))
                 except Exception:
                     probability = None
-            classes = np.asarray(getattr(self.model, "classes_", np.arange(probability.shape[1]) if probability is not None else []), dtype=int)
+            raw_classes = getattr(self.model, "classes_", None)
+            if raw_classes is None:
+                raw_classes = np.arange(probability.shape[1]) if probability is not None else []
+            classes = np.asarray(raw_classes, dtype=int)
             if probability is not None and probability.ndim == 2 and probability.shape[1] == 2 and len(classes) == 2:
                 predicted = np.where(probability[:, 1] >= self.threshold, int(classes[1]), int(classes[0]))
             else:
                 predicted = np.asarray(self.model.predict(self.encoded)).astype(int)
             display = self.label_map or {}
-            frame[prediction_name] = [display.get(int(value), value) for value in predicted]
+            frame = frame.with_columns(
+                pl.Series(prediction_name, [display.get(int(value), value) for value in predicted], dtype=pl.Object)
+            )
             if probability is not None and probability.ndim == 2:
+                additions = []
                 for index in range(probability.shape[1]):
                     class_id = int(classes[index]) if index < len(classes) else index
                     label = display.get(class_id, str(class_id))
-                    frame[unique_name(f"Probability: {label}", used)] = probability[:, index]
+                    additions.append(pl.Series(unique_name(f"Probability: {label}", used), probability[:, index]))
+                if additions:
+                    frame = frame.with_columns(additions)
         else:
             predicted = np.asarray(self.model.predict(self.encoded), dtype=float)
-            frame[prediction_name] = predicted
-            actual = pd.to_numeric(frame[actual_name], errors="coerce")
+            frame = frame.with_columns(pl.Series(prediction_name, predicted))
+            actual = frame[actual_name].cast(pl.Float64, strict=False).to_numpy()
             residual_name = unique_name("Residual", used)
-            frame[residual_name] = actual.to_numpy(dtype=float) - predicted
+            frame = frame.with_columns(pl.Series(residual_name, actual - predicted))
         return frame
 
 
-def _is_classification(series: pd.Series) -> bool:
-    if pd.api.types.is_bool_dtype(series):
+def _label_text(value: Any) -> str | None:
+    if value is None or dtypes.is_missing(value):
+        return None
+    if isinstance(value, (bool, np.bool_)):
+        return "True" if bool(value) else "False"
+    if isinstance(value, (int, np.integer)):
+        return str(int(value))
+    if isinstance(value, (float, np.floating)):
+        number = float(value)
+        return str(int(number)) if number.is_integer() else repr(number)
+    return str(value)
+
+
+def _is_classification(series: pl.Series) -> bool:
+    if dtypes.is_boolean(series.dtype):
         return True
-    if not pd.api.types.is_numeric_dtype(series):
+    if not dtypes.is_numeric(series.dtype):
         return True
-    unique = series.nunique(dropna=True)
+    unique = series.drop_nulls().n_unique()
     if unique == 2:
         return True
-    return unique <= 10 and not pd.api.types.is_float_dtype(series)
+    return unique <= 10 and not dtypes.is_float(series.dtype)
 
 
 def _normalize_imputation(imputation: str | None) -> str:
@@ -156,14 +178,14 @@ def _normalize_imputation(imputation: str | None) -> str:
     return value
 
 
-def _tree_default_predictor(series: pd.Series) -> bool:
-    if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+def _tree_default_predictor(series: pl.Series) -> bool:
+    if dtypes.is_numeric(series.dtype) or dtypes.is_boolean(series.dtype):
         return True
-    return int(series.nunique(dropna=True)) <= 50
+    return int(series.drop_nulls().n_unique()) <= 50
 
 
 def _prepare(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str] | None,
     criterion: str = "auto",
@@ -174,8 +196,8 @@ def _prepare(
     model_kind: str = "cart",
     raw_features: bool = False,
 ) -> tuple[
-    pd.DataFrame,
-    np.ndarray,
+    pl.DataFrame,
+    pl.DataFrame | np.ndarray,
     np.ndarray,
     bool,
     list[str],
@@ -192,46 +214,46 @@ def _prepare(
         if is_tree_kind(model_kind):
             predictors = [c for c in df.columns if c != response and _tree_default_predictor(df[c])]
         else:
-            numeric = [c for c in df.columns if c != response and pd.api.types.is_numeric_dtype(df[c])]
+            numeric = [c for c in df.columns if c != response and dtypes.is_numeric(df[c].dtype)]
             predictors = numeric
     predictors = [p for p in predictors if p != response and p in df.columns]
     if not predictors:
         raise ValueError("Choose at least one predictor.")
     imputation = _normalize_imputation(imputation)
-    frame = df[[response] + predictors].copy()
-    frame.attrs.update(df.attrs)
-    frame = frame.dropna(subset=[response])
+    frame = df.select([response] + predictors)
+    frame = frame.drop_nulls(subset=[response])
+    if dtypes.is_float(frame.schema[response]):
+        frame = frame.filter(frame[response].is_not_nan())
     if criterion == "classification":
         classification = True
     elif criterion == "regression":
         classification = False
     else:
         classification = _is_classification(frame[response])
-    y = frame[response]
     label_map: dict[int, str] | None = None
     class_labels: list[str] | None = None
     if classification:
-        classes = sorted(y.astype(str).unique().tolist())
+        text_values = [_label_text(value) for value in frame[response].to_list()]
+        classes = sorted({value for value in text_values if value is not None})
         mapping = {label: index for index, label in enumerate(classes)}
         label_map = {index: label for label, index in mapping.items()}
         class_labels = [label_map[index] for index in range(len(classes))]
-        y_array = y.astype(str).map(mapping).to_numpy(dtype=int)
+        y_array = np.asarray([mapping.get(value, -1) for value in text_values], dtype=int)
     else:
-        y_array = pd.to_numeric(y, errors="coerce").to_numpy(dtype=float)
-        mask = ~np.isnan(y_array)
-        frame = frame.loc[mask]
+        y_array = frame[response].cast(pl.Float64, strict=False).to_numpy()
+        mask = np.isfinite(y_array)
+        frame = frame.filter(pl.Series(mask))
         y_array = y_array[mask]
-        if len(frame) < 10:
+        if frame.height < 10:
             raise ValueError("At least ten complete numeric response rows are required.")
 
-    frame.attrs.update(df.attrs)
     specs = resolve_specs(frame, predictors, encodings, model_family=model_kind)
     if raw_features:
-        train_idx, test_idx = _split_indices(len(frame), y_array, validation, seed, classification)
-        X = frame[predictors].reset_index(drop=True).copy()
+        train_idx, test_idx = _split_indices(frame.height, y_array, validation, seed, classification)
+        X = frame.select(predictors)
         for spec in specs:
             if spec.role == "continuous" and spec.column in X.columns:
-                X[spec.column] = pd.to_numeric(X[spec.column], errors="coerce")
+                X = X.with_columns(pl.col(spec.column).cast(pl.Float64, strict=False))
         grouping = {spec.column: [spec.column] for spec in specs}
         feature_names = [spec.column for spec in specs]
         return (
@@ -251,30 +273,45 @@ def _prepare(
     categorical_predictors = [spec.column for spec in specs if spec.role != "continuous"]
 
     if imputation == "drop":
-        keep = frame[predictors].notna().all(axis=1).to_numpy()
-        frame = frame.loc[keep]
+        keep = (
+            frame.select(pl.all_horizontal([pl.col(p).is_not_null() for p in predictors]))
+            .to_series()
+            .to_numpy()
+        )
+        frame = frame.filter(pl.Series(keep))
         y_array = y_array[keep]
-        if len(frame) < 10:
+        if frame.height < 10:
             raise ValueError("At least ten complete rows are required.")
-        train_idx, test_idx = _split_indices(len(frame), y_array, validation, seed, classification)
+        train_idx, test_idx = _split_indices(frame.height, y_array, validation, seed, classification)
     else:
-        train_idx, test_idx = _split_indices(len(frame), y_array, validation, seed, classification)
-        stats_frame = frame.iloc[train_idx] if len(train_idx) else frame
+        train_idx, test_idx = _split_indices(frame.height, y_array, validation, seed, classification)
+        stats_frame = _take_rows(frame, train_idx) if len(train_idx) else frame
         for predictor in numeric_predictors:
+            series = stats_frame[predictor].cast(pl.Float64, strict=False)
             if imputation == "median_mode":
-                fill = stats_frame[predictor].median()
+                fill = series.median()
             else:
-                fill = stats_frame[predictor].mean()
-            if not np.isfinite(fill):
+                fill = series.mean()
+            if fill is None or not np.isfinite(fill):
                 fill = 0.0
-            frame[predictor] = frame[predictor].fillna(fill)
+            frame = frame.with_columns(pl.col(predictor).cast(pl.Float64, strict=False).fill_null(fill))
         for predictor in categorical_predictors:
-            frame[predictor] = frame[predictor].astype(object)
-            modes = stats_frame[predictor].mode(dropna=True)
-            fill = modes.iloc[0] if not modes.empty else "(missing)"
-            frame[predictor] = frame[predictor].fillna(fill)
-            frame[predictor] = frame[predictor].where(frame[predictor].notna(), "(missing)")
-        if len(frame) < 10:
+            observed = stats_frame[predictor].drop_nulls()
+            if observed.len():
+                counts = observed.value_counts(sort=True)
+                fill = counts.row(0)[0]
+            else:
+                fill = None
+            if dtypes.is_numeric(frame.schema[predictor]) or dtypes.is_boolean(frame.schema[predictor]):
+                frame = frame.with_columns(
+                    pl.col(predictor).fill_null(0 if fill is None else fill)
+                )
+            else:
+                text_fill = "(missing)" if fill is None else str(fill)
+                frame = frame.with_columns(
+                    pl.col(predictor).cast(pl.Utf8, strict=False).fill_null(text_fill)
+                )
+        if frame.height < 10:
             raise ValueError("At least ten complete rows are required.")
 
     encoders = fit_encoders(
@@ -332,23 +369,16 @@ def _split_indices(n: int, y: np.ndarray, validation: float, seed: int, classifi
     return train, test
 
 
-def _split(X: np.ndarray, y: np.ndarray, validation: float, seed: int, classification: bool):
+def _split(X, y: np.ndarray, validation: float, seed: int, classification: bool):
     train, test = _split_indices(len(X), y, validation, seed, classification)
-    return X[train], X[test], y[train], y[test]
+    return _take_rows(X, train), _take_rows(X, test), y[train], y[test]
 
 
 def _take_rows(X, indices) -> Any:
-    """Select rows from a numpy array, pandas frame, or polars frame."""
+    """Select rows from a numpy array or polars frame."""
     indices = np.asarray(indices, dtype=int)
-    if isinstance(X, pd.DataFrame):
-        return X.iloc[indices].reset_index(drop=True)
-    try:
-        import polars as pl
-
-        if isinstance(X, pl.DataFrame):
-            return X[indices.tolist()]
-    except Exception:
-        pass
+    if isinstance(X, pl.DataFrame):
+        return X.gather(indices.tolist())
     return X[indices]
 
 
@@ -419,7 +449,7 @@ def _metrics(
     return values
 
 
-def _raw_importance(model, feature_names: list[str], X: np.ndarray, y: np.ndarray) -> np.ndarray | None:
+def _raw_importance(model, feature_names: list[str], X: pl.DataFrame | np.ndarray, y: np.ndarray) -> np.ndarray | None:
     values = None
     if hasattr(model, "feature_importances_"):
         values = np.asarray(model.feature_importances_)
@@ -444,7 +474,7 @@ def _group_importance(
     feature_names: list[str],
     values: np.ndarray,
     grouping: Mapping[str, list[str]] | None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> tuple[pl.DataFrame, pl.DataFrame]:
     values = np.asarray(values, dtype=float).ravel()
     if len(values) != len(feature_names):
         size = min(len(values), len(feature_names))
@@ -461,40 +491,47 @@ def _group_importance(
         magnitude = abs(float(value))
         totals[feature] = totals.get(feature, 0.0) + magnitude
         detail_rows.append({"Variable": feature, "Encoded column": name, "Importance": magnitude})
-    grouped = pd.DataFrame(
+    grouped = pl.DataFrame(
         {"Variable": list(totals.keys()), "Importance": list(totals.values())}
-    ).sort_values("Importance", ascending=False).reset_index(drop=True)
-    detail = pd.DataFrame(detail_rows)
-    if not detail.empty:
-        detail = detail.sort_values("Importance", ascending=False).reset_index(drop=True)
+    ).sort("Importance", descending=True)
+    if detail_rows:
+        detail = pl.DataFrame(detail_rows).sort("Importance", descending=True)
+    else:
+        detail = pl.DataFrame(
+            {"Variable": [], "Encoded column": [], "Importance": []},
+            schema={"Variable": pl.Utf8, "Encoded column": pl.Utf8, "Importance": pl.Float64},
+        )
     return grouped, detail
 
 
 def _importance(
     model,
     feature_names: list[str],
-    X: np.ndarray,
+    X: pl.DataFrame | np.ndarray,
     y: np.ndarray,
     grouping: Mapping[str, list[str]] | None = None,
-) -> pd.DataFrame:
+) -> pl.DataFrame:
     values = _raw_importance(model, feature_names, X, y)
     if values is None:
-        return pd.DataFrame()
+        return pl.DataFrame()
     grouped, _ = _group_importance(feature_names, values, grouping)
     return grouped
 
 
 def _shap_matrix(
-    model, X: np.ndarray, classification: bool, n_classes: int
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, object] | None:
+    model, X: pl.DataFrame | np.ndarray, classification: bool, n_classes: int
+) -> tuple[np.ndarray, Any, np.ndarray, object] | None:
     try:
         import shap
     except Exception:
         return None
-    if X.size == 0 or len(X) == 0:
+    if isinstance(X, pl.DataFrame):
+        if X.height == 0:
+            return None
+    elif X.size == 0 or len(X) == 0:
         return None
-    if getattr(model, "is_ydf", False) and isinstance(X, pd.DataFrame):
-        if any(not pd.api.types.is_numeric_dtype(X[column]) for column in X.columns):
+    if getattr(model, "is_ydf", False) and isinstance(X, pl.DataFrame):
+        if any(not dtypes.is_numeric(X[column].dtype) for column in X.columns):
             return None
     is_tree = not getattr(model, "is_ydf", False) and (
         hasattr(model, "tree_")
@@ -608,7 +645,7 @@ def _original_shap_value(value: Any) -> Any:
     if value is None:
         return "(missing)"
     try:
-        if pd.isna(value):
+        if dtypes.is_missing(value):
             return "(missing)"
     except (TypeError, ValueError):
         pass
@@ -636,12 +673,12 @@ def _shap_level_label(name: str, original: str) -> str:
 def _add_shap(
     result: AnalysisResult,
     model,
-    X: np.ndarray,
+    X: pl.DataFrame | np.ndarray,
     feature_names: list[str],
     grouping: Mapping[str, list[str]] | None,
     classification: bool,
     label_map: dict[int, str] | None,
-    original_frame: pd.DataFrame | None = None,
+    original_frame: pl.DataFrame | None = None,
 ) -> None:
     n_classes = len(label_map or {}) if classification else 1
     computed = _shap_matrix(model, X, classification, n_classes)
@@ -667,9 +704,9 @@ def _add_shap(
             summary_rows.append({"Feature": feature, "Level": name, "SHAP": float(value)})
     if not totals:
         return
-    importance = pd.DataFrame(
+    importance = pl.DataFrame(
         {"Feature": list(totals.keys()), "Mean |SHAP|": list(totals.values())}
-    ).sort_values("Mean |SHAP|", ascending=False).reset_index(drop=True)
+    ).sort("Mean |SHAP|", descending=True)
     result.add_plot(
         "shap_importance",
         {"feature": "Feature", "importance": "Mean |SHAP|"},
@@ -678,7 +715,7 @@ def _add_shap(
         collapsed=True,
         include_in_report=False,
     )
-    summary = pd.DataFrame(summary_rows)
+    summary = pl.DataFrame(summary_rows)
     result.add_plot(
         "shap_summary",
         {"feature": "Feature", "level": "Level", "value": "SHAP"},
@@ -687,7 +724,7 @@ def _add_shap(
         collapsed=True,
         include_in_report=False,
     )
-    sample_matrix = sample.to_numpy() if isinstance(sample, pd.DataFrame) else sample
+    sample_matrix = sample.to_numpy() if isinstance(sample, pl.DataFrame) else sample
     index, prediction = _shap_prediction(model, sample, classification)
     base = _shap_base_for_sample(base_values, index, len(sample), classification, n_classes)
     shap_row = np.asarray(array[index, :width], dtype=float)
@@ -698,8 +735,8 @@ def _add_shap(
     frame_row = None
     if original_frame is not None and 0 <= index < len(sample_idx):
         row_position = int(sample_idx[index])
-        if 0 <= row_position < len(original_frame):
-            frame_row = original_frame.iloc[row_position]
+        if 0 <= row_position < original_frame.height:
+            frame_row = original_frame.row(row_position, named=True)
     feature_labels: list[str] = []
     feature_values: list[Any] = []
     for position, name in enumerate(names):
@@ -709,12 +746,13 @@ def _add_shap(
             feature_values.append(_original_shap_value(frame_row[original]))
         else:
             feature_values.append(float(sample_matrix[index, position]))
-    waterfall = pd.DataFrame(
+    waterfall = pl.DataFrame(
         {
             "Feature": feature_labels,
             "SHAP": shap_row,
             "Value": feature_values,
-        }
+        },
+        schema_overrides={"Value": pl.Object},
     )
     result.add_plot(
         "shap_waterfall",
@@ -730,8 +768,8 @@ def _add_cv_outputs(result: AnalysisResult, scores: np.ndarray) -> None:
     scores = np.asarray(scores, dtype=float)
     if not len(scores):
         return
-    frame = pd.DataFrame({"Fold": [f"Fold {index + 1}" for index in range(len(scores))], "Score": scores})
-    result.add_table("Cross-Validation Folds", frame.copy())
+    frame = pl.DataFrame({"Fold": [f"Fold {index + 1}" for index in range(len(scores))], "Score": scores})
+    result.add_table("Cross-Validation Folds", frame)
     result.add_plot("cv_scores", {"x": "Fold", "y": "Score"}, title="Cross-Validation Scores", data=frame)
 
 
@@ -768,7 +806,7 @@ def _manual_learning_curve(model, X_train, y_train, splitter, classification: bo
 def _add_learning_curve(
     result: AnalysisResult,
     model,
-    X_train: np.ndarray,
+    X_train: pl.DataFrame | np.ndarray,
     y_train: np.ndarray,
     splitter,
     scoring: str,
@@ -804,7 +842,7 @@ def _add_learning_curve(
     mask = np.isfinite(train_scores.mean(axis=1)) & np.isfinite(validation_scores.mean(axis=1))
     if not np.any(mask):
         return
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "Training Size": np.asarray(sizes)[mask],
             "Train": train_scores.mean(axis=1)[mask],
@@ -824,32 +862,36 @@ def _add_learning_curve(
 def _add_partial_dependence(
     result: AnalysisResult,
     model,
-    frame: pd.DataFrame,
-    X: np.ndarray,
+    frame: pl.DataFrame,
+    X: pl.DataFrame | np.ndarray,
     feature_names: list[str],
-    importance: pd.DataFrame,
+    importance: pl.DataFrame,
     predictors: Sequence[str],
     classification: bool,
     labels: int,
 ) -> None:
     if classification and labels != 2:
         return
-    numeric = [p for p in predictors if p in frame.columns and pd.api.types.is_numeric_dtype(frame[p])]
+    numeric = [p for p in predictors if p in frame.columns and dtypes.is_numeric(frame[p].dtype)]
     if not numeric:
         return
-    ranking = list(importance["Variable"]) if not importance.empty and "Variable" in importance.columns else []
+    ranking = (
+        importance["Variable"].to_list()
+        if importance.height and "Variable" in importance.columns
+        else []
+    )
     ordered = [name for name in ranking if name in numeric]
     ordered += [name for name in numeric if name not in ordered]
-    if isinstance(X, pd.DataFrame):
-        if len(X) > 2000:
-            sample_frame = X.iloc[np.linspace(0, len(X) - 1, 2000).astype(int)].reset_index(drop=True)
+    if isinstance(X, pl.DataFrame):
+        if X.height > 2000:
+            sample_frame = _take_rows(X, np.linspace(0, X.height - 1, 2000).astype(int))
         else:
             sample_frame = X
         added = 0
         for predictor in ordered:
             if added >= 2:
                 break
-            column = pd.to_numeric(sample_frame[predictor], errors="coerce").to_numpy(dtype=float)
+            column = sample_frame[predictor].cast(pl.Float64, strict=False).to_numpy()
             if not np.isfinite(column).any():
                 continue
             low = float(np.nanpercentile(column, 5))
@@ -860,8 +902,7 @@ def _add_partial_dependence(
             averages = []
             try:
                 for value in grid:
-                    probe = sample_frame.copy()
-                    probe[predictor] = value
+                    probe = sample_frame.with_columns(pl.lit(value).alias(predictor))
                     if classification:
                         probability = np.asarray(model.predict_proba(probe))
                         if probability.ndim != 2 or probability.shape[1] != 2:
@@ -878,7 +919,7 @@ def _add_partial_dependence(
                 "partial_dependence",
                 {"feature": predictor},
                 title=f"Partial Dependence: {predictor}",
-                data=pd.DataFrame({"Value": grid, "Average": np.asarray(averages, dtype=float)}),
+                data=pl.DataFrame({"Value": grid, "Average": np.asarray(averages, dtype=float)}),
             )
             added += 1
         return
@@ -923,7 +964,7 @@ def _add_partial_dependence(
             "partial_dependence",
             {"feature": predictor},
             title=f"Partial Dependence: {predictor}",
-            data=pd.DataFrame({"Value": grid, "Average": np.asarray(averages, dtype=float)}),
+            data=pl.DataFrame({"Value": grid, "Average": np.asarray(averages, dtype=float)}),
         )
         added += 1
 
@@ -1000,7 +1041,7 @@ def _add_tree_plot(
                 record(right, depth + 1, node)
 
     record(root, 0, None)
-    data = pd.DataFrame(rows)
+    data = pl.DataFrame(rows)
     title = f"Decision Tree (top {max_depth} levels)" if truncated[0] else "Decision Tree"
     result.add_plot("tree", {"max_depth": max_depth, "truncated": truncated[0]}, title=title, data=data)
 
@@ -1018,12 +1059,17 @@ def _add_common_outputs(
         labels = sorted(set(np.asarray(y_true).tolist()) | set(np.asarray(y_pred).tolist()))
         matrix = confusion_matrix(y_true, y_pred, labels=labels)
         display = label_map or {int(v): str(v) for v in labels}
-        confusion = pd.DataFrame(matrix, index=[display.get(int(v), v) for v in labels], columns=[display.get(int(v), v) for v in labels])
-        confusion = confusion.reset_index().rename(columns={"index": "Actual"})
-        result.add_table("Confusion Matrix", confusion)
+        column_labels = [str(display.get(int(v), v)) for v in labels]
+        confusion_rows = []
+        for row_index, row_label in enumerate(column_labels):
+            row_data: dict[str, Any] = {"Actual": row_label}
+            for column_index, column_label in enumerate(column_labels):
+                row_data[column_label] = int(matrix[row_index, column_index])
+            confusion_rows.append(row_data)
+        result.add_table("Confusion Matrix", pl.DataFrame(confusion_rows))
         result.add_plot(
             "confusion",
-            {"labels": [display.get(int(v), v) for v in labels], "matrix": matrix.tolist()},
+            {"labels": column_labels, "matrix": matrix.tolist()},
             title="Confusion Matrix",
         )
         try:
@@ -1059,7 +1105,7 @@ def _add_common_outputs(
                         "Support": entry.get("support", np.nan),
                     }
                 )
-            result.add_table("Classification Report", pd.DataFrame(rows))
+            result.add_table("Classification Report", pl.DataFrame(rows))
         except Exception:
             pass
         if probability_matrix is not None and len(display) > 2:
@@ -1080,16 +1126,21 @@ def _add_common_outputs(
                 rows.append({"Class": label, "AUC": auc})
                 curves.append({"label": label, "fpr": fpr.tolist(), "tpr": tpr.tolist(), "auc": auc})
             if len(curves) >= 2:
-                result.add_table("One-vs-Rest AUC", pd.DataFrame(rows))
+                result.add_table("One-vs-Rest AUC", pl.DataFrame(rows))
                 result.add_plot(
                     "roc_ovr",
                     {"curves": curves},
                     title="Multiclass ROC (One-vs-Rest)",
                 )
     else:
-        plot_frame = pd.DataFrame({"Actual": y_true, "Predicted": y_pred})
-        plot_frame["Residual"] = plot_frame["Actual"] - plot_frame["Predicted"]
-        plot_frame["Observation"] = np.arange(1, len(plot_frame) + 1)
+        plot_frame = pl.DataFrame(
+            {
+                "Actual": y_true,
+                "Predicted": y_pred,
+                "Residual": np.asarray(y_true) - np.asarray(y_pred),
+                "Observation": np.arange(1, len(y_true) + 1),
+            }
+        )
         result.add_plot("actual_predicted", {"actual": "Actual", "predicted": "Predicted", "identity": True}, title="Actual vs Predicted", data=plot_frame)
         result.add_plot(
             "residual_fitted",
@@ -1121,7 +1172,7 @@ def _add_common_outputs(
                 "Precision": tp / max(1, tp + fp),
                 "Predicted Positive": int(tp + fp),
             })
-        result.add_table("Threshold / Cost Table", pd.DataFrame(threshold_rows))
+        result.add_table("Threshold / Cost Table", pl.DataFrame(threshold_rows))
         try:
             fpr, tpr, _ = roc_curve(y_true, probability)
             result.add_plot(
@@ -1163,12 +1214,13 @@ def _add_common_outputs(
         cumulative_gain = np.cumsum(actual_sorted == 1) / positives
         population = np.arange(1, len(actual_sorted) + 1) / len(actual_sorted)
         lift = cumulative_gain / population
-        gain_table = pd.DataFrame({"Population Fraction": population, "Cumulative Gain": cumulative_gain, "Lift": lift})
-        result.add_table("Lift / Gain", gain_table.iloc[:: max(1, len(gain_table) // 20)].reset_index(drop=True))
+        gain_table = pl.DataFrame({"Population Fraction": population, "Cumulative Gain": cumulative_gain, "Lift": lift})
+        step = max(1, gain_table.height // 20)
+        result.add_table("Lift / Gain", _take_rows(gain_table, np.arange(0, gain_table.height, step)))
         result.add_plot("line", {"x": "Population Fraction", "y": "Cumulative Gain", "y2": "Lift"}, title="Cumulative Gain / Lift", data=gain_table)
 
 
-def _outcome_table(name: str, train_metrics: dict[str, float], test_metrics: dict[str, float], extra: dict[str, Any] | None = None) -> pd.DataFrame:
+def _outcome_table(name: str, train_metrics: dict[str, float], test_metrics: dict[str, float], extra: dict[str, Any] | None = None) -> pl.DataFrame:
     rows = [("Model", name), ("Training N", extra.get("train_n") if extra else None), ("Test N", extra.get("test_n") if extra else None)]
     for key, value in train_metrics.items():
         rows.append((f"Train {key}", value))
@@ -1178,7 +1230,10 @@ def _outcome_table(name: str, train_metrics: dict[str, float], test_metrics: dic
         for key, value in extra.items():
             if key not in {"train_n", "test_n"}:
                 rows.append((key, value))
-    return pd.DataFrame(rows, columns=["Metric", "Value"])
+    return pl.DataFrame(
+        {"Metric": [row[0] for row in rows], "Value": [row[1] for row in rows]},
+        schema_overrides={"Value": pl.Object},
+    )
 
 
 def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
@@ -1236,7 +1291,7 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
 def _run_model(
     kind: str,
     title: str,
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str] | None,
     criterion: str,
@@ -1303,7 +1358,7 @@ def _run_model(
     if len(X_test):
         test_pred = _predict_with_threshold(model, X_test, test_matrix, classification, threshold)
         test_metrics = _metrics(y_test, test_pred, classification, test_probability, test_matrix)
-    evaluation_X, evaluation_y, evaluation_frame = (X_test, y_test, frame.iloc[test_idx].reset_index(drop=True)) if len(X_test) else (X_train, y_train, frame.iloc[train_idx].reset_index(drop=True))
+    evaluation_X, evaluation_y, evaluation_frame = (X_test, y_test, _take_rows(frame, test_idx)) if len(X_test) else (X_train, y_train, _take_rows(frame, train_idx))
     evaluation_matrix = test_matrix if len(X_test) else train_matrix
     y_pred = _predict_with_threshold(model, evaluation_X, evaluation_matrix, classification, threshold)
     probability = test_probability if len(X_test) else train_probability
@@ -1336,7 +1391,7 @@ def _run_model(
         result.notes = f"{result.notes} {target_note}".strip() if result.notes else target_note
     result.add_table("Model Summary", _outcome_table(MODEL_DISPLAY_NAMES.get(kind, kind.replace("_", " ").title()), train_metrics, test_metrics, {**(extra or {}), "train_n": len(X_train), "test_n": len(X_test), "Evaluation": "Test holdout" if len(X_test) else "Training", "Predictors": len(specs), "Encoded columns": len(feature_names)}))
     raw_values = _raw_importance(model, feature_names, evaluation_X, evaluation_y)
-    importance = pd.DataFrame()
+    importance = pl.DataFrame()
     if raw_values is not None:
         grouped, detail = _group_importance(feature_names, raw_values, grouping)
         importance = grouped
@@ -1350,7 +1405,7 @@ def _run_model(
     try:
         folds = max(2, min(5, len(X_train)))
         if classification:
-            folds = max(2, min(folds, int(pd.Series(y_train).value_counts().min())))
+            folds = max(2, min(folds, int(np.unique(y_train, return_counts=True)[1].min())))
             splitter = StratifiedKFold(n_splits=folds, shuffle=True, random_state=seed)
             scoring = "accuracy"
         else:
@@ -1359,7 +1414,7 @@ def _run_model(
         scores = _cv_scores(model, X_train, y_train, splitter, scoring, classification)
         display_scores = np.asarray(scores, dtype=float) if classification else -np.asarray(scores, dtype=float)
         metric_label = "Accuracy" if classification else "RMSE"
-        result.add_table("Cross-Validation", pd.DataFrame([{"Folds": folds, "Metric": metric_label, "Score": float(np.mean(display_scores)), "Std Dev": float(np.std(display_scores))}]))
+        result.add_table("Cross-Validation", pl.DataFrame([{"Folds": folds, "Metric": metric_label, "Score": float(np.mean(display_scores)), "Std Dev": float(np.std(display_scores))}]))
         _add_cv_outputs(result, display_scores)
     except Exception:
         splitter = None
@@ -1383,7 +1438,7 @@ def _run_model(
     result.prediction_session = PredictionSession(
         title=title,
         response=response,
-        frame=frame.reset_index(drop=True),
+        frame=frame,
         encoded=X,
         model=model,
         feature_names=feature_names,
@@ -1448,7 +1503,7 @@ def _predict_with_threshold(
 
 
 def cart(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str] | None = None,
     criterion: str = "auto",
@@ -1482,7 +1537,7 @@ def cart(
 
 
 def random_forest(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str] | None = None,
     criterion: str = "auto",
@@ -1522,7 +1577,7 @@ def random_forest(
 
 
 def neural_network(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str] | None = None,
     criterion: str = "auto",
@@ -1557,7 +1612,7 @@ def neural_network(
 
 
 def xgboost_model(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str] | None = None,
     criterion: str = "auto",
@@ -1606,7 +1661,7 @@ def xgboost_model(
 
 
 def automl(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str] | None = None,
     criterion: str = "auto",
@@ -1665,7 +1720,7 @@ def automl(
         encodings=encodings,
         model_kind="automl",
     )
-    X_train, X_test, y_train, y_test = X[train_idx], X[test_idx], y[train_idx], y[test_idx]
+    X_train, X_test, y_train, y_test = _take_rows(X, train_idx), _take_rows(X, test_idx), y[train_idx], y[test_idx]
     balanced = class_weight == "balanced"
     cart_weight = "balanced" if balanced else None
     forest_weight = "balanced" if balanced else None
@@ -1702,7 +1757,7 @@ def automl(
     if folds < 2:
         raise ValueError("Auto Model requires at least two training observations for cross-validation.")
     if classification:
-        min_class = int(pd.Series(y_train).value_counts().min())
+        min_class = int(np.unique(y_train, return_counts=True)[1].min())
         if min_class < 2:
             raise ValueError(
                 "Auto Model classification requires at least two training observations per class; "
@@ -1736,8 +1791,8 @@ def automl(
             "Auto Model could not evaluate any candidate model; reduce the holdout or CV folds, "
             "or provide more training data."
         )
-    comparison = pd.DataFrame(rows).sort_values(f"CV {metric_label}", ascending=not classification).reset_index(drop=True)
-    comparison["Rank"] = np.arange(1, len(comparison) + 1)
+    comparison = pl.DataFrame(rows).sort(f"CV {metric_label}", descending=classification)
+    comparison = comparison.with_columns(pl.Series("Rank", np.arange(1, comparison.height + 1)))
     best_model = candidates[best_name]
     best_model.fit(X_train, y_train)
     train_matrix = _probability_matrix(best_model, X_train, classification)
@@ -1750,7 +1805,7 @@ def automl(
     if len(X_test):
         test_pred = _predict_with_threshold(best_model, X_test, test_matrix, classification, threshold)
         test_metrics = _metrics(y_test, test_pred, classification, test_probability, test_matrix)
-    evaluation_X, evaluation_y, evaluation_frame = (X_test, y_test, frame.iloc[test_idx].reset_index(drop=True)) if len(X_test) else (X_train, y_train, frame.iloc[train_idx].reset_index(drop=True))
+    evaluation_X, evaluation_y, evaluation_frame = (X_test, y_test, _take_rows(frame, test_idx)) if len(X_test) else (X_train, y_train, _take_rows(frame, train_idx))
     evaluation_matrix = test_matrix if len(X_test) else train_matrix
     y_pred = _predict_with_threshold(best_model, evaluation_X, evaluation_matrix, classification, threshold)
     probability = test_probability if len(X_test) else train_probability
@@ -1804,26 +1859,27 @@ def automl(
         )
         result.notes = f"{result.notes} {target_note}".strip() if result.notes else target_note
     result.add_table("Model Comparison", comparison)
+    best_rows = [
+        ("Selected model", best_name),
+        ("CV metric", metric_label),
+        ("CV score", best_score),
+        ("Training N", len(X_train)),
+        ("Test N", len(X_test)),
+        ("CV folds", folds),
+        *train_metrics.items(),
+        *{f"Test {key}": value for key, value in test_metrics.items()}.items(),
+    ]
     result.add_table(
         "Best Model",
-        pd.DataFrame(
-            [
-                ("Selected model", best_name),
-                ("CV metric", metric_label),
-                ("CV score", best_score),
-                ("Training N", len(X_train)),
-                ("Test N", len(X_test)),
-                ("CV folds", folds),
-                *train_metrics.items(),
-                *{f"Test {key}": value for key, value in test_metrics.items()}.items(),
-            ],
-            columns=["Metric", "Value"],
+        pl.DataFrame(
+            {"Metric": [row[0] for row in best_rows], "Value": [row[1] for row in best_rows]},
+            schema_overrides={"Value": pl.Object},
         ),
     )
     if best_name in fold_scores:
         _add_cv_outputs(result, fold_scores[best_name])
     raw_values = _raw_importance(best_model, feature_names, evaluation_X, evaluation_y)
-    importance = pd.DataFrame()
+    importance = pl.DataFrame()
     if raw_values is not None:
         grouped, detail = _group_importance(feature_names, raw_values, grouping)
         importance = grouped
@@ -1851,7 +1907,7 @@ def automl(
     result.prediction_session = PredictionSession(
         title=f"Auto Model: {response}",
         response=response,
-        frame=frame.reset_index(drop=True),
+        frame=frame,
         encoded=X,
         model=best_model,
         feature_names=feature_names,
@@ -1870,7 +1926,7 @@ def automl(
 
 
 def svm_model(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str] | None = None,
     criterion: str = "auto",
@@ -1904,7 +1960,7 @@ def svm_model(
 
 
 def naive_bayes(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str] | None = None,
     criterion: str = "classification",

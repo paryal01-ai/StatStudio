@@ -6,12 +6,21 @@ from itertools import combinations
 from typing import Any, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from scipy import stats
 
 from statstudio.stats.results import AnalysisResult
+
+
+def _metric_frame(rows: Sequence[dict[str, Any]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "Metric": [str(row["Metric"]) for row in rows],
+            "Value": pl.Series([row["Value"] for row in rows], dtype=pl.Object),
+        }
+    )
 
 
 @dataclass
@@ -23,7 +32,7 @@ class _Component:
 
 
 def variance_components(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     factors: Sequence[str],
     *,
@@ -60,15 +69,18 @@ def variance_components(
     if not 0 < alpha < 1:
         raise ValueError("alpha must be between 0 and 1.")
 
-    frame = df[[response, *factor_names]].copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    frame = frame.dropna()
-    if len(frame) < 4:
+    work = df.select(
+        [
+            pl.col(response).cast(pl.Float64, strict=False).alias("__y__"),
+            *[
+                pl.col(name).cast(pl.Utf8).alias(f"__f{index}__")
+                for index, name in enumerate(factor_names)
+            ],
+        ]
+    ).drop_nulls()
+    if work.height < 4:
         raise ValueError("At least four complete observations are required.")
-    work = pd.DataFrame({"__y__": frame[response].to_numpy(dtype=float)})
-    for index, name in enumerate(factor_names):
-        work[f"__f{index}__"] = frame[name].astype(str).to_numpy()
-    level_counts = [int(work[f"__f{index}__"].nunique()) for index in range(len(factor_names))]
+    level_counts = [int(work[f"__f{index}__"].n_unique()) for index in range(len(factor_names))]
     if any(count < 2 for count in level_counts):
         raise ValueError("Each random factor must contain at least two levels.")
 
@@ -81,9 +93,9 @@ def variance_components(
 
     anova_frame = _anova_table(info)
     component_frame, total = _component_table(info, alpha)
-    non_total = component_frame.iloc[:-1]
-    if not non_total.empty:
-        largest_row = non_total.loc[non_total["Variance"].idxmax()]
+    non_total = component_frame.filter(pl.col("Component") != "Total")
+    if not non_total.is_empty():
+        largest_row = non_total.row(int(non_total["Variance"].arg_max()), named=True)
         largest_label = str(largest_row["Component"])
         largest_pct = float(largest_row["Contribution %"])
     else:
@@ -97,7 +109,7 @@ def variance_components(
     else:
         summary = f"Total variance = {total:.6g}."
     confidence = (1 - alpha) * 100
-    design_summary = pd.DataFrame(
+    design_summary = _metric_frame(
         [
             {"Metric": "Response", "Value": response},
             {"Metric": "Random factors", "Value": ", ".join(factor_names)},
@@ -138,7 +150,7 @@ def variance_components(
             "Negative variance estimates are zero-truncated in Variance and Contribution %; Raw Estimate shows the untruncated ANOVA value."
         ),
     )
-    plot_data = component_frame.iloc[:-1].copy()
+    plot_data = component_frame.filter(pl.col("Component") != "Total")
     result.add_plot(
         "components_of_variation",
         {"category": "Component", "value": "Contribution %"},
@@ -155,16 +167,16 @@ def variance_components(
     return result
 
 
-def _crossed_layout(work: pd.DataFrame, count: int) -> dict[str, Any]:
+def _crossed_layout(work: pl.DataFrame, count: int) -> dict[str, Any]:
     columns = [f"__f{index}__" for index in range(count)]
-    cells = work.groupby(columns, observed=True).size()
-    expected_cells = int(np.prod([work[column].nunique() for column in columns]))
-    if len(cells) != expected_cells:
+    cells = work.group_by(columns).len()
+    expected_cells = int(np.prod([work[column].n_unique() for column in columns]))
+    if cells.height != expected_cells:
         raise ValueError(
             "The crossed design is unbalanced: some factor combinations are missing. "
             "Supply a complete factorial layout or use a mixed model for unbalanced data."
         )
-    values = set(int(value) for value in cells.to_numpy())
+    values = set(int(value) for value in cells["len"].to_list())
     if len(values) != 1:
         raise ValueError(
             "The crossed design is unbalanced: factor combinations have different replicate counts. "
@@ -173,17 +185,24 @@ def _crossed_layout(work: pd.DataFrame, count: int) -> dict[str, Any]:
     replicates = values.pop()
     if replicates < 2:
         raise ValueError("At least two replicates per factor combination are required.")
-    return {"cells": len(cells), "replicates": replicates}
+    return {"cells": cells.height, "replicates": replicates}
 
 
-def _nested_layout(work: pd.DataFrame, count: int) -> dict[str, Any]:
-    if work.groupby("__f1__", observed=True)["__f0__"].nunique().max() > 1:
+def _nested_layout(work: pl.DataFrame, count: int) -> dict[str, Any]:
+    per_child = work.group_by("__f1__").agg(pl.col("__f0__").n_unique().alias("__n__"))["__n__"]
+    if per_child.max() > 1:
         raise ValueError("Nested design requires each second-level factor to belong to exactly one first-level factor.")
-    if count >= 3 and work.groupby("__f2__", observed=True)[["__f0__", "__f1__"]].nunique().max().max() > 1:
-        raise ValueError("Nested design requires each third-level factor to belong to exactly one second-level factor.")
+    per_parent = work.group_by("__f0__").agg(pl.col("__f1__").n_unique().alias("__n__"))["__n__"]
+    if count >= 3:
+        per_grandparent = work.group_by("__f2__").agg(
+            pl.col("__f0__").n_unique().alias("__a__"),
+            pl.col("__f1__").n_unique().alias("__b__"),
+        )
+        if max(per_grandparent["__a__"].max(), per_grandparent["__b__"].max()) > 1:
+            raise ValueError("Nested design requires each third-level factor to belong to exactly one second-level factor.")
     inner = ["__f0__", "__f1__"] if count == 2 else ["__f0__", "__f1__", "__f2__"]
-    cells = work.groupby(inner, observed=True).size()
-    values = set(int(value) for value in cells.to_numpy())
+    cells = work.group_by(inner).len()
+    values = set(int(value) for value in cells["len"].to_list())
     if len(values) != 1:
         raise ValueError(
             "The nested design is unbalanced: nested units have different replicate counts. "
@@ -192,22 +211,21 @@ def _nested_layout(work: pd.DataFrame, count: int) -> dict[str, Any]:
     replicates = values.pop()
     if replicates < 2:
         raise ValueError("At least two replicates per nested unit are required.")
-    per_parent = work.groupby("__f0__", observed=True)["__f1__"].nunique()
-    if per_parent.nunique() != 1:
+    if per_parent.n_unique() != 1:
         raise ValueError("Nested design requires the same number of second-level factor levels within each first-level factor.")
-    levels = [int(work["__f0__"].nunique()), int(per_parent.iloc[0])]
+    levels = [int(work["__f0__"].n_unique()), int(per_parent.to_list()[0])]
     if count >= 3:
-        per_mid = work.groupby(["__f0__", "__f1__"], observed=True)["__f2__"].nunique()
-        if per_mid.nunique() != 1:
+        per_mid = work.group_by(["__f0__", "__f1__"]).agg(pl.col("__f2__").n_unique().alias("__n__"))["__n__"]
+        if per_mid.n_unique() != 1:
             raise ValueError("Nested design requires the same number of third-level factor levels within each second-level factor.")
-        levels.append(int(per_mid.iloc[0]))
+        levels.append(int(per_mid.to_list()[0]))
     if any(level < 2 for level in levels):
         raise ValueError("Each nesting level must contain at least two factor levels.")
-    return {"cells": len(cells), "replicates": replicates, "levels": levels}
+    return {"cells": cells.height, "replicates": replicates, "levels": levels}
 
 
 def _crossed_model(
-    work: pd.DataFrame,
+    work: pl.DataFrame,
     factor_names: Sequence[str],
     level_counts: Sequence[int],
     interaction: bool,
@@ -226,15 +244,16 @@ def _crossed_model(
                 display = " × ".join(factor_names[index] for index in combo)
                 terms.append((formula_term, canonical, display))
     formula = "__y__ ~ " + " + ".join(term for term, _, _ in terms)
-    model = smf.ols(formula, data=work).fit()
+    model = smf.ols(formula, data=work.to_pandas()).fit()
     anova = sm.stats.anova_lm(model, typ=2)
+    anova = pl.from_pandas(anova.reset_index().rename(columns={"index": "Source"}))
     mapping = {term: canonical for term, canonical, _ in terms}
     display = {canonical: label for _, canonical, label in terms}
     display["Error"] = "Error"
     ms: dict[str, float] = {}
     dfs: dict[str, int] = {}
-    for source, row in anova.iterrows():
-        canonical = mapping.get(str(source), "Error")
+    for row in anova.to_dicts():
+        canonical = mapping.get(str(row["Source"]), "Error")
         degrees = float(row["df"])
         dfs[canonical] = int(round(degrees))
         ms[canonical] = float(row["sum_sq"]) / degrees if degrees else np.nan
@@ -255,7 +274,7 @@ def _crossed_model(
         "replicates": replicates,
         "levels": list(level_counts),
         "cells": int(layout["cells"]),
-        "observations": int(len(work)),
+        "observations": int(work.height),
     }
 
 
@@ -409,22 +428,28 @@ def _crossed_components(
     return components
 
 
-def _nested_model(work: pd.DataFrame, factor_names: Sequence[str]) -> dict[str, Any]:
+def _nested_model(work: pl.DataFrame, factor_names: Sequence[str]) -> dict[str, Any]:
     if len(factor_names) < 2:
         raise ValueError("Nested designs require at least two random factors.")
     layout = _nested_layout(work, len(factor_names))
     count = len(factor_names)
-    work = work.copy()
     levels = list(layout["levels"])
     a, b, c = (levels + [1, 1, 1])[:3]
     replicates = int(layout["replicates"])
     grand = float(work["__y__"].mean())
-    means_a = work.groupby("__f0__", observed=True)["__y__"].transform("mean")
-    means_ab = work.groupby(["__f0__", "__f1__"], observed=True)["__y__"].transform("mean")
+    work = work.with_columns(
+        pl.col("__y__").mean().over("__f0__").alias("__mean_a__"),
+        pl.col("__y__").mean().over(["__f0__", "__f1__"]).alias("__mean_ab__"),
+    )
+    means_a = work["__mean_a__"]
+    means_ab = work["__mean_ab__"]
     ss_a = float(((means_a - grand) ** 2).sum())
     ss_b = float(((means_ab - means_a) ** 2).sum())
     if count == 3:
-        means_abc = work.groupby(["__f0__", "__f1__", "__f2__"], observed=True)["__y__"].transform("mean")
+        work = work.with_columns(
+            pl.col("__y__").mean().over(["__f0__", "__f1__", "__f2__"]).alias("__mean_abc__")
+        )
+        means_abc = work["__mean_abc__"]
         ss_c = float(((means_abc - means_ab) ** 2).sum())
         ss_error = float(((work["__y__"] - means_abc) ** 2).sum())
         rows = [
@@ -440,9 +465,12 @@ def _nested_model(work: pd.DataFrame, factor_names: Sequence[str]) -> dict[str, 
             ("B(A)", a * (b - 1), ss_b),
             ("Error", a * b * (replicates - 1), ss_error),
         ]
-    anova = pd.DataFrame(
-        {"df": [float(df) for _, df, _ in rows], "sum_sq": [ss for _, _, ss in rows]},
-        index=[name for name, _, _ in rows],
+    anova = pl.DataFrame(
+        {
+            "Source": [name for name, _, _ in rows],
+            "df": [float(df) for _, df, _ in rows],
+            "sum_sq": [ss for _, _, ss in rows],
+        }
     )
     mapping = {name: name for name, _, _ in rows}
     display = {"A": factor_names[0], "B(A)": f"{factor_names[1]}({factor_names[0]})", "Error": "Error"}
@@ -508,7 +536,7 @@ def _nested_model(work: pd.DataFrame, factor_names: Sequence[str]) -> dict[str, 
         "replicates": replicates,
         "levels": levels,
         "cells": int(layout["cells"]),
-        "observations": int(len(work)),
+        "observations": int(work.height),
     }
 
 
@@ -578,10 +606,10 @@ def _satterthwaite(coefficients: dict[str, float], ms: dict[str, float], dfs: di
     return total * total / denominator
 
 
-def _anova_table(info: dict[str, Any]) -> pd.DataFrame:
+def _anova_table(info: dict[str, Any]) -> pl.DataFrame:
     rows = []
-    for source, row in info["anova"].iterrows():
-        canonical = info["mapping"].get(str(source), "Error")
+    for row in info["anova"].to_dicts():
+        canonical = info["mapping"].get(str(row["Source"]), "Error")
         degrees = int(round(float(row["df"])))
         mean_square = float(row["sum_sq"]) / degrees if degrees else np.nan
         f_value = np.nan
@@ -606,10 +634,10 @@ def _anova_table(info: dict[str, Any]) -> pd.DataFrame:
                 "Expected MS": info["ems"].get(canonical, ""),
             }
         )
-    return pd.DataFrame(rows)
+    return pl.DataFrame(rows)
 
 
-def _component_table(info: dict[str, Any], alpha: float) -> tuple[pd.DataFrame, float]:
+def _component_table(info: dict[str, Any], alpha: float) -> tuple[pl.DataFrame, float]:
     raw_rows: list[dict[str, Any]] = []
     for component in info["components"]:
         raw = _linear_combination(component.coefficients, info["ms"])
@@ -656,4 +684,4 @@ def _component_table(info: dict[str, Any], alpha: float) -> tuple[pd.DataFrame, 
             "Expected MS": "",
         }
     )
-    return pd.DataFrame(raw_rows), total
+    return pl.DataFrame(raw_rows), total

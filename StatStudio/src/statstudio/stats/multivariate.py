@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy.cluster.hierarchy import fcluster, linkage
 from sklearn.cluster import KMeans
 from sklearn.decomposition import FactorAnalysis, PCA
@@ -15,17 +15,32 @@ from statstudio.stats.common import numeric_columns
 from statstudio.stats.results import AnalysisResult
 
 
-def _numeric_matrix(df: pd.DataFrame, columns: Sequence[str]) -> tuple[pd.DataFrame, np.ndarray]:
+def _numeric_matrix(df: pl.DataFrame, columns: Sequence[str]) -> tuple[pl.DataFrame, np.ndarray]:
+    columns = list(columns)
     missing = [c for c in columns if c not in df.columns]
     if missing:
         raise KeyError(f"Missing columns: {', '.join(missing)}")
-    frame = df.loc[:, columns].apply(pd.to_numeric, errors="coerce").dropna()
-    if len(frame) < 3:
+    frame = df.select(columns).with_columns(
+        [pl.col(c).cast(pl.Float64, strict=False) for c in columns]
+    )
+    frame = frame.filter(pl.all_horizontal([pl.col(c).is_not_null() for c in columns]))
+    if frame.height < 3:
         raise ValueError("At least three complete rows are required.")
-    return frame, frame.to_numpy(dtype=float)
+    return frame, frame.to_numpy()
 
 
-def pca(df: pd.DataFrame, columns: Sequence[str] | None = None, n_components: int = 2, standardize: bool = True) -> AnalysisResult:
+def _confusion_frame(actual: np.ndarray, predicted: np.ndarray) -> pl.DataFrame:
+    actual_values = np.unique(actual)
+    predicted_values = np.unique(predicted)
+    data: dict[str, list[object]] = {"Actual": actual_values.tolist()}
+    for level in predicted_values:
+        data[str(level)] = [
+            int(np.sum((actual == value) & (predicted == level))) for value in actual_values
+        ]
+    return pl.DataFrame(data)
+
+
+def pca(df: pl.DataFrame, columns: Sequence[str] | None = None, n_components: int = 2, standardize: bool = True) -> AnalysisResult:
     if columns is None:
         columns = numeric_columns(df)
     if not columns:
@@ -40,12 +55,13 @@ def pca(df: pd.DataFrame, columns: Sequence[str] | None = None, n_components: in
     scores = model.fit_transform(matrix)
     eigen_scale = (len(frame) - 1) / len(frame) if standardize and len(frame) > 1 else 1.0
     eigenvalues = model.explained_variance_ * eigen_scale
-    loadings = pd.DataFrame(
-        model.components_.T,
-        index=columns,
-        columns=[f"PC{i + 1}" for i in range(n_components)],
+    loadings = pl.DataFrame(
+        {
+            "Variable": list(columns),
+            **{f"PC{i + 1}": model.components_.T[:, i] for i in range(n_components)},
+        }
     )
-    explained = pd.DataFrame(
+    explained = pl.DataFrame(
         {
             "Component": [f"PC{i + 1}" for i in range(n_components)],
             "Eigenvalue": eigenvalues,
@@ -53,38 +69,38 @@ def pca(df: pd.DataFrame, columns: Sequence[str] | None = None, n_components: in
             "Cumulative": np.cumsum(model.explained_variance_ratio_),
         }
     )
-    score_frame = pd.DataFrame(scores, columns=[f"PC{i + 1}" for i in range(n_components)])
+    score_frame = pl.DataFrame({f"PC{i + 1}": scores[:, i] for i in range(n_components)})
     result = AnalysisResult(
         title="Principal Component Analysis",
         analysis_type="pca",
         params={"columns": list(columns), "n_components": n_components, "standardize": standardize},
     )
     result.add_table("Explained Variance", explained)
-    result.add_table("Loadings", loadings.reset_index().rename(columns={"index": "Variable"}))
+    result.add_table("Loadings", loadings)
     result.add_table("Component Scores (first rows)", score_frame.head(50), include_in_report=False)
     result.add_plot("scree", {"eigenvalues": eigenvalues.tolist()}, title="Scree Plot")
     if n_components >= 2:
         result.add_plot(
             "pca_biplot",
-            {"scores": score_frame.head(500).to_dict("list"), "loadings": loadings.reset_index().rename(columns={"index": "Variable"}).to_dict("records")},
+            {"scores": score_frame.head(500).to_dict(as_series=False), "loadings": loadings.to_dicts()},
             title="PCA Biplot",
             data=score_frame.head(500),
         )
     result.add_plot(
         "correlation_heatmap",
-        {"columns": columns, "matrix": loadings.to_dict()},
+        {"columns": list(columns), "matrix": loadings.to_dict(as_series=False)},
         title="Loadings Heatmap",
-        data=loadings.reset_index().rename(columns={"index": "Variable"}),
+        data=loadings,
     )
     result.summary = (
-        f"{n_components} components explain {explained['Cumulative'].iloc[-1] * 100:.1f}% "
+        f"{n_components} components explain {explained['Cumulative'][-1] * 100:.1f}% "
         f"of the variance across {len(columns)} variables and {len(frame)} rows."
     )
     return result
 
 
 def kmeans_clustering(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     columns: Sequence[str] | None = None,
     n_clusters: int = 3,
     standardize: bool = True,
@@ -97,10 +113,13 @@ def kmeans_clustering(
     model = KMeans(n_clusters=n_clusters, n_init=10, random_state=42)
     labels = model.fit_predict(matrix)
     score = silhouette_score(matrix, labels) if n_clusters > 1 and len(frame) > n_clusters else np.nan
-    profile = frame.copy()
-    profile["Cluster"] = labels
-    means = profile.groupby("Cluster")[list(columns)].mean().reset_index()
-    counts = profile["Cluster"].value_counts().sort_index().rename_axis("Cluster").reset_index(name="N")
+    profile = frame.with_columns(pl.Series("Cluster", labels))
+    means = (
+        profile.group_by("Cluster")
+        .agg([pl.col(column).mean().alias(column) for column in columns])
+        .sort("Cluster")
+    )
+    counts = profile["Cluster"].value_counts().sort("Cluster").rename({"count": "N"})
     result = AnalysisResult(
         title="K-Means Clustering",
         analysis_type="kmeans",
@@ -120,7 +139,7 @@ def kmeans_clustering(
 
 
 def hierarchical_clustering(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     columns: Sequence[str] | None = None,
     n_clusters: int = 3,
     linkage_method: str = "ward",
@@ -131,9 +150,12 @@ def hierarchical_clustering(
     matrix = StandardScaler().fit_transform(matrix)
     linkage_matrix = linkage(matrix, method=linkage_method)
     labels = fcluster(linkage_matrix, t=n_clusters, criterion="maxclust")
-    profile = frame.copy()
-    profile["Cluster"] = labels - 1
-    means = profile.groupby("Cluster")[list(columns)].mean().reset_index()
+    profile = frame.with_columns(pl.Series("Cluster", labels - 1))
+    means = (
+        profile.group_by("Cluster")
+        .agg([pl.col(column).mean().alias(column) for column in columns])
+        .sort("Cluster")
+    )
     result = AnalysisResult(
         title="Hierarchical Clustering",
         analysis_type="hierarchical_clustering",
@@ -151,7 +173,7 @@ def hierarchical_clustering(
 
 
 def discriminant_analysis(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     method: str = "lda",
@@ -164,10 +186,10 @@ def discriminant_analysis(
     predictors = [p for p in predictors if p != response]
     if not predictors:
         raise ValueError("Choose at least one predictor.")
-    frame = df.loc[:, [response] + predictors].dropna()
-    numeric = frame.loc[:, predictors].apply(pd.to_numeric, errors="coerce")
-    frame = frame.assign(**{p: numeric[p] for p in predictors}).dropna()
-    if frame[response].nunique() < 2:
+    frame = df.select(list(dict.fromkeys([response] + predictors)))
+    frame = frame.with_columns([pl.col(p).cast(pl.Float64, strict=False) for p in predictors])
+    frame = frame.drop_nulls()
+    if frame[response].n_unique() < 2:
         raise ValueError("Response must contain at least two classes.")
     from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis
     from sklearn.model_selection import StratifiedKFold, cross_val_predict
@@ -179,18 +201,20 @@ def discriminant_analysis(
     else:
         model = LinearDiscriminantAnalysis(priors=priors)
         method_label = "LDA"
-    model.fit(frame[predictors], frame[response])
-    predicted = model.predict(frame[predictors])
-    accuracy = float(np.mean(predicted == frame[response]))
-    confusion = pd.crosstab(frame[response], predicted, rownames=["Actual"], colnames=["Predicted"]).reset_index()
+    x = frame.select(predictors).to_numpy()
+    y = frame[response].to_numpy()
+    model.fit(x, y)
+    predicted = model.predict(x)
+    accuracy = float(np.mean(predicted == y))
+    confusion = _confusion_frame(y, predicted)
     cv_accuracy = np.nan
     cv_confusion = None
     if cross_validate and len(frame) >= max(6, folds):
-        folds = max(2, min(int(folds), int(frame[response].value_counts().min())))
+        folds = max(2, min(int(folds), int(frame[response].value_counts()["count"].min())))
         try:
-            cv_predicted = cross_val_predict(model, frame[predictors], frame[response], cv=StratifiedKFold(n_splits=folds, shuffle=True, random_state=42))
-            cv_accuracy = float(np.mean(cv_predicted == frame[response]))
-            cv_confusion = pd.crosstab(frame[response], cv_predicted, rownames=["Actual"], colnames=["Predicted"]).reset_index()
+            cv_predicted = cross_val_predict(model, x, y, cv=StratifiedKFold(n_splits=folds, shuffle=True, random_state=42))
+            cv_accuracy = float(np.mean(cv_predicted == y))
+            cv_confusion = _confusion_frame(y, cv_predicted)
         except Exception:
             cv_accuracy = np.nan
     result = AnalysisResult(
@@ -199,39 +223,51 @@ def discriminant_analysis(
         params={"response": response, "predictors": list(predictors), "method": method, "cross_validate": cross_validate, "folds": folds},
     )
     if hasattr(model, "coef_"):
-        coefficients = pd.DataFrame({"Variable": predictors})
+        coefficient_data: dict[str, object] = {"Variable": list(predictors)}
         for index, row in enumerate(np.atleast_2d(model.coef_)):
-            coefficients[f"Coefficient {index + 1}"] = row
-        result.add_table("Discriminant Coefficients", coefficients)
+            coefficient_data[f"Coefficient {index + 1}"] = row
+        result.add_table("Discriminant Coefficients", pl.DataFrame(coefficient_data))
     result.add_table("Confusion Matrix", confusion)
-    result.add_table("Accuracy", pd.DataFrame([{"Training Accuracy": accuracy, "Cross-Validated Accuracy": cv_accuracy, "N": len(frame), "Method": method_label}]))
+    result.add_table("Accuracy", pl.DataFrame([{"Training Accuracy": accuracy, "Cross-Validated Accuracy": cv_accuracy, "N": len(frame), "Method": method_label}]))
     if cv_confusion is not None:
         result.add_table("Cross-Validated Confusion Matrix", cv_confusion)
     if hasattr(model, "priors_"):
-        result.add_table("Class Priors", pd.DataFrame({"Class": model.classes_, "Prior": model.priors_}))
+        result.add_table("Class Priors", pl.DataFrame({"Class": model.classes_, "Prior": model.priors_}))
     result.add_model("discriminant", model)
     result.summary = f"{len(model.classes_)} classes, {method_label} accuracy = {accuracy:.3f}, CV accuracy = {cv_accuracy:.3f}, N = {len(frame)}."
     return result
 
 
-def canonical_correlation(df: pd.DataFrame, x_columns: Sequence[str], y_columns: Sequence[str]) -> AnalysisResult:
+def canonical_correlation(df: pl.DataFrame, x_columns: Sequence[str], y_columns: Sequence[str]) -> AnalysisResult:
     from sklearn.cross_decomposition import CCA
 
     x_columns = [c for c in x_columns if c in df.columns]
     y_columns = [c for c in y_columns if c in df.columns]
     if not x_columns or not y_columns:
         raise ValueError("Choose at least one variable in each set.")
-    frame = df.loc[:, x_columns + y_columns].apply(pd.to_numeric, errors="coerce").dropna()
+    frame = df.select(list(dict.fromkeys(x_columns + y_columns)))
+    frame = frame.with_columns([pl.col(column).cast(pl.Float64, strict=False) for column in frame.columns])
+    frame = frame.drop_nulls()
     if len(frame) < 3:
         raise ValueError("At least three complete rows are required.")
     components = min(len(x_columns), len(y_columns))
     model = CCA(n_components=components)
-    model.fit(frame[x_columns], frame[y_columns])
-    x_scores, y_scores = model.transform(frame[x_columns], frame[y_columns])
+    model.fit(frame.select(x_columns).to_numpy(), frame.select(y_columns).to_numpy())
+    x_scores, y_scores = model.transform(frame.select(x_columns).to_numpy(), frame.select(y_columns).to_numpy())
     correlations = [float(np.corrcoef(x_scores[:, i], y_scores[:, i])[0, 1]) for i in range(components)]
-    table = pd.DataFrame({"Canonical Variate": [f"CV{i + 1}" for i in range(components)], "Correlation": correlations})
-    weights_x = pd.DataFrame(model.x_weights_, index=x_columns, columns=[f"X{i + 1}" for i in range(components)]).reset_index().rename(columns={"index": "Variable"})
-    weights_y = pd.DataFrame(model.y_weights_, index=y_columns, columns=[f"Y{i + 1}" for i in range(components)]).reset_index().rename(columns={"index": "Variable"})
+    table = pl.DataFrame({"Canonical Variate": [f"CV{i + 1}" for i in range(components)], "Correlation": correlations})
+    weights_x = pl.DataFrame(
+        {
+            "Variable": x_columns,
+            **{f"X{i + 1}": model.x_weights_[:, i] for i in range(components)},
+        }
+    )
+    weights_y = pl.DataFrame(
+        {
+            "Variable": y_columns,
+            **{f"Y{i + 1}": model.y_weights_[:, i] for i in range(components)},
+        }
+    )
     result = AnalysisResult(title="Canonical Correlation Analysis", analysis_type="canonical_correlation", params={"x_columns": x_columns, "y_columns": y_columns, "components": components})
     result.add_table("Canonical Correlations", table)
     result.add_table("X Weights", weights_x)
@@ -242,7 +278,7 @@ def canonical_correlation(df: pd.DataFrame, x_columns: Sequence[str], y_columns:
 
 
 def factor_analysis(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     columns: Sequence[str] | None = None,
     n_factors: int = 2,
     rotation: str = "varimax",
@@ -257,35 +293,42 @@ def factor_analysis(
     matrix = StandardScaler().fit_transform(matrix)
     model = FactorAnalysis(n_components=n_factors, rotation=rotation, random_state=42)
     model.fit(matrix)
-    loadings = pd.DataFrame(
-        model.components_.T,
-        index=columns,
-        columns=[f"Factor {i + 1}" for i in range(n_factors)],
+    loadings = pl.DataFrame(
+        {
+            "Variable": list(columns),
+            **{f"Factor {i + 1}": model.components_.T[:, i] for i in range(n_factors)},
+        }
     )
-    scores = pd.DataFrame(model.transform(matrix), columns=[f"Factor {i + 1}" for i in range(n_factors)])
+    transformed = model.transform(matrix)
+    scores = pl.DataFrame(
+        {f"Factor {i + 1}": transformed[:, i] for i in range(n_factors)}
+    )
     result = AnalysisResult(
         title="Factor Analysis",
         analysis_type="factor_analysis",
         params={"columns": list(columns), "n_factors": n_factors, "rotation": rotation},
     )
-    result.add_table("Loadings", loadings.reset_index().rename(columns={"index": "Variable"}))
+    result.add_table("Loadings", loadings)
     result.add_table("Factor Scores (first rows)", scores.head(100), include_in_report=False)
     result.summary = f"Extracted {n_factors} factors from {len(columns)} variables ({len(frame)} rows)."
     return result
 
 
-def manova(df: pd.DataFrame, responses: Sequence[str], factor: str) -> AnalysisResult:
+def manova(df: pl.DataFrame, responses: Sequence[str], factor: str) -> AnalysisResult:
     try:
         from statsmodels.multivariate.manova import MANOVA
     except Exception as exc:
         raise ValueError(f"MANOVA is unavailable: {exc}") from exc
     if not responses:
         raise ValueError("Choose at least one response.")
-    frame = df.loc[:, list(responses) + [factor]].dropna()
+    frame = df.select(list(dict.fromkeys(list(responses) + [factor])))
+    frame = frame.drop_nulls()
     response_terms = " + ".join(f'Q("{r}")' for r in responses)
     formula = f"{response_terms} ~ C(Q(\"{factor}\"))"
+    data = {name: frame[name].to_numpy() for name in responses}
+    data[factor] = frame[factor].to_list()
     try:
-        model = MANOVA.from_formula(formula, data=frame)
+        model = MANOVA.from_formula(formula, data=data)
         fit = model.mv_test()
     except Exception as exc:
         raise ValueError(f"MANOVA failed: {exc}") from exc
@@ -298,18 +341,18 @@ def manova(df: pd.DataFrame, responses: Sequence[str], factor: str) -> AnalysisR
         summary = fit.summary()
         frames = []
         for table in summary.tables:
-            if not isinstance(table, pd.DataFrame) or table.shape[1] < 5:
+            if not hasattr(table, "columns") or len(table.columns) < 5:
                 continue
-            frame = table.copy()
-            term = str(frame.columns[0])
-            frame.insert(0, "Term", term)
-            frame = frame.reset_index().rename(columns={"index": "Test"})
-            frames.append(frame)
+            table_frame = table.copy()
+            term = str(table_frame.columns[0])
+            table_frame.insert(0, "Term", term)
+            table_frame = table_frame.reset_index().rename(columns={"index": "Test"})
+            frames.append(pl.from_pandas(table_frame))
         if frames:
-            result.add_table("MANOVA Tests", pd.concat(frames, ignore_index=True))
+            result.add_table("MANOVA Tests", pl.concat(frames, how="diagonal_relaxed"))
         else:
-            result.add_table("MANOVA Summary", pd.DataFrame([{"Summary": str(fit)}]))
+            result.add_table("MANOVA Summary", pl.DataFrame([{"Summary": str(fit)}]))
     except Exception:
-        result.add_table("MANOVA Summary", pd.DataFrame([{"Summary": str(fit)}]))
+        result.add_table("MANOVA Summary", pl.DataFrame([{"Summary": str(fit)}]))
     result.summary = f"MANOVA for {', '.join(responses)} by {factor}; N = {len(frame)}."
     return result

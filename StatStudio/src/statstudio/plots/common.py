@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import pandas as pd
 import numpy as np
+import polars as pl
 from matplotlib import dates as mdates
 from matplotlib.colors import to_rgba
 from matplotlib.figure import Figure
 
+from statstudio.core import dtypes
 from statstudio.stats.results import PlotSpec
 
 COLORS = [
@@ -38,28 +39,78 @@ def new_figure(width: float = 7.0, height: float = 4.5) -> Figure:
     return figure
 
 
-def frame(spec: PlotSpec) -> pd.DataFrame:
+def frame(spec: PlotSpec) -> pl.DataFrame:
     if spec.data is None:
         raise ValueError("This plot has no data.")
     return spec.data
 
 
-def column(frame: pd.DataFrame, name: str) -> pd.Series:
+def column(frame: pl.DataFrame, name: str) -> pl.Series:
     if name not in frame.columns:
         raise KeyError(name)
     return frame[name]
 
 
-def numeric(frame: pd.DataFrame, name: str) -> pd.Series:
-    return pd.to_numeric(frame[name], errors="coerce")
+def numeric(frame: pl.DataFrame, name: str) -> pl.Series:
+    return frame[name].cast(pl.Float64, strict=False)
 
 
-def error_column_name(params: dict, frame: pd.DataFrame) -> str | None:
+def error_column_name(params: dict, frame: pl.DataFrame) -> str | None:
     for key in ("error_column", "error"):
         name = params.get(key)
         if isinstance(name, str) and name in frame.columns:
             return name
     return None
+
+
+def is_date_like(series: pl.Series) -> bool:
+    if dtypes.is_temporal(series.dtype):
+        return True
+    if dtypes.is_string(series.dtype) or dtypes.is_categorical(series.dtype) or series.dtype == pl.Object:
+        sample = series.drop_nulls().head(200).cast(pl.String, strict=False)
+        if sample.len() == 0:
+            return False
+        has_sep = bool(sample.str.contains(r"[-/:T]").any())
+        has_year = bool(sample.str.contains(r"(?:19|20)\d{2}").all())
+        return has_sep and has_year
+    return False
+
+
+def to_datetime(series: pl.Series) -> pl.Series:
+    if dtypes.is_temporal(series.dtype):
+        try:
+            return series.cast(pl.Datetime, strict=False)
+        except Exception:
+            pass
+    return series.cast(pl.String, strict=False).str.to_datetime(strict=False)
+
+
+def date_numeric(series: pl.Series) -> np.ndarray:
+    values = to_datetime(series).to_numpy()
+    try:
+        return np.asarray(mdates.date2num(values), dtype=float)
+    except Exception:
+        return np.full(len(series), np.nan, dtype=float)
+
+
+def group_frames(frame: pl.DataFrame, name: str | None) -> list[tuple[str, pl.DataFrame]]:
+    """Split a frame into label/frame chunks ordered like pandas groupby(sort=True)."""
+    if not name or name not in frame.columns:
+        return [("All", frame)]
+    key = "__statstudio_group__"
+    work = frame.with_columns(pl.col(name).alias(key))
+    try:
+        work = work.sort(key, nulls_last=True, maintain_order=True)
+    except Exception:
+        work = work.with_columns(pl.col(key).cast(pl.String, strict=False).alias(key))
+        work = work.sort(key, nulls_last=True, maintain_order=True)
+    chunks = work.partition_by(key, maintain_order=True)
+    result: list[tuple[str, pl.DataFrame]] = []
+    for chunk in chunks:
+        value = chunk[key][0]
+        label = "Missing" if value is None else str(value)
+        result.append((label, chunk.drop(key)))
+    return result
 
 
 def color(index: int) -> str:

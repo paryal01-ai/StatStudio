@@ -1,25 +1,25 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
 from scipy import stats
 from scipy.cluster.hierarchy import dendrogram
 
-from statstudio.plots.common import color, frame, new_figure, numeric, style_axes
+from statstudio.plots.common import color, frame, group_frames, new_figure, numeric, style_axes
 from statstudio.stats.results import PlotSpec
 
 
 def actual_predicted(spec: PlotSpec):
     data = frame(spec)
-    actual = numeric(data, spec.params["actual"])
-    predicted = numeric(data, spec.params["predicted"])
+    actual = numeric(data, spec.params["actual"]).to_numpy()
+    predicted = numeric(data, spec.params["predicted"]).to_numpy()
     figure = new_figure()
     ax = figure.add_subplot(111)
     ax.scatter(predicted, actual, s=30, alpha=0.8, color=color(0))
     if spec.params.get("identity", True):
-        values = pd.concat([actual, predicted]).dropna()
-        if not values.empty:
-            low, high = values.min(), values.max()
+        values = np.concatenate([actual, predicted])
+        values = values[np.isfinite(values)]
+        if values.size:
+            low, high = float(values.min()), float(values.max())
             ax.plot([low, high], [low, high], linestyle="--", color="#666666")
     style_axes(ax, spec.title or "Actual vs Predicted", "Predicted", "Actual")
     return figure
@@ -27,8 +27,8 @@ def actual_predicted(spec: PlotSpec):
 
 def residual_fitted(spec: PlotSpec):
     data = frame(spec)
-    fitted = numeric(data, spec.params["fitted"])
-    residual = numeric(data, spec.params["residual"])
+    fitted = numeric(data, spec.params["fitted"]).to_numpy()
+    residual = numeric(data, spec.params["residual"]).to_numpy()
     figure = new_figure()
     ax = figure.add_subplot(111)
     ax.scatter(fitted, residual, s=30, alpha=0.8, color=color(0))
@@ -40,7 +40,7 @@ def residual_fitted(spec: PlotSpec):
 
 def qq(spec: PlotSpec):
     data = frame(spec)
-    values = numeric(data, spec.params["column"]).dropna()
+    values = numeric(data, spec.params["column"]).drop_nulls().to_numpy()
     figure = new_figure()
     ax = figure.add_subplot(111)
     if len(values) < 2:
@@ -130,10 +130,12 @@ def pca_biplot(spec: PlotSpec):
     figure = new_figure()
     ax = figure.add_subplot(111)
     if "PC1" in data.columns and "PC2" in data.columns:
-        ax.scatter(data["PC1"], data["PC2"], s=28, alpha=0.7, color=color(0))
+        ax.scatter(data["PC1"].to_numpy(), data["PC2"].to_numpy(), s=28, alpha=0.7, color=color(0))
     loadings = spec.params.get("loadings") or []
     if loadings:
-        scale = max(abs(data["PC1"]).max() if "PC1" in data.columns else 1, abs(data["PC2"]).max() if "PC2" in data.columns else 1) * 0.8
+        pc1_max = float(data["PC1"].drop_nulls().abs().max()) if "PC1" in data.columns and data["PC1"].drop_nulls().len() else 1.0
+        pc2_max = float(data["PC2"].drop_nulls().abs().max()) if "PC2" in data.columns and data["PC2"].drop_nulls().len() else 1.0
+        scale = max(pc1_max, pc2_max) * 0.8
         for item in loadings:
             if "PC1" in item and "PC2" in item:
                 x, y = item["PC1"], item["PC2"]
@@ -151,11 +153,11 @@ def cluster_scatter(spec: PlotSpec):
     figure = new_figure()
     ax = figure.add_subplot(111)
     if group_name and group_name in data.columns:
-        for index, (label, chunk) in enumerate(data.groupby(group_name, dropna=False)):
-            ax.scatter(numeric(chunk, x_name), numeric(chunk, y_name), s=30, alpha=0.8, color=color(index), label=f"Cluster {label}")
+        for index, (label, chunk) in enumerate(group_frames(data, group_name)):
+            ax.scatter(numeric(chunk, x_name).to_numpy(), numeric(chunk, y_name).to_numpy(), s=30, alpha=0.8, color=color(index), label=f"Cluster {label}")
         ax.legend(frameon=False, fontsize=8)
     else:
-        ax.scatter(numeric(data, x_name), numeric(data, y_name), s=30, color=color(0))
+        ax.scatter(numeric(data, x_name).to_numpy(), numeric(data, y_name).to_numpy(), s=30, color=color(0))
     style_axes(ax, spec.title or "Cluster Scatter", str(x_name), str(y_name))
     return figure
 
@@ -209,7 +211,7 @@ def residual_order(spec: PlotSpec):
     data = frame(spec)
     figure = new_figure()
     ax = figure.add_subplot(111)
-    ax.plot(numeric(data, "Observation"), numeric(data, "Residual"), marker="o", markersize=3, linewidth=1.0, color=color(0))
+    ax.plot(numeric(data, "Observation").to_numpy(), numeric(data, "Residual").to_numpy(), marker="o", markersize=3, linewidth=1.0, color=color(0))
     ax.axhline(0, color="#333333", linestyle="--", linewidth=1)
     style_axes(ax, spec.title or "Residuals vs Observation Order", "Observation", "Residual")
     return figure
@@ -219,7 +221,7 @@ def scale_location(spec: PlotSpec):
     data = frame(spec)
     figure = new_figure()
     ax = figure.add_subplot(111)
-    ax.scatter(numeric(data, "Fitted"), numeric(data, "SqrtAbsStdResidual"), s=28, alpha=0.8, color=color(0))
+    ax.scatter(numeric(data, "Fitted").to_numpy(), numeric(data, "SqrtAbsStdResidual").to_numpy(), s=28, alpha=0.8, color=color(0))
     style_axes(ax, spec.title or "Scale-Location", "Fitted", "sqrt(|Standardized Residual|)")
     return figure
 
@@ -230,9 +232,9 @@ def leverage(spec: PlotSpec):
     data = frame(spec)
     figure = new_figure()
     ax = figure.add_subplot(111)
-    leverage_values = numeric(data, "Leverage")
-    residual = numeric(data, "StdResidual")
-    cooks = numeric(data, "Cooks")
+    leverage_values = numeric(data, "Leverage").to_numpy()
+    residual = numeric(data, "StdResidual").to_numpy()
+    cooks = numeric(data, "Cooks").to_numpy()
     finite = np.isfinite(leverage_values) & np.isfinite(residual) & np.isfinite(cooks)
     threshold = spec.params.get("cook_threshold", 4 / max(1, int(finite.sum())))
     maximum = float(np.nanmax(cooks[finite])) if finite.any() else 1.0
@@ -250,8 +252,8 @@ def cooks_distance(spec: PlotSpec):
     data = frame(spec)
     figure = new_figure()
     ax = figure.add_subplot(111)
-    observations = numeric(data, "Observation")
-    cooks = numeric(data, "Cooks")
+    observations = numeric(data, "Observation").to_numpy()
+    cooks = numeric(data, "Cooks").to_numpy()
     finite = np.isfinite(observations) & np.isfinite(cooks)
     threshold = spec.params.get("cook_threshold", 4 / max(1, int(finite.sum())))
     ax.vlines(observations[finite], 0, cooks[finite], color=color(0), linewidth=1.6)

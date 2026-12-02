@@ -6,7 +6,7 @@ from itertools import combinations
 from typing import Any, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from scipy import stats
@@ -15,6 +15,7 @@ from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.diagnostic import het_breuschpagan
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
+from statstudio.core import dtypes
 from statstudio.stats.common import display_formula, p_stars
 from statstudio.stats.desirability import desirability_score, overall_desirability
 from statstudio.stats.profiler import ProfilerFactor, ProfilerSession
@@ -24,7 +25,7 @@ from statstudio.stats.results import AnalysisResult
 @dataclass
 class FittedRegression:
     model: Any
-    frame: pd.DataFrame
+    frame: pl.DataFrame
     response: str
     predictors: list[str]
     kind: str = "linear"
@@ -32,15 +33,24 @@ class FittedRegression:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
-def _term(name: str, df: pd.DataFrame) -> str:
-    if name not in df.columns:
+def _metric_frame(rows: list[tuple[Any, Any]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "Metric": [row[0] for row in rows],
+            "Value": pl.Series([row[1] for row in rows], dtype=pl.Object),
+        }
+    )
+
+
+def _term(name: str, frame: pl.DataFrame) -> str:
+    if name not in frame.columns:
         raise KeyError(name)
-    if pd.api.types.is_numeric_dtype(df[name]) and not pd.api.types.is_bool_dtype(df[name]):
+    if dtypes.is_numeric(frame.schema[name]) and not dtypes.is_boolean(frame.schema[name]):
         return f'Q("{name}")'
     return f'C(Q("{name}"))'
 
 
-def _formula(response: str, predictors: Sequence[str], frame: pd.DataFrame, interactions: bool) -> str:
+def _formula(response: str, predictors: Sequence[str], frame: pl.DataFrame, interactions: bool) -> str:
     terms = [_term(p, frame) for p in predictors]
     if interactions and len(terms) > 1:
         for first, second in combinations(terms, 2):
@@ -49,22 +59,27 @@ def _formula(response: str, predictors: Sequence[str], frame: pd.DataFrame, inte
     return f'{_term(response, frame)} ~ {right}' 
 
 
-def _clean(df: pd.DataFrame, response: str, predictors: Sequence[str]) -> pd.DataFrame:
-    columns = [response] + [p for p in predictors if p != response]
+def _clean(df: pl.DataFrame, response: str, predictors: Sequence[str]) -> pl.DataFrame:
+    columns = list(dict.fromkeys([response] + [p for p in predictors if p != response]))
     missing = [c for c in columns if c not in df.columns]
     if missing:
         raise KeyError(f"Missing columns: {', '.join(missing)}")
-    frame = df.loc[:, columns].copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    return frame.dropna()
+    return (
+        df.select(columns)
+        .with_columns(pl.col(response).cast(pl.Float64, strict=False))
+        .drop_nulls()
+    )
 
 
-def _constant_predictors(frame: pd.DataFrame, predictors: Sequence[str]) -> list[str]:
-    return [name for name in predictors if frame[name].dropna().nunique() <= 1]
+def _constant_predictors(frame: pl.DataFrame, predictors: Sequence[str]) -> list[str]:
+    return [name for name in predictors if frame[name].drop_nulls().n_unique() <= 1]
 
 
 def _resolve_positive(values: Sequence[Any], positive: Any | None) -> Any:
-    unique = list(pd.unique(values))
+    if isinstance(values, pl.Series):
+        unique = values.drop_nulls().unique(maintain_order=True).to_list()
+    else:
+        unique = list(dict.fromkeys(values))
     if positive is not None:
         if positive not in unique:
             raise ValueError(f"Positive value {positive!r} is not present in the response.")
@@ -97,11 +112,11 @@ def _check_convergence(result: Any, label: str) -> None:
         )
 
 
-def _coefficient_table(result, exponential: bool = False, exponential_label: str = "Odds Ratio") -> pd.DataFrame:
+def _coefficient_table(result, exponential: bool = False, exponential_label: str = "Odds Ratio") -> pl.DataFrame:
     conf = np.asarray(result.conf_int())
     parameters = np.asarray(result.params)
     names = list(getattr(result.params, "index", getattr(result.model, "exog_names", range(len(parameters)))))
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "Term": [display_formula(name) for name in names],
             "Estimate": parameters,
@@ -112,18 +127,22 @@ def _coefficient_table(result, exponential: bool = False, exponential_label: str
             "CI High": conf[:, 1],
         }
     )
-    frame["Significance"] = frame["p-value"].map(p_stars)
+    frame = frame.with_columns(
+        pl.Series("Significance", [p_stars(value) for value in frame["p-value"].to_list()])
+    )
     if exponential:
-        frame[exponential_label] = np.exp(frame["Estimate"])
-        frame[f"{exponential_label} CI Low"] = np.exp(frame["CI Low"])
-        frame[f"{exponential_label} CI High"] = np.exp(frame["CI High"])
-        frame = frame.rename(columns={"Statistic": "z"})
+        frame = frame.with_columns(
+            pl.Series(exponential_label, np.exp(frame["Estimate"].to_numpy())),
+            pl.Series(f"{exponential_label} CI Low", np.exp(frame["CI Low"].to_numpy())),
+            pl.Series(f"{exponential_label} CI High", np.exp(frame["CI High"].to_numpy())),
+        )
+        frame = frame.rename({"Statistic": "z"})
     else:
-        frame = frame.rename(columns={"Statistic": "t"})
+        frame = frame.rename({"Statistic": "t"})
     return frame
 
 
-def _metrics(result, response: str, frame: pd.DataFrame, model_name: str) -> pd.DataFrame:
+def _metrics(result, response: str, frame: pl.DataFrame, model_name: str) -> pl.DataFrame:
     n = int(getattr(result, "nobs", len(frame)))
     aic = float(getattr(result, "aic", np.nan))
     bic = float(getattr(result, "bic", np.nan))
@@ -147,10 +166,10 @@ def _metrics(result, response: str, frame: pd.DataFrame, model_name: str) -> pd.
     ]
     if hasattr(result, "mse_resid"):
         rows.append(("Residual std error", float(np.sqrt(result.mse_resid))))
-    return pd.DataFrame(rows, columns=["Metric", "Value"])
+    return _metric_frame(rows)
 
 
-def _diagnostics(result, frame: pd.DataFrame, response: str) -> pd.DataFrame:
+def _diagnostics(result, frame: pl.DataFrame, response: str) -> pl.DataFrame:
     residuals = np.asarray(result.resid)
     rows = [
         ("Mean residual", float(np.mean(residuals))),
@@ -167,10 +186,10 @@ def _diagnostics(result, frame: pd.DataFrame, response: str) -> pd.DataFrame:
         pass
     if len(residuals) >= 8:
         rows.append(("Durbin-Watson", float(sm.stats.stattools.durbin_watson(residuals))))
-    return pd.DataFrame(rows, columns=["Diagnostic", "Value"])
+    return pl.DataFrame(rows, schema=["Diagnostic", "Value"], orient="row")
 
 
-def _vif_table(result, predictors: Sequence[str]) -> pd.DataFrame:
+def _vif_table(result, predictors: Sequence[str]) -> pl.DataFrame:
     try:
         exog = result.model.exog
         names = result.model.exog_names
@@ -183,31 +202,33 @@ def _vif_table(result, predictors: Sequence[str]) -> pd.DataFrame:
             except Exception:
                 value = np.nan
             rows.append({"Term": display_formula(name), "VIF": value})
-        return pd.DataFrame(rows)
+        return pl.DataFrame(rows)
     except Exception:
-        return pd.DataFrame()
+        return pl.DataFrame()
 
 
-def _add_regression_plots(result: AnalysisResult, result_fit, frame: pd.DataFrame, response: str) -> None:
+def _add_regression_plots(result: AnalysisResult, result_fit, frame: pl.DataFrame, response: str) -> None:
     fitted = np.asarray(result_fit.fittedvalues)
-    actual = np.asarray(frame[response])
+    actual = frame[response].cast(pl.Float64, strict=False).to_numpy()
     residuals = np.asarray(result_fit.resid)
     observations = np.arange(1, len(frame) + 1)
-    plot_frame = pd.DataFrame({"Fitted": fitted, "Actual": actual, "Residual": residuals, "Observation": observations})
+    plot_frame = pl.DataFrame({"Fitted": fitted, "Actual": actual, "Residual": residuals, "Observation": observations})
     try:
         influence = result_fit.get_influence()
         leverage_values = np.asarray(influence.hat_matrix_diag)
         cooks = np.asarray(influence.cooks_distance[0])
         studentized = np.asarray(influence.resid_studentized_internal)
-        plot_frame["Leverage"] = leverage_values
-        plot_frame["Cooks"] = cooks
-        plot_frame["StdResidual"] = studentized
-        plot_frame["SqrtAbsStdResidual"] = np.sqrt(np.abs(studentized))
+        plot_frame = plot_frame.with_columns(
+            pl.Series("Leverage", leverage_values),
+            pl.Series("Cooks", cooks),
+            pl.Series("StdResidual", studentized),
+            pl.Series("SqrtAbsStdResidual", np.sqrt(np.abs(studentized))),
+        )
         threshold = 4 / max(1, len(frame))
-        influential = plot_frame.sort_values("Cooks", ascending=False).head(10)
+        influential = plot_frame.sort("Cooks", descending=True).head(10)
         result.add_table(
             "Influence Diagnostics",
-            influential.loc[:, ["Observation", "Leverage", "Cooks", "StdResidual"]].reset_index(drop=True),
+            influential.select(["Observation", "Leverage", "Cooks", "StdResidual"]),
             notes=f"Cook's distance threshold 4/n = {threshold:.4g}. Rows above the threshold may be influential.",
         )
         result.add_plot("residual_order", {}, title="Residuals vs Observation Order", data=plot_frame)
@@ -221,19 +242,19 @@ def _add_regression_plots(result: AnalysisResult, result_fit, frame: pd.DataFram
     result.add_plot("qq", {"column": "Residual"}, title="Normal Q-Q Plot of Residuals", data=plot_frame)
 
 
-def _is_numeric(series: pd.Series) -> bool:
-    return pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
+def _is_numeric(series: pl.Series) -> bool:
+    return dtypes.is_numeric(series.dtype) and not dtypes.is_boolean(series.dtype)
 
 
-def _baseline_value(series: pd.Series) -> Any:
+def _baseline_value(series: pl.Series) -> Any:
     if _is_numeric(series):
-        values = pd.to_numeric(series, errors="coerce").dropna()
-        return float(values.median()) if not values.empty else 0.0
-    values = series.dropna()
-    if values.empty:
+        values = series.cast(pl.Float64, strict=False).drop_nulls()
+        return float(values.median()) if len(values) else 0.0
+    values = series.drop_nulls()
+    if len(values) == 0:
         return None
-    modes = values.mode(dropna=True)
-    return modes.iloc[0] if not modes.empty else values.iloc[0]
+    modes = values.mode()
+    return modes[0] if len(modes) else values[0]
 
 
 def _profiler_session(fitted: FittedRegression, points: int = 9) -> ProfilerSession:
@@ -247,8 +268,8 @@ def _profiler_session(fitted: FittedRegression, points: int = 9) -> ProfilerSess
         series = frame[column]
         if column in predictors:
             if _is_numeric(series):
-                values = pd.to_numeric(series, errors="coerce").dropna()
-                if values.empty:
+                values = series.cast(pl.Float64, strict=False).drop_nulls()
+                if len(values) == 0:
                     continue
                 low = float(values.min())
                 high = float(values.max())
@@ -265,13 +286,14 @@ def _profiler_session(fitted: FittedRegression, points: int = 9) -> ProfilerSess
                 )
                 base[column] = initial
             else:
-                values = series.dropna()
-                if values.empty:
+                values = series.drop_nulls()
+                if len(values) == 0:
                     continue
+                unique = values.unique(maintain_order=True).to_list()
                 try:
-                    levels = sorted(str(value) for value in pd.unique(values))
+                    levels = sorted(str(value) for value in unique)
                 except TypeError:
-                    levels = sorted((str(value) for value in pd.unique(values)), key=str)
+                    levels = sorted((str(value) for value in unique), key=str)
                 initial = str(_baseline_value(series))
                 if levels and initial not in levels:
                     initial = levels[0]
@@ -286,13 +308,13 @@ def _profiler_session(fitted: FittedRegression, points: int = 9) -> ProfilerSess
                 )
                 base[column] = initial
         else:
-            values = series.dropna()
-            base[column] = values.iloc[0] if not values.empty else None
+            values = series.drop_nulls()
+            base[column] = values[0] if len(values) else None
 
     def predict(settings: dict[str, Any]) -> float:
         row = dict(base)
         row.update(settings)
-        predicted = np.asarray(fitted.model.predict(pd.DataFrame([row])), dtype=float).reshape(-1)
+        predicted = np.asarray(fitted.model.predict(pl.DataFrame([row]).to_pandas()), dtype=float).reshape(-1)
         return float(predicted[0])
 
     return ProfilerSession(
@@ -304,7 +326,7 @@ def _profiler_session(fitted: FittedRegression, points: int = 9) -> ProfilerSess
     )
 
 
-def _profile_frame(fitted: FittedRegression, points: int = 9) -> pd.DataFrame:
+def _profile_frame(fitted: FittedRegression, points: int = 9) -> pl.DataFrame:
     frame = fitted.frame
     predictors = [name for name in fitted.predictors if name in frame.columns]
     if not predictors:
@@ -315,14 +337,15 @@ def _profile_frame(fitted: FittedRegression, points: int = 9) -> pd.DataFrame:
         if column in predictors:
             base[column] = _baseline_value(series)
         else:
-            values = series.dropna()
-            base[column] = values.iloc[0] if not values.empty else None
+            values = series.drop_nulls()
+            base[column] = values[0] if len(values) else None
     rows: list[dict[str, Any]] = []
+    settings_rows: list[dict[str, Any]] = []
     for factor in predictors:
         series = frame[factor]
         if _is_numeric(series):
-            values = pd.to_numeric(series, errors="coerce").dropna()
-            if values.empty:
+            values = series.cast(pl.Float64, strict=False).drop_nulls()
+            if len(values) == 0:
                 continue
             low = float(values.min())
             high = float(values.max())
@@ -330,6 +353,7 @@ def _profile_frame(fitted: FittedRegression, points: int = 9) -> pd.DataFrame:
             for value in grid:
                 settings = dict(base)
                 settings[factor] = float(value)
+                settings_rows.append(settings)
                 rows.append(
                     {
                         "Factor": factor,
@@ -337,11 +361,10 @@ def _profile_frame(fitted: FittedRegression, points: int = 9) -> pd.DataFrame:
                         "Level Label": f"{float(value):.6g}",
                         "Categorical": False,
                         "Predicted": np.nan,
-                        "_settings": settings,
                     }
                 )
         else:
-            levels = pd.unique(series.dropna())
+            levels = series.drop_nulls().unique(maintain_order=True).to_list()
             if len(levels) == 0:
                 continue
             try:
@@ -351,6 +374,7 @@ def _profile_frame(fitted: FittedRegression, points: int = 9) -> pd.DataFrame:
             for index, value in enumerate(levels):
                 settings = dict(base)
                 settings[factor] = value
+                settings_rows.append(settings)
                 rows.append(
                     {
                         "Factor": factor,
@@ -358,20 +382,19 @@ def _profile_frame(fitted: FittedRegression, points: int = 9) -> pd.DataFrame:
                         "Level Label": str(value),
                         "Categorical": True,
                         "Predicted": np.nan,
-                        "_settings": settings,
                     }
                 )
     columns = ["Factor", "Level", "Level Label", "Categorical", "Predicted"]
     if not rows:
-        return pd.DataFrame(columns=columns)
-    profiler = pd.DataFrame(rows)
-    settings_frame = pd.DataFrame(list(profiler.pop("_settings")))
+        return pl.DataFrame({column: [] for column in columns})
+    profiler = pl.DataFrame(rows)
+    settings_frame = pl.DataFrame(settings_rows).to_pandas()
     try:
         predicted = np.asarray(fitted.model.predict(settings_frame), dtype=float).reshape(-1)
     except Exception as exc:
         raise ValueError(f"Prediction failed: {exc}") from exc
-    profiler["Predicted"] = predicted[: len(profiler)]
-    return profiler.loc[:, columns]
+    profiler = profiler.with_columns(pl.Series("Predicted", predicted[: len(profiler)]))
+    return profiler.select(columns)
 
 
 def _attach_prediction_profiler(result: AnalysisResult, fitted: FittedRegression, points: int = 9) -> None:
@@ -384,7 +407,7 @@ def _attach_prediction_profiler(result: AnalysisResult, fitted: FittedRegression
         message = f"Prediction profiler unavailable: {exc}"
         result.notes = f"{result.notes} {message}".strip()
         return
-    if profiler.empty:
+    if profiler.height == 0:
         return
     result.add_table("Profiler Grid", profiler)
     result.add_plot(
@@ -444,7 +467,7 @@ def profile_result(fitted: FittedRegression, points: int = 9, params: dict[str, 
 
 
 def linear_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     interactions: bool = False,
@@ -459,9 +482,8 @@ def linear_regression(
     if len(frame) <= len(predictors) + 1:
         raise ValueError("Not enough complete observations for the model.")
     if weight:
-        frame[weight] = pd.to_numeric(frame[weight], errors="coerce")
-        frame = frame.dropna(subset=[weight])
-        if (frame[weight] < 0).any():
+        frame = frame.with_columns(pl.col(weight).cast(pl.Float64, strict=False)).drop_nulls(subset=[weight])
+        if bool((frame[weight] < 0).any()):
             raise ValueError("Weights cannot be negative.")
     dropped_constant = _constant_predictors(frame, predictors)
     if dropped_constant:
@@ -469,7 +491,8 @@ def linear_regression(
         if not predictors:
             raise ValueError("All predictors are constant; there is nothing to estimate.")
     formula = _formula(response, predictors, frame, interactions)
-    model = smf.wls(formula, data=frame, weights=frame[weight]).fit() if weight else smf.ols(formula, data=frame).fit()
+    data = frame.to_pandas()
+    model = smf.wls(formula, data=data, weights=data[weight]).fit() if weight else smf.ols(formula, data=data).fit()
     design = np.asarray(model.model.exog, dtype=float)
     if design.shape[0] <= design.shape[1]:
         raise ValueError(
@@ -487,37 +510,43 @@ def linear_regression(
     try:
         anova = anova_lm(model, typ=2).reset_index().rename(columns={"index": "Source"})
         anova["Source"] = anova["Source"].map(display_formula)
-        result.add_table("ANOVA", anova)
+        result.add_table("ANOVA", pl.from_pandas(anova))
     except Exception:
         pass
     diagnostics = _diagnostics(model, frame, response)
     try:
         influence = model.get_influence()
         press_residuals = np.asarray(influence.resid_press)
-        diagnostics_rows = diagnostics.to_dict("records")
-        diagnostics_rows.append({"Diagnostic": "PRESS", "Value": float(np.sum(press_residuals**2))})
-        diagnostics = pd.DataFrame(diagnostics_rows)
+        diagnostics = pl.concat(
+            [
+                diagnostics,
+                pl.DataFrame({"Diagnostic": ["PRESS"], "Value": [float(np.sum(press_residuals**2))]}),
+            ],
+            how="vertical_relaxed",
+        )
     except Exception:
         pass
     result.add_table("Diagnostics", diagnostics)
     if test_size and 0 < test_size < 1 and len(frame) >= 12:
         split = max(2, min(len(frame) - 2, int(round(len(frame) * (1 - test_size)))))
-        train = frame.iloc[:split]
-        test = frame.iloc[split:]
+        train = frame.head(split)
+        test = frame.tail(frame.height - split)
         try:
-            holdout = smf.wls(formula, data=train, weights=train[weight]).fit() if weight else smf.ols(formula, data=train).fit()
-            predicted = np.asarray(holdout.predict(test))
-            actual = np.asarray(test[response], dtype=float)
+            train_data = train.to_pandas()
+            test_data = test.to_pandas()
+            holdout = smf.wls(formula, data=train_data, weights=train_data[weight]).fit() if weight else smf.ols(formula, data=train_data).fit()
+            predicted = np.asarray(holdout.predict(test_data))
+            actual = test[response].cast(pl.Float64, strict=False).to_numpy()
             ss_res = float(np.sum((actual - predicted) ** 2))
             ss_tot = float(np.sum((actual - actual.mean()) ** 2))
-            result.add_table("Holdout Validation", pd.DataFrame([{
+            result.add_table("Holdout Validation", pl.DataFrame([{
                 "Train N": len(train), "Test N": len(test), "Holdout R-squared": 1 - ss_res / ss_tot if ss_tot else np.nan,
                 "Holdout RMSE": math.sqrt(ss_res / max(1, len(test))), "Holdout MAE": float(np.mean(np.abs(actual - predicted))),
             }]))
         except Exception:
             pass
     vif = _vif_table(model, predictors)
-    if not vif.empty:
+    if vif.height > 0:
         result.add_table("Variance Inflation Factors", vif)
     _add_regression_plots(result, model, frame, response)
     result.summary = (
@@ -533,15 +562,15 @@ def linear_regression(
     return result
 
 
-def polynomial_regression(df: pd.DataFrame, response: str, predictor: str, degree: int = 2) -> AnalysisResult:
+def polynomial_regression(df: pl.DataFrame, response: str, predictor: str, degree: int = 2) -> AnalysisResult:
     if degree < 1 or degree > 8:
         raise ValueError("Degree must be between 1 and 8.")
     frame = _clean(df, response, [predictor])
-    if frame[predictor].nunique() <= 1:
+    if frame[predictor].drop_nulls().n_unique() <= 1:
         raise ValueError(f"Predictor {predictor!r} is constant; polynomial regression cannot be estimated.")
     terms = [f'Q("{predictor}")'] + [f'I(Q("{predictor}")**{power})' for power in range(2, degree + 1)]
     formula = f'Q("{response}") ~ ' + " + ".join(terms)
-    model = smf.ols(formula, data=frame).fit()
+    model = smf.ols(formula, data=frame.to_pandas()).fit()
     result = AnalysisResult(
         title=f"Polynomial Regression: {response} vs {predictor}",
         analysis_type="polynomial_regression",
@@ -566,7 +595,7 @@ def polynomial_regression(df: pd.DataFrame, response: str, predictor: str, degre
 
 
 def logistic_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     interactions: bool = False,
@@ -574,19 +603,20 @@ def logistic_regression(
 ) -> AnalysisResult:
     if not predictors:
         raise ValueError("Choose at least one predictor.")
-    columns = [response] + [p for p in predictors if p != response]
+    columns = list(dict.fromkeys([response] + [p for p in predictors if p != response]))
     missing = [c for c in columns if c not in df.columns]
     if missing:
         raise KeyError(f"Missing columns: {', '.join(missing)}")
-    frame = df.loc[:, columns].dropna().copy()
-    values = pd.unique(frame[response])
+    frame = df.select(columns).drop_nulls()
+    values = frame[response].unique(maintain_order=True).to_list()
     if len(values) != 2:
         raise ValueError("Logistic regression requires a binary response with exactly two observed values.")
     positive = _resolve_positive(values, positive)
-    frame[response] = (frame[response] == positive).astype(int)
+    frame = frame.with_columns((pl.col(response) == positive).cast(pl.Int64).alias(response))
     formula = _formula(response, predictors, frame, interactions)
+    data = frame.to_pandas()
     try:
-        model = smf.logit(formula, data=frame).fit(disp=0)
+        model = smf.logit(formula, data=data).fit(disp=0)
     except Exception as exc:
         raise ValueError(f"Logistic model failed: {exc}") from exc
     _check_convergence(model, "Logistic model")
@@ -596,19 +626,28 @@ def logistic_regression(
         params={"response": response, "predictors": list(predictors), "interactions": interactions, "positive": str(positive), "formula": formula},
     )
     result.add_table("Coefficients", _coefficient_table(model, exponential=True))
-    predicted = np.asarray(model.predict(frame))
+    predicted = np.asarray(model.predict(data))
     actual = frame[response].to_numpy()
     threshold = 0.5
-    classification = pd.crosstab(
-        pd.Series(actual, name="Actual"),
-        pd.Series((predicted >= threshold).astype(int), name="Predicted"),
-    ).reset_index()
+    classification = (
+        pl.DataFrame(
+            {
+                "Actual": pl.Series(actual),
+                "Predicted": pl.Series((predicted >= threshold).astype(int)),
+            }
+        )
+        .group_by(["Actual", "Predicted"])
+        .len()
+        .pivot(values="len", index="Actual", on="Predicted", aggregate_function="sum")
+        .fill_null(0)
+        .sort("Actual")
+    )
     result.add_table("Classification (threshold 0.5)", classification)
     accuracy = float(np.mean((predicted >= threshold) == actual))
     pseudo = 1 - (model.llf / model.llnull) if model.llnull else np.nan
     result.add_table(
         "Model Metrics",
-        pd.DataFrame(
+        _metric_frame(
             [
                 ("N", int(model.nobs)),
                 ("Positive value", positive),
@@ -617,8 +656,7 @@ def logistic_regression(
                 ("AIC", model.aic),
                 ("BIC", model.bic),
                 ("Accuracy", accuracy),
-            ],
-            columns=["Metric", "Value"],
+            ]
         ),
     )
     try:
@@ -646,7 +684,7 @@ def logistic_regression(
 
 
 def glm_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     family: str = "gaussian",
@@ -658,8 +696,11 @@ def glm_regression(
     if not predictors:
         raise ValueError("Choose at least one predictor.")
     if family == "binomial":
-        columns = [response] + [p for p in predictors if p != response]
-        frame = df.loc[:, columns].dropna().copy()
+        columns = list(dict.fromkeys([response] + [p for p in predictors if p != response]))
+        missing = [c for c in columns if c not in df.columns]
+        if missing:
+            raise KeyError(f"Missing columns: {', '.join(missing)}")
+        frame = df.select(columns).drop_nulls()
     else:
         frame = _clean(df, response, predictors)
     families = {
@@ -685,14 +726,15 @@ def glm_regression(
         raise ValueError(f"Unknown link: {link}")
     chosen_positive = None
     if family == "binomial":
-        values = pd.unique(frame[response])
+        values = frame[response].unique(maintain_order=True).to_list()
         if len(values) == 2:
             chosen_positive = _resolve_positive(values, positive)
-            frame[response] = (frame[response] == chosen_positive).astype(int)
+            frame = frame.with_columns((pl.col(response) == chosen_positive).cast(pl.Int64).alias(response))
     formula = _formula(response, predictors, frame, interactions)
+    data = frame.to_pandas()
     try:
         family_instance = families[family](link=links[link]()) if link else families[family]()
-        model = smf.glm(formula, data=frame, family=family_instance).fit()
+        model = smf.glm(formula, data=data, family=family_instance).fit()
     except Exception as exc:
         raise ValueError(f"GLM failed: {exc}") from exc
     _check_convergence(model, f"GLM {family}")
@@ -724,17 +766,19 @@ def glm_regression(
         lr_statistic = float(2 * (model.llf - model.llnull))
         lr_df = max(1, int(model.df_model))
         from scipy import stats as scipy_stats
-        result.add_table("Likelihood Ratio Test", pd.DataFrame([{"Statistic": lr_statistic, "df": lr_df, "p-value": float(scipy_stats.chi2.sf(lr_statistic, lr_df))}]))
+        result.add_table("Likelihood Ratio Test", pl.DataFrame([{"Statistic": lr_statistic, "df": lr_df, "p-value": float(scipy_stats.chi2.sf(lr_statistic, lr_df))}]))
     except Exception:
         pass
     if test_size and 0 < test_size < 1 and len(frame) >= 12:
         split = max(2, min(len(frame) - 2, int(round(len(frame) * (1 - test_size)))))
-        train, test = frame.iloc[:split], frame.iloc[split:]
+        train, test = frame.head(split), frame.tail(frame.height - split)
         try:
-            holdout = smf.glm(formula, data=train, family=family_instance).fit()
-            predicted = np.asarray(holdout.predict(test))
-            actual = np.asarray(test[response], dtype=float)
-            result.add_table("Holdout Validation", pd.DataFrame([{
+            train_data = train.to_pandas()
+            test_data = test.to_pandas()
+            holdout = smf.glm(formula, data=train_data, family=family_instance).fit()
+            predicted = np.asarray(holdout.predict(test_data))
+            actual = test[response].cast(pl.Float64, strict=False).to_numpy()
+            result.add_table("Holdout Validation", pl.DataFrame([{
                 "Train N": len(train), "Test N": len(test),
                 "Holdout RMSE": float(np.sqrt(np.mean((actual - predicted) ** 2))),
                 "Holdout MAE": float(np.mean(np.abs(actual - predicted))),
@@ -760,7 +804,7 @@ def glm_regression(
 
 
 def mixed_model(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     group: str,
@@ -774,16 +818,17 @@ def mixed_model(
     fixed_predictors = [p for p in predictors if p != group]
     terms = [
         f'Q("{name}")'
-        if pd.api.types.is_numeric_dtype(frame[name]) and not pd.api.types.is_bool_dtype(frame[name])
+        if dtypes.is_numeric(frame.schema[name]) and not dtypes.is_boolean(frame.schema[name])
         else f'C(Q("{name}"), Sum)'
         for name in fixed_predictors
     ]
     formula = f'{_term(response, frame)} ~ ' + (" + ".join(terms) if terms else "1")
+    data = frame.to_pandas()
     try:
         if random_slope:
-            model = smf.mixedlm(formula, frame, groups=frame[group], re_formula=f'~Q("{random_slope}")')
+            model = smf.mixedlm(formula, data, groups=data[group], re_formula=f'~Q("{random_slope}")')
         else:
-            model = smf.mixedlm(formula, frame, groups=frame[group])
+            model = smf.mixedlm(formula, data, groups=data[group])
         try:
             fit = model.fit(reml=True, method="cg", maxiter=2000)
         except Exception:
@@ -795,37 +840,40 @@ def mixed_model(
         analysis_type="mixed_model",
         params={"response": response, "predictors": list(predictors), "group": group, "random_slope": random_slope, "formula": formula},
     )
-    fixed_names = list(getattr(fit, "fe_params", pd.Series(dtype=float)).index)
+    fe_params = getattr(fit, "fe_params", None)
+    fixed_names = list(fe_params.index) if fe_params is not None else []
     if not fixed_names:
         fixed_names = list(fit.params.index)
-    coef = pd.DataFrame(
+    params = fit.params.reindex(fixed_names)
+    coef = pl.DataFrame(
         {
             "Term": [display_formula(name) for name in fixed_names],
-            "Estimate": fit.params.reindex(fixed_names).values,
-            "Std Error": fit.bse.reindex(fixed_names).values,
-            "z": fit.tvalues.reindex(fixed_names).values,
-            "p-value": fit.pvalues.reindex(fixed_names).values,
+            "Estimate": params.to_numpy(),
+            "Std Error": fit.bse.reindex(fixed_names).to_numpy(),
+            "z": fit.tvalues.reindex(fixed_names).to_numpy(),
+            "p-value": fit.pvalues.reindex(fixed_names).to_numpy(),
         }
     )
-    coef["Significance"] = coef["p-value"].map(p_stars)
+    coef = coef.with_columns(
+        pl.Series("Significance", [p_stars(value) for value in coef["p-value"].to_list()])
+    )
     result.add_table("Fixed Effects", coef)
     result.add_table(
         "Model Metrics",
-        pd.DataFrame(
+        _metric_frame(
             [
-                ("Groups", frame[group].nunique()),
+                ("Groups", frame[group].n_unique()),
                 ("Observations", len(frame)),
                 ("Log likelihood", fit.llf),
                 ("AIC", fit.aic),
                 ("BIC", fit.bic),
                 ("Converged", fit.converged),
-            ],
-            columns=["Metric", "Value"],
+            ]
         ),
     )
     _add_mixed_extras(result, fit, model, frame, response, list(predictors))
     result.notes = "Fixed-effect p-values use Wald z inference; EMM comparisons use residual-df t approximations."
-    result.summary = f"Grouping: {group}, {frame[group].nunique()} groups, N = {len(frame)}. Formula: {display_formula(formula)}"
+    result.summary = f"Grouping: {group}, {frame[group].n_unique()} groups, N = {len(frame)}. Formula: {display_formula(formula)}"
     _attach_prediction_profiler(
         result,
         FittedRegression(
@@ -841,14 +889,14 @@ def mixed_model(
     return result
 
 
-def _add_mixed_extras(result: AnalysisResult, fit, model, frame: pd.DataFrame, response: str, predictors: list[str]) -> None:
+def _add_mixed_extras(result: AnalysisResult, fit, model, frame: pl.DataFrame, response: str, predictors: list[str]) -> None:
     # Fixed-effect Wald tests
     try:
         tests = fit.wald_test_terms(skip_single=False).table
         tests = tests.reset_index().rename(columns={"index": "Effect"})
         tests["Effect"] = tests["Effect"].map(display_formula)
         tests["Significance"] = tests["pvalue"].map(p_stars) if "pvalue" in tests else ""
-        result.add_table("Fixed Effects Tests (Wald)", tests)
+        result.add_table("Fixed Effects Tests (Wald)", pl.from_pandas(tests))
     except Exception:
         pass
     # Random-effects variance components, BLUPs, and approximate R-squared.
@@ -859,7 +907,7 @@ def _add_mixed_extras(result: AnalysisResult, fit, model, frame: pd.DataFrame, r
         for index, name in enumerate(names):
             rows.append({"Effect": str(name), "Variance": float(cov_re[index, index]), "Std Dev": float(np.sqrt(cov_re[index, index]))})
         rows.append({"Effect": "Residual", "Variance": float(fit.scale), "Std Dev": float(np.sqrt(fit.scale))})
-        result.add_table("Random Effects", pd.DataFrame(rows))
+        result.add_table("Random Effects", pl.DataFrame(rows))
         blup_rows = []
         for group_value, effects in (fit.random_effects or {}).items():
             row = {"Group": str(group_value)}
@@ -867,7 +915,7 @@ def _add_mixed_extras(result: AnalysisResult, fit, model, frame: pd.DataFrame, r
                 row[f"BLUP {name}"] = float(value)
             blup_rows.append(row)
         if blup_rows:
-            result.add_table("Random Effects BLUPs", pd.DataFrame(blup_rows))
+            result.add_table("Random Effects BLUPs", pl.DataFrame(blup_rows))
         exog_re = getattr(model, "exog_re", None)
         if exog_re is not None and np.asarray(exog_re).shape[1] == cov_re.shape[0]:
             random_design = np.asarray(exog_re, dtype=float)
@@ -884,7 +932,7 @@ def _add_mixed_extras(result: AnalysisResult, fit, model, frame: pd.DataFrame, r
         conditional = (var_fixed + random_variance) / total_variance if total_variance > 0 else np.nan
         result.add_table(
             "Variance Components",
-            pd.DataFrame(
+            pl.DataFrame(
                 [{
                     "Random Variance": random_variance,
                     "Residual Variance": float(fit.scale),
@@ -904,17 +952,26 @@ def _add_mixed_extras(result: AnalysisResult, fit, model, frame: pd.DataFrame, r
         params = fit.params
         cov = np.asarray(fit.cov_params())
         names = list(params.index)
-        numeric_means = {p: float(pd.to_numeric(frame[p], errors="coerce").mean()) for p in predictors if pd.api.types.is_numeric_dtype(frame[p])}
+        numeric_means = {}
+        for p in predictors:
+            if dtypes.is_numeric(frame.schema[p]):
+                values = frame[p].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
+                numeric_means[p] = float(np.mean(values)) if len(values) else np.nan
         degrees = float(getattr(fit, "df_resid", np.inf))
         critical = float(stats.t.ppf(0.975, degrees)) if np.isfinite(degrees) and degrees > 0 else 1.96
-        categorical = [p for p in predictors if not pd.api.types.is_numeric_dtype(frame[p])]
+        categorical = [p for p in predictors if not dtypes.is_numeric(frame.schema[p])]
         emm_rows = []
         comparison_rows = []
         for factor in categorical:
-            levels = list(pd.unique(frame[factor].dropna()))
+            levels = frame[factor].drop_nulls().unique(maintain_order=True).to_list()
             predictions = []
             for level in levels:
-                grid = pd.DataFrame([{**numeric_means, **{p: frame[p].dropna().iloc[0] for p in categorical if p != factor}, factor: level}])
+                grid_dict = {
+                    **numeric_means,
+                    **{p: frame[p].drop_nulls()[0] for p in categorical if p != factor},
+                    factor: level,
+                }
+                grid = pl.DataFrame([grid_dict]).to_pandas()
                 X = dmatrix(design_info, grid, return_type="dataframe").reindex(columns=names, fill_value=0.0)
                 estimate = float(np.asarray(X.to_numpy() @ params.to_numpy())[0])
                 var = float(np.asarray(X.to_numpy() @ cov @ X.to_numpy().T)[0, 0])
@@ -936,21 +993,22 @@ def _add_mixed_extras(result: AnalysisResult, fit, model, frame: pd.DataFrame, r
                         pvalue = np.nan
                     comparison_rows.append({"Factor": factor, "Level 1": str(level_i), "Level 2": str(level_j), "Difference": diff, "Std Error": se, "t": t_value, "p-value": pvalue, "Significance": p_stars(pvalue)})
         if emm_rows:
-            result.add_table("Estimated Marginal Means", pd.DataFrame(emm_rows))
+            result.add_table("Estimated Marginal Means", pl.DataFrame(emm_rows))
         if comparison_rows:
-            result.add_table("Pairwise Comparisons", pd.DataFrame(comparison_rows))
+            result.add_table("Pairwise Comparisons", pl.DataFrame(comparison_rows))
     except Exception:
         pass
 
 
 def stepwise_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     criterion: str = "pvalue",
     threshold: float = 0.05,
 ) -> AnalysisResult:
     frame = _clean(df, response, predictors)
+    data = frame.to_pandas()
     remaining = list(predictors)
     selected: list[str] = []
     history: list[dict[str, object]] = []
@@ -958,12 +1016,12 @@ def stepwise_regression(
     while remaining:
         best = None
         try:
-            reduced = smf.ols(_formula(response, selected, frame, False), data=frame).fit()
+            reduced = smf.ols(_formula(response, selected, frame, False), data=data).fit()
         except Exception:
             break
         for candidate in remaining:
             try:
-                model = smf.ols(_formula(response, selected + [candidate], frame, False), data=frame).fit()
+                model = smf.ols(_formula(response, selected + [candidate], frame, False), data=data).fit()
                 pvalue = float(model.compare_f_test(reduced)[1])
             except Exception:
                 continue
@@ -996,13 +1054,13 @@ def stepwise_regression(
             }
         )
     while len(selected) > 1:
-        full = smf.ols(_formula(response, selected, frame, False), data=frame).fit()
+        full = smf.ols(_formula(response, selected, frame, False), data=data).fit()
         removal = None
         if criterion in {"aic", "bic"}:
             current = float(full.aic if criterion == "aic" else full.bic)
             for candidate in selected:
                 reduced_terms = [term for term in selected if term != candidate]
-                reduced = smf.ols(_formula(response, reduced_terms, frame, False), data=frame).fit()
+                reduced = smf.ols(_formula(response, reduced_terms, frame, False), data=data).fit()
                 score = float(reduced.aic if criterion == "aic" else reduced.bic)
                 if score < current and (removal is None or score < removal[0]):
                     removal = (score, candidate, reduced)
@@ -1010,7 +1068,7 @@ def stepwise_regression(
             worst = None
             for candidate in selected:
                 reduced_terms = [term for term in selected if term != candidate]
-                reduced = smf.ols(_formula(response, reduced_terms, frame, False), data=frame).fit()
+                reduced = smf.ols(_formula(response, reduced_terms, frame, False), data=data).fit()
                 pvalue = float(full.compare_f_test(reduced)[1])
                 if worst is None or pvalue > worst[0]:
                     worst = (pvalue, candidate, reduced)
@@ -1046,7 +1104,7 @@ def stepwise_regression(
         fitted.kind = "stepwise"
         fitted.label = "Predicted"
         fitted.extra = {"criterion": criterion, "threshold": threshold, "selected": list(selected)}
-    final.tables.insert(0, result_table("Selection History", pd.DataFrame(history)))
+    final.tables.insert(0, result_table("Selection History", pl.DataFrame(history)))
     final.summary = f"Selected {len(selected)} predictor(s): {', '.join(selected)}. " + final.summary
     return final
 
@@ -1065,14 +1123,14 @@ def _gee_qic(fit) -> float:
             return float("nan")
 
 
-def result_table(title: str, frame: pd.DataFrame):
+def result_table(title: str, frame: pl.DataFrame):
     from statstudio.stats.results import ResultTable
 
     return ResultTable(title=title, frame=frame)
 
 
 def gee_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     group: str,
@@ -1086,7 +1144,7 @@ def gee_regression(
     fixed_predictors = [p for p in predictors if p != group]
     terms = [
         f'Q("{name}")'
-        if pd.api.types.is_numeric_dtype(frame[name]) and not pd.api.types.is_bool_dtype(frame[name])
+        if dtypes.is_numeric(frame.schema[name]) and not dtypes.is_boolean(frame.schema[name])
         else f'C(Q("{name}"), Sum)'
         for name in fixed_predictors
     ]
@@ -1103,11 +1161,12 @@ def gee_regression(
     }
     if correlation.lower() not in structures:
         raise ValueError(f"Unknown correlation structure: {correlation}")
+    data = frame.to_pandas()
     try:
         model = smf.gee(
             formula,
-            groups=frame[group],
-            data=frame,
+            groups=data[group],
+            data=data,
             family=families[family],
             cov_struct=structures[correlation.lower()](),
         )
@@ -1115,7 +1174,7 @@ def gee_regression(
     except Exception as exc:
         raise ValueError(f"GEE model failed: {exc}") from exc
     conf = np.asarray(fit.conf_int())
-    table = pd.DataFrame({
+    table = pl.DataFrame({
         "Term": [display_formula(name) for name in fit.params.index],
         "Estimate": fit.params.to_numpy(),
         "Std Error": fit.bse.to_numpy(),
@@ -1124,7 +1183,9 @@ def gee_regression(
         "CI Low": conf[:, 0],
         "CI High": conf[:, 1],
     })
-    table["Significance"] = table["p-value"].map(p_stars)
+    table = table.with_columns(
+        pl.Series("Significance", [p_stars(value) for value in table["p-value"].to_list()])
+    )
     result = AnalysisResult(
         title=f"GEE ({family}, {correlation}): {response}",
         analysis_type="gee",
@@ -1139,7 +1200,7 @@ def gee_regression(
         },
     )
     result.add_table("Coefficients", table)
-    result.add_table("Model Metrics", pd.DataFrame([{"Groups": frame[group].nunique(), "Observations": len(frame), "QIC": _gee_qic(fit), "Scale": getattr(fit, "scale", np.nan)}]))
+    result.add_table("Model Metrics", pl.DataFrame([{"Groups": frame[group].n_unique(), "Observations": len(frame), "QIC": _gee_qic(fit), "Scale": getattr(fit, "scale", np.nan)}]))
     if compare_structures:
         rows = []
         seen = set()
@@ -1148,14 +1209,14 @@ def gee_regression(
                 continue
             seen.add(name)
             try:
-                candidate = smf.gee(formula, groups=frame[group], data=frame, family=families[family], cov_struct=structure()).fit()
+                candidate = smf.gee(formula, groups=data[group], data=data, family=families[family], cov_struct=structure()).fit()
                 rows.append({"Correlation": name, "QIC": _gee_qic(candidate), "Scale": float(getattr(candidate, "scale", np.nan))})
             except Exception as exc:
                 rows.append({"Correlation": name, "QIC": np.nan, "Scale": np.nan, "Note": str(exc)})
         if rows:
-            result.add_table("Correlation Structure Comparison", pd.DataFrame(rows).sort_values("QIC", na_position="last").reset_index(drop=True))
+            result.add_table("Correlation Structure Comparison", pl.DataFrame(rows).sort("QIC", nulls_last=True))
     result.add_model("gee", fit)
-    result.summary = f"GEE with {correlation} working correlation over {frame[group].nunique()} groups and {len(frame)} observations."
+    result.summary = f"GEE with {correlation} working correlation over {frame[group].n_unique()} groups and {len(frame)} observations."
     label = "Predicted probability" if family == "binomial" else "Predicted mean"
     _attach_prediction_profiler(
         result,
@@ -1173,7 +1234,7 @@ def gee_regression(
 
 
 def fit_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     model_type: str = "Linear",
@@ -1222,7 +1283,7 @@ def fit_regression(
 
 
 def prediction_profiler(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     model_type: str = "Linear",
@@ -1326,10 +1387,10 @@ def _normalize_goals(
     for response, fitted in fitted_models.items():
         raw = dict(goals.get(response) or {})
         goal = _goal_name(raw.get("goal", "none"))
-        values = pd.to_numeric(fitted.frame[fitted.response], errors="coerce").dropna()
+        values = fitted.frame[fitted.response].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
         values = values[np.isfinite(values)]
-        observed_low = float(values.min()) if not values.empty else None
-        observed_high = float(values.max()) if not values.empty else None
+        observed_low = float(values.min()) if values.size else None
+        observed_high = float(values.max()) if values.size else None
         low = _goal_value(raw.get("low"))
         high = _goal_value(raw.get("high"))
         target = _goal_value(raw.get("target"))
@@ -1385,9 +1446,9 @@ def _optimization_variables(
         if not series:
             continue
         if all(_is_numeric(item) for item in series):
-            values = pd.concat([pd.to_numeric(item, errors="coerce") for item in series]).dropna()
+            values = pl.concat([item.cast(pl.Float64, strict=False) for item in series]).drop_nulls().to_numpy()
             values = values[np.isfinite(values)]
-            if values.empty:
+            if values.size == 0:
                 continue
             low = float(values.min())
             high = float(values.max())
@@ -1397,14 +1458,14 @@ def _optimization_variables(
                     "numeric": True,
                     "low": low,
                     "high": high,
-                    "center": float(values.median()),
+                    "center": float(np.median(values)),
                     "levels": [],
                 }
             )
         else:
             levels = []
             for item in series:
-                for value in pd.unique(item.dropna()):
+                for value in item.drop_nulls().unique(maintain_order=True).to_list():
                     if value not in levels:
                         levels.append(value)
             if not levels:
@@ -1448,12 +1509,12 @@ def _categorical_combinations(variables: Sequence[dict[str, Any]], limit: int) -
     return combinations or [{}]
 
 
-def _optimization_settings(fitted: FittedRegression, base: dict[str, Any], values: dict[str, Any]) -> pd.DataFrame:
+def _optimization_settings(fitted: FittedRegression, base: dict[str, Any], values: dict[str, Any]) -> Any:
     settings = dict(base)
     for name, value in values.items():
         if name in fitted.frame.columns:
             settings[name] = value
-    return pd.DataFrame([settings])
+    return pl.DataFrame([settings]).to_pandas()
 
 
 def _optimization_base(fitted: FittedRegression) -> dict[str, Any]:
@@ -1463,8 +1524,8 @@ def _optimization_base(fitted: FittedRegression) -> dict[str, Any]:
         if column in fitted.predictors:
             base[column] = _baseline_value(series)
         else:
-            values = series.dropna()
-            base[column] = values.iloc[0] if not values.empty else None
+            values = series.drop_nulls()
+            base[column] = values[0] if len(values) else None
     return base
 
 
@@ -1515,7 +1576,7 @@ def _model_metric(fitted: FittedRegression, name: str) -> float:
 
 
 def multi_response_optimize(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     responses: Sequence[str],
     predictors: Sequence[str],
     model_type: str = "Linear",
@@ -1667,7 +1728,7 @@ def multi_response_optimize(
                 "Desirability": individual.get(response, np.nan),
             }
         )
-    detail = pd.DataFrame(detail_rows)
+    detail = pl.DataFrame(detail_rows)
     model_rows = []
     for response, fitted in fitted_models.items():
         model_rows.append(
@@ -1706,10 +1767,10 @@ def multi_response_optimize(
             "max_categorical_combinations": int(max_categorical_combinations),
         },
     )
-    result.add_table("Optimal Settings", pd.DataFrame([row]))
+    result.add_table("Optimal Settings", pl.DataFrame([row]))
     result.add_table("Response Desirability", detail)
-    result.add_table("Response Models", pd.DataFrame(model_rows))
-    plot_detail = detail[detail["Desirability"].notna()]
+    result.add_table("Response Models", pl.DataFrame(model_rows))
+    plot_detail = detail.filter(pl.col("Desirability").is_not_null())
     result.add_plot("bar", {"x": "Response", "y": "Desirability"}, title="Desirability by Response", data=plot_detail)
     result.add_model("regression_models", fitted_models)
     result.summary = f"Overall desirability = {score:.4f} across {len(individual)} active response(s)."

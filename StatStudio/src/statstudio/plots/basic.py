@@ -1,45 +1,33 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from matplotlib import dates as mdates
 from scipy import stats
 
+from statstudio.core import dtypes
 from statstudio.plots.common import (
     attach_row_ids,
     color,
+    date_numeric,
     error_column_name,
     frame,
+    group_frames,
+    is_date_like as _is_date_like,
     new_figure,
     numeric,
     rotate_labels,
     row_ids_for,
     style_axes,
+    to_datetime as _to_datetime,
 )
 from statstudio.stats.results import PlotSpec
-
-
-def _is_date_like(series: pd.Series) -> bool:
-    if pd.api.types.is_datetime64_any_dtype(series):
-        return True
-    if series.dtype == object:
-        sample = series.dropna().head(200).astype(str)
-        if sample.empty:
-            return False
-        has_sep = sample.str.contains(r"[-/:T]", regex=True).any()
-        has_year = sample.str.contains(r"(?:19|20)\d{2}", regex=True).all()
-        return bool(has_sep and has_year)
-    return False
-
-
-def _to_datetime(series: pd.Series) -> pd.Series:
-    return pd.to_datetime(series, errors="coerce")
 
 
 def histogram(spec: PlotSpec):
     data = frame(spec)
     name = spec.params.get("column") or spec.params.get("x")
-    values = numeric(data, name).dropna()
+    values = numeric(data, name).drop_nulls().to_numpy()
     figure = new_figure()
     ax = figure.add_subplot(111)
     bins = spec.params.get("bins", "auto")
@@ -47,15 +35,19 @@ def histogram(spec: PlotSpec):
     density_mode = bool(distribution)
     group_name = spec.params.get("group")
     if group_name and group_name in data.columns:
-        grouped = list(data.groupby(group_name, dropna=False, sort=True))
-        pooled = pd.concat([numeric(chunk, name).dropna() for _, chunk in grouped])
+        grouped = group_frames(data, group_name)
+        pooled = (
+            np.concatenate([numeric(chunk, name).drop_nulls().to_numpy() for _, chunk in grouped])
+            if grouped
+            else np.array([])
+        )
         shared_bins = bins
-        if len(pooled) > 0 and not isinstance(bins, (list, tuple, np.ndarray)):
-            shared_bins = np.histogram_bin_edges(pooled.to_numpy(dtype=float), bins=bins)
+        if pooled.size > 0 and not isinstance(bins, (list, tuple, np.ndarray)):
+            shared_bins = np.histogram_bin_edges(pooled.astype(float), bins=bins)
         for index, (label, chunk) in enumerate(grouped):
-            chunk_values = numeric(chunk, name).dropna()
+            chunk_values = numeric(chunk, name).drop_nulls().to_numpy()
             if len(chunk_values):
-                ax.hist(chunk_values, bins=shared_bins, color=color(index), edgecolor="white", alpha=0.6, density=density_mode, label="Missing" if pd.isna(label) else str(label))
+                ax.hist(chunk_values, bins=shared_bins, color=color(index), edgecolor="white", alpha=0.6, density=density_mode, label=label)
         ax.legend(title=str(group_name), frameon=False, fontsize=8)
     else:
         ax.hist(values, bins=bins, color=color(0), edgecolor="white", alpha=0.9, density=density_mode)
@@ -64,8 +56,8 @@ def histogram(spec: PlotSpec):
         scipy_distribution = getattr(stats, scipy_name, None)
         if scipy_distribution is not None:
             if group_name and group_name in data.columns:
-                for index, (label, chunk) in enumerate(data.groupby(group_name, dropna=False, sort=True)):
-                    chunk_values = numeric(chunk, name).dropna().to_numpy(dtype=float)
+                for index, (label, chunk) in enumerate(group_frames(data, group_name)):
+                    chunk_values = numeric(chunk, name).drop_nulls().to_numpy()
                     if len(chunk_values) < 3:
                         continue
                     try:
@@ -73,8 +65,7 @@ def histogram(spec: PlotSpec):
                     except Exception:
                         continue
                     xs = np.linspace(float(chunk_values.min()), float(chunk_values.max()), 300)
-                    label_text = "Missing" if pd.isna(label) else str(label)
-                    ax.plot(xs, scipy_distribution.pdf(xs, *fitted), color=color(index), linewidth=2, label=f"{label_text} fit")
+                    ax.plot(xs, scipy_distribution.pdf(xs, *fitted), color=color(index), linewidth=2, label=f"{label} fit")
                 ax.legend(title=str(group_name), frameon=False, fontsize=8)
             elif spec.params.get("fit_args") is not None:
                 xs = np.linspace(values.min(), values.max(), 300)
@@ -85,9 +76,9 @@ def histogram(spec: PlotSpec):
             ax.axvline(value, color="#333333", linestyle=style, linewidth=1.3)
             ax.text(value, ax.get_ylim()[1] * 0.95, label, fontsize=8, ha="center")
     if spec.params.get("normal_overlay"):
-        if len(values) > 2 and values.std() > 0:
+        if len(values) > 2 and np.std(values, ddof=1) > 0:
             xs = np.linspace(values.min(), values.max(), 200)
-            density = stats.norm.pdf(xs, values.mean(), values.std(ddof=1))
+            density = stats.norm.pdf(xs, float(np.mean(values)), float(np.std(values, ddof=1)))
             if density_mode:
                 scaled = density
             else:
@@ -108,18 +99,20 @@ def box(spec: PlotSpec):
     show_points = bool(spec.params.get("show_points", True))
     figure = new_figure()
     ax = figure.add_subplot(111)
-    work = pd.DataFrame({"__value__": numeric(data, value_name)}, index=data.index)
-    work["__row_id__"] = row_ids_for(spec, data.index)
+    work = data.select([numeric(data, value_name).alias("__value__")])
+    work = work.with_columns(pl.Series("__row_id__", row_ids_for(spec, range(data.height))))
     if group_name and group_name in data.columns:
-        work["__group__"] = data[group_name]
+        work = work.with_columns(data[group_name].alias("__group__"))
         groups = []
         labels = []
         point_groups = []
-        for label, chunk in work.groupby("__group__", dropna=False, sort=True):
-            valid = chunk["__value__"].notna()
-            groups.append(chunk.loc[valid, "__value__"].to_numpy(dtype=float))
-            labels.append("Missing" if pd.isna(label) else str(label))
-            point_groups.append((chunk.loc[valid, "__value__"].to_numpy(dtype=float), chunk.loc[valid, "__row_id__"].tolist()))
+        for label, chunk in group_frames(work, "__group__"):
+            valid = chunk["__value__"].is_not_null()
+            values = chunk.filter(valid)["__value__"].to_numpy()
+            ids = chunk.filter(valid)["__row_id__"].to_list()
+            groups.append(values)
+            labels.append(label)
+            point_groups.append((values, ids))
         try:
             ax.boxplot(
                 groups,
@@ -145,9 +138,9 @@ def box(spec: PlotSpec):
         rotate_labels(ax)
         style_axes(ax, spec.title or f"{value_name} by {group_name}", str(group_name), str(value_name))
     else:
-        valid = work["__value__"].notna()
-        values = work.loc[valid, "__value__"].to_numpy(dtype=float)
-        ids = work.loc[valid, "__row_id__"].tolist()
+        valid = work["__value__"].is_not_null()
+        values = work.filter(valid)["__value__"].to_numpy()
+        ids = work.filter(valid)["__row_id__"].to_list()
         try:
             ax.boxplot(
                 [values],
@@ -198,41 +191,56 @@ def bar(spec: PlotSpec):
     error_name = error_column_name(spec.params, data)
     figure = new_figure()
     ax = figure.add_subplot(111)
-    work = pd.DataFrame({"__x": data[x_name].fillna("(missing)").astype(str), "__y": numeric(data, y_name)})
+    work = pl.DataFrame(
+        {
+            "__x": data[x_name].cast(pl.String, strict=False).fill_null("(missing)"),
+            "__y": numeric(data, y_name),
+        }
+    )
     if group_name and group_name in data.columns:
-        work["__g"] = data[group_name].fillna("(missing)").astype(str)
+        work = work.with_columns(
+            data[group_name].cast(pl.String, strict=False).fill_null("(missing)").alias("__g")
+        )
         if error_name:
-            work["__e"] = numeric(data, error_name)
-            error_agg = work.groupby(["__x", "__g"], sort=False, dropna=False)["__e"].sum().unstack("__g")
+            work = work.with_columns(numeric(data, error_name).alias("__e"))
+            error_agg = work.group_by(["__x", "__g"], maintain_order=True).agg(pl.col("__e").sum()).pivot(
+                on="__g", index="__x", values="__e", aggregate_function="sum", maintain_order=True, sort_columns=True
+            )
         else:
             error_agg = None
-        aggregated = work.groupby(["__x", "__g"], sort=False, dropna=False)["__y"].sum().unstack("__g")
-        categories = [str(value) for value in aggregated.index]
+        aggregated = work.group_by(["__x", "__g"], maintain_order=True).agg(pl.col("__y").sum()).pivot(
+            on="__g", index="__x", values="__y", aggregate_function="sum", maintain_order=True, sort_columns=True
+        )
+        category_values = aggregated["__x"].to_list()
+        categories = [str(value) for value in category_values]
         positions = np.arange(len(categories), dtype=float)
-        count = max(1, aggregated.shape[1])
+        group_columns = [column for column in aggregated.columns if column != "__x"]
+        count = max(1, len(group_columns))
         width = 0.8 / count
-        for group_index, group_label in enumerate(aggregated.columns):
+        for group_index, group_label in enumerate(group_columns):
             offsets = positions + (group_index - (count - 1) / 2.0) * width
-            ax.bar(offsets, aggregated[group_label].to_numpy(dtype=float), width=width, color=color(group_index), alpha=0.9, label=str(group_label))
+            values = aggregated[group_label].cast(pl.Float64, strict=False).to_numpy()
+            ax.bar(offsets, values, width=width, color=color(group_index), alpha=0.9, label=str(group_label))
             if error_agg is not None and group_label in error_agg.columns:
-                yerr = error_agg[group_label].reindex(aggregated.index).to_numpy(dtype=float)
-                ax.errorbar(offsets, aggregated[group_label].to_numpy(dtype=float), yerr=yerr, fmt="none", ecolor="#333333", capsize=3)
+                error_map = dict(zip(error_agg["__x"].to_list(), error_agg[group_label].to_list()))
+                yerr = np.array([error_map.get(value, np.nan) for value in category_values], dtype=float)
+                ax.errorbar(offsets, values, yerr=yerr, fmt="none", ecolor="#333333", capsize=3)
         ax.set_xticks(positions, categories)
         ax.legend(title=str(group_name), frameon=False, fontsize=8)
     else:
-        aggregated = work.groupby("__x", sort=False, dropna=False)["__y"].sum()
-        categories = [str(value) for value in aggregated.index]
+        aggregated = work.group_by("__x", maintain_order=True).agg(pl.col("__y").sum())
+        category_values = aggregated["__x"].to_list()
+        categories = [str(value) for value in category_values]
         positions = np.arange(len(categories), dtype=float)
-        ax.bar(positions, aggregated.to_numpy(dtype=float), color=color(0), alpha=0.9)
+        values = aggregated["__y"].to_numpy()
+        ax.bar(positions, values, color=color(0), alpha=0.9)
         ax.set_xticks(positions, categories)
         if error_name:
-            error_values = (
-                pd.DataFrame({"__x": work["__x"], "__e": numeric(data, error_name)})
-                .groupby("__x", sort=False)["__e"]
-                .sum()
-                .reindex(aggregated.index)
-            )
-            ax.errorbar(positions, aggregated.to_numpy(dtype=float), yerr=error_values.to_numpy(dtype=float), fmt="none", ecolor="#333333", capsize=3)
+            error_frame = pl.DataFrame({"__x": work["__x"], "__e": numeric(data, error_name)})
+            error_values = error_frame.group_by("__x", maintain_order=True).agg(pl.col("__e").sum())
+            error_map = dict(zip(error_values["__x"].to_list(), error_values["__e"].to_list()))
+            yerr = np.array([error_map.get(value, np.nan) for value in category_values], dtype=float)
+            ax.errorbar(positions, values, yerr=yerr, fmt="none", ecolor="#333333", capsize=3)
     rotate_labels(ax)
     style_axes(ax, spec.title or f"{y_name} by {x_name}", str(x_name), str(y_name))
     _apply_options(ax, spec, data, x_name, y_name)
@@ -269,29 +277,28 @@ def scatter(spec: PlotSpec):
     y1_color = spec.params.get("y1_color")
     line_width = _float_param(spec.params, "y1_line_width", 1.8)
     marker_size = _float_param(spec.params, "marker_size", 28)
-    full_ids = list(row_ids_for(spec, data.index))
-    id_map = {idx: rid for idx, rid in zip(data.index, full_ids)}
+    work = data.with_columns(pl.Series("__row_id__", row_ids_for(spec, range(data.height))))
 
-    def ids_for(chunk_index) -> list:
-        return [id_map.get(idx, idx) for idx in chunk_index]
+    def ids_for(chunk: pl.DataFrame) -> list:
+        return chunk["__row_id__"].to_list()
 
-    def x_values(chunk: pd.DataFrame) -> pd.Series:
+    def x_values(chunk: pl.DataFrame) -> np.ndarray:
         if is_date:
-            return pd.Series(mdates.date2num(_to_datetime(chunk[x_name])), index=chunk.index)
-        values = numeric(chunk, x_name)
+            return date_numeric(chunk[x_name])
+        values = numeric(chunk, x_name).to_numpy()
         if not jitter:
             return values
-        finite = values.dropna()
-        span = float(finite.max() - finite.min()) if len(finite) else 0.0
+        finite = values[np.isfinite(values)]
+        span = float(finite.max() - finite.min()) if finite.size else 0.0
         width = span * 0.02 if span > 0 else 0.02
-        return values + pd.Series(rng.uniform(-width, width, len(values)), index=values.index)
+        return values + rng.uniform(-width, width, len(values))
 
-    def add_points(chunk: pd.DataFrame, point_color: str, marker: str = "o", label: str | None = None) -> None:
+    def add_points(chunk: pl.DataFrame, point_color: str, marker: str = "o", label: str | None = None) -> None:
         if not show_points:
             return
         points = ax.scatter(
             x_values(chunk),
-            numeric(chunk, y_name),
+            numeric(chunk, y_name).to_numpy(),
             s=marker_size,
             alpha=0.8,
             color=point_color,
@@ -299,40 +306,39 @@ def scatter(spec: PlotSpec):
             label=label,
             picker=True,
         )
-        attach_row_ids(points, ids_for(chunk.index))
+        attach_row_ids(points, ids_for(chunk))
 
-    def add_line(chunk: pd.DataFrame, line_color: str, label: str | None = None) -> None:
+    def add_line(chunk: pl.DataFrame, line_color: str, label: str | None = None) -> None:
         if not show_line:
             return
-        line_data = pd.DataFrame(
-            {
-                "x": x_values(chunk),
-                "y": numeric(chunk, y_name),
-                "_row_id": pd.Series(ids_for(chunk.index), index=chunk.index),
-            }
-        ).dropna(subset=["x", "y"])
-        if len(line_data) < 2:
+        x = x_values(chunk)
+        y = numeric(chunk, y_name).to_numpy()
+        row_ids = ids_for(chunk)
+        mask = np.isfinite(x) & np.isfinite(y)
+        if mask.sum() < 2:
             return
-        line_data = line_data.sort_values("x", kind="stable")
+        x = x[mask]
+        y = y[mask]
+        row_ids = [row_id for row_id, keep in zip(row_ids, mask, strict=False) if keep]
+        order = np.argsort(x, kind="stable")
         line, = ax.plot(
-            line_data["x"],
-            line_data["y"],
+            x[order],
+            y[order],
             color=line_color,
             linewidth=line_width,
             alpha=0.85,
             label=label,
         )
-        attach_row_ids(line, line_data["_row_id"].tolist())
+        attach_row_ids(line, [row_ids[index] for index in order])
 
     group_name = spec.params.get("group")
     shape_name = spec.params.get("shape")
     markers = ["o", "s", "^", "D", "v", "P", "X", "*"]
     if group_name and group_name in data.columns:
-        for index, (label, chunk) in enumerate(data.groupby(group_name, dropna=False)):
-            group_label = "Missing" if pd.isna(label) else str(label)
+        for index, (group_label, chunk) in enumerate(group_frames(work, group_name)):
             group_color = y1_color or color(index)
             if shape_name and shape_name in chunk.columns:
-                for shape_index, (_shape_label, shape_chunk) in enumerate(chunk.groupby(shape_name, dropna=False, sort=True)):
+                for shape_index, (_shape_label, shape_chunk) in enumerate(group_frames(chunk, shape_name)):
                     add_points(
                         shape_chunk,
                         group_color,
@@ -345,29 +351,30 @@ def scatter(spec: PlotSpec):
         if show_points or show_line:
             ax.legend(title=str(group_name), frameon=False, fontsize=8)
     elif shape_name and shape_name in data.columns:
-        for shape_index, (shape_label, shape_chunk) in enumerate(data.groupby(shape_name, dropna=False, sort=True)):
+        for shape_index, (shape_label, shape_chunk) in enumerate(group_frames(work, shape_name)):
             shape_color = y1_color or color(shape_index)
             add_points(
                 shape_chunk,
                 shape_color,
                 markers[shape_index % len(markers)],
-                str(shape_label),
+                shape_label,
             )
-            add_line(shape_chunk, shape_color, None if show_points else str(shape_label))
+            add_line(shape_chunk, shape_color, None if show_points else shape_label)
         if show_points or show_line:
             ax.legend(title=str(shape_name), frameon=False, fontsize=8)
     else:
         base_color = y1_color or color(0)
-        add_points(data, base_color)
-        add_line(data, base_color)
+        add_points(work, base_color)
+        add_line(work, base_color)
     if spec.params.get("identity"):
         if is_date:
-            x_numeric = pd.Series(mdates.date2num(_to_datetime(data[x_name])), index=data.index)
+            x_numeric = date_numeric(data[x_name])
         else:
-            x_numeric = numeric(data, x_name)
-        values = pd.concat([x_numeric, numeric(data, y_name)]).dropna()
-        if not values.empty:
-            low, high = values.min(), values.max()
+            x_numeric = numeric(data, x_name).to_numpy()
+        combined = np.concatenate([x_numeric, numeric(data, y_name).to_numpy()])
+        combined = combined[np.isfinite(combined)]
+        if combined.size:
+            low, high = float(combined.min()), float(combined.max())
             ax.plot([low, high], [low, high], linestyle="--", color="#666666", linewidth=1)
     style_axes(ax, spec.title or f"{y_name} vs {x_name}", str(x_name), str(y_name))
     if is_date:
@@ -397,45 +404,73 @@ def line(spec: PlotSpec):
     }
     if show_line or show_points:
         if _is_date_like(x):
-            datetime_x = _to_datetime(x)
-            order = np.argsort(datetime_x.to_numpy())
-            x = x.iloc[order]
-            y = y.iloc[order]
-            ax.plot(datetime_x.iloc[order], y, **line_style)
+            datetime_x = _to_datetime(x).to_numpy()
+            y_values = y.to_numpy()
+            order = np.argsort(datetime_x)
+            ax.plot(datetime_x[order], y_values[order], **line_style)
             ax.xaxis.set_major_formatter(mdates.AutoDateFormatter(ax.xaxis.get_major_locator()))
             figure.autofmt_xdate()
         else:
-            numeric_x = pd.to_numeric(x, errors="coerce")
-            if numeric_x.notna().sum() == len(numeric_x):
-                order = np.argsort(numeric_x.to_numpy(dtype=float), kind="stable")
-                x = x.iloc[order]
-                y = y.iloc[order]
-            ax.plot(x, y, **line_style)
+            numeric_x = numeric(data, x_name)
+            if numeric_x.null_count() == 0:
+                order = np.argsort(numeric_x.to_numpy(), kind="stable")
+                ax.plot(x.gather(order).to_numpy(), y.gather(order).to_numpy(), **line_style)
+            else:
+                ax.plot(x.to_numpy(), y.to_numpy(), **line_style)
     style_axes(ax, spec.title or f"{y_name}", str(x_name), str(y_name))
     _apply_options(ax, spec, data, x_name, y_name)
     _add_secondary(ax, spec, data, x_name)
     return figure
 
 
+def _correlation_matrix(data: pl.DataFrame, columns: list[str], method: str) -> np.ndarray:
+    values = data.select([pl.col(name).cast(pl.Float64, strict=False) for name in columns]).to_numpy()
+    size = len(columns)
+    matrix = np.full((size, size), np.nan, dtype=float)
+    for i in range(size):
+        for j in range(size):
+            x = values[:, i]
+            y = values[:, j]
+            mask = np.isfinite(x) & np.isfinite(y)
+            if mask.sum() < 2:
+                continue
+            if method == "spearman":
+                matrix[i, j] = stats.spearmanr(x[mask], y[mask]).statistic
+            elif method == "kendall":
+                matrix[i, j] = stats.kendalltau(x[mask], y[mask]).statistic
+            else:
+                matrix[i, j] = np.corrcoef(x[mask], y[mask])[0, 1]
+    return matrix
+
+
 def correlation_heatmap(spec: PlotSpec):
     data = frame(spec)
     if "matrix" in spec.params:
-        corr = pd.DataFrame(spec.params["matrix"])
+        raw = spec.params["matrix"]
+        corr = raw if isinstance(raw, pl.DataFrame) else pl.DataFrame(raw)
         if "Variable" in corr.columns:
-            corr = corr.set_index("Variable")
+            row_labels = [str(value) for value in corr["Variable"].to_list()]
+            corr = corr.drop("Variable")
+        else:
+            row_labels = [str(value) for value in corr.columns]
+        column_labels = [str(value) for value in corr.columns]
+        matrix = corr.to_numpy().astype(float)
     else:
-        columns = spec.params.get("columns") or [str(c) for c in data.columns]
+        columns = spec.params.get("columns") or [str(column) for column in data.columns]
+        columns = [column for column in columns if column in data.columns]
         method = spec.params.get("method", "pearson")
-        corr = data.loc[:, columns].apply(pd.to_numeric, errors="coerce").corr(method=method)
-    figure = new_figure(max(5, len(corr) * 0.8), max(4, len(corr) * 0.75))
+        matrix = _correlation_matrix(data, columns, method)
+        row_labels = [str(column) for column in columns]
+        column_labels = [str(column) for column in columns]
+    figure = new_figure(max(5, len(row_labels) * 0.8), max(4, len(row_labels) * 0.75))
     ax = figure.add_subplot(111)
-    image = ax.imshow(corr.to_numpy(dtype=float), cmap="RdBu_r", vmin=-1, vmax=1)
-    ax.set_xticks(range(len(corr.columns)), [str(c) for c in corr.columns], rotation=45, ha="right")
-    ax.set_yticks(range(len(corr.index)), [str(i) for i in corr.index])
-    for i in range(len(corr.index)):
-        for j in range(len(corr.columns)):
-            value = corr.iloc[i, j]
-            if pd.notna(value):
+    image = ax.imshow(matrix, cmap="RdBu_r", vmin=-1, vmax=1)
+    ax.set_xticks(range(len(column_labels)), column_labels, rotation=45, ha="right")
+    ax.set_yticks(range(len(row_labels)), row_labels)
+    for i in range(len(row_labels)):
+        for j in range(len(column_labels)):
+            value = matrix[i, j]
+            if not dtypes.is_missing(value):
                 ax.text(j, i, f"{value:.2f}", ha="center", va="center", fontsize=8, color="white" if abs(value) > 0.6 else "#20242a")
     figure.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
     ax.set_title(spec.title or "Correlation Matrix", fontsize=11, fontweight="bold")
@@ -445,7 +480,7 @@ def correlation_heatmap(spec: PlotSpec):
 def pairplot(spec: PlotSpec):
     data = frame(spec)
     columns = spec.params.get("columns") or list(data.columns)
-    columns = [c for c in columns if c in data.columns]
+    columns = [column for column in columns if column in data.columns]
     n = len(columns)
     bins = spec.params.get("bins", "auto")
     figure = new_figure(max(6, n * 2.2), max(5, n * 2.0))
@@ -453,10 +488,10 @@ def pairplot(spec: PlotSpec):
         for col_index, x_name in enumerate(columns):
             ax = figure.add_subplot(n, n, row_index * n + col_index + 1)
             if row_index == col_index:
-                values = numeric(data, x_name).dropna()
+                values = numeric(data, x_name).drop_nulls().to_numpy()
                 ax.hist(values, bins=bins, color=color(0), alpha=0.85)
             else:
-                ax.scatter(numeric(data, x_name), numeric(data, y_name), s=8, alpha=0.55, color=color(0))
+                ax.scatter(numeric(data, x_name).to_numpy(), numeric(data, y_name).to_numpy(), s=8, alpha=0.55, color=color(0))
             if row_index == n - 1:
                 ax.set_xlabel(str(x_name), fontsize=8)
             if col_index == 0:
@@ -470,23 +505,47 @@ def mosaic(spec: PlotSpec):
     data = frame(spec)
     row_name = spec.params["row"]
     col_name = spec.params["column"]
-    table = pd.crosstab(data[row_name], data[col_name])
+    work = (
+        data.select([pl.col(row_name).alias("__row__"), pl.col(col_name).alias("__col__")])
+        .drop_nulls()
+        .with_columns(pl.lit(1).alias("__count__"))
+    )
+    table = work.pivot(
+        on="__col__",
+        index="__row__",
+        values="__count__",
+        aggregate_function="sum",
+        maintain_order=True,
+        sort_columns=True,
+    )
+    if table.height:
+        try:
+            table = table.sort("__row__", nulls_last=True)
+        except Exception:
+            table = table.sort(pl.col("__row__").cast(pl.String, strict=False), nulls_last=True)
+    row_values = table["__row__"].to_list() if "__row__" in table.columns else []
+    column_names = [column for column in table.columns if column != "__row__"]
+    matrix = (
+        table.select(column_names).fill_null(0).to_numpy().astype(float)
+        if column_names
+        else np.empty((len(row_values), 0))
+    )
     figure = new_figure()
     ax = figure.add_subplot(111)
-    total = float(table.to_numpy().sum())
+    total = float(matrix.sum())
     if total <= 0:
         style_axes(ax, spec.title or f"{row_name} by {col_name}", str(row_name), "Proportion")
         return figure
-    column_totals = table.sum(axis=0)
-    widths = (column_totals / total).to_numpy(dtype=float)
+    column_totals = matrix.sum(axis=0)
+    widths = column_totals / total
     left = 0.0
-    for column_index, column_name in enumerate(table.columns):
+    for column_index, column_name in enumerate(column_names):
         width = float(widths[column_index])
-        if column_totals[column_name] > 0:
+        if column_totals[column_index] > 0:
             bottom = 0.0
-            for row_index, row_name_value in enumerate(table.index):
-                height = float(table.loc[row_name_value, column_name] / column_totals[column_name])
-                ax.bar(left, height, width=width, bottom=bottom, align="edge", color=color(row_index), alpha=0.9, label=str(row_name_value) if column_index == 0 else None)
+            for row_index, row_value in enumerate(row_values):
+                height = float(matrix[row_index, column_index] / column_totals[column_index])
+                ax.bar(left, height, width=width, bottom=bottom, align="edge", color=color(row_index), alpha=0.9, label=str(row_value) if column_index == 0 else None)
                 bottom += height
         ax.text(left + width / 2, 1.02, str(column_name), ha="center", va="bottom", fontsize=8)
         left += width
@@ -504,15 +563,15 @@ def pareto(spec: PlotSpec):
     count = spec.params["count"]
     figure = new_figure()
     ax = figure.add_subplot(111)
-    ordered = data.assign(__count=numeric(data, count)).sort_values("__count", ascending=False, kind="stable")
-    x = ordered[category].astype(str)
-    values = ordered["__count"].fillna(0)
+    ordered = data.with_columns(numeric(data, count).alias("__count")).sort("__count", descending=True, nulls_last=True, maintain_order=True)
+    x = ordered[category].cast(pl.String, strict=False).to_list()
+    values = ordered["__count"].fill_null(0).to_numpy()
     ax.bar(x, values, color=color(0))
     rotate_labels(ax)
     style_axes(ax, spec.title or "Pareto Chart", str(category), "Count")
     total = float(values.sum())
     if total > 0:
-        cumulative = values.cumsum() / total * 100
+        cumulative = np.cumsum(values) / total * 100
         ax2 = ax.twinx()
         ax2.plot(x, cumulative, color=color(1), marker="o", linewidth=1.8)
         ax2.set_ylabel("Cumulative Percent")
@@ -524,19 +583,23 @@ def components_of_variation(spec: PlotSpec):
     data = frame(spec)
     category = spec.params.get("category", "Component")
     value = spec.params.get("value", "Contribution %")
-    work = pd.DataFrame(
-        {
-            "__category": data[category].fillna("(missing)").astype(str),
-            "__value": numeric(data, value).fillna(0.0),
-        }
-    ).sort_values("__value", ascending=True, kind="stable")
+    work = (
+        data.select(
+            [
+                data[category].cast(pl.String, strict=False).fill_null("(missing)").alias("__category"),
+                numeric(data, value).fill_null(0.0).alias("__value"),
+            ]
+        )
+        .sort("__value", maintain_order=True)
+    )
     figure = new_figure()
     ax = figure.add_subplot(111)
-    positions = np.arange(len(work), dtype=float)
-    ax.barh(positions, work["__value"].to_numpy(dtype=float), color=color(0), alpha=0.9)
-    ax.set_yticks(positions, work["__category"].tolist())
-    maximum = float(work["__value"].max()) if len(work) else 0.0
-    for position, amount in zip(positions, work["__value"].to_numpy(dtype=float), strict=False):
+    positions = np.arange(work.height, dtype=float)
+    values = work["__value"].to_numpy()
+    ax.barh(positions, values, color=color(0), alpha=0.9)
+    ax.set_yticks(positions, work["__category"].to_list())
+    maximum = float(values.max()) if len(values) else 0.0
+    for position, amount in zip(positions, values, strict=False):
         ax.text(amount, position, f" {amount:.1f}%", va="center", ha="left", fontsize=8, color="#263447")
     if maximum > 0:
         ax.set_xlim(0, maximum * 1.18)
@@ -552,14 +615,11 @@ def components_of_variation(spec: PlotSpec):
 def capability(spec: PlotSpec):
     data = frame(spec)
     name = spec.params["column"]
-    values = numeric(data, name).dropna()
+    values = numeric(data, name).drop_nulls().to_numpy()
     boxcox_lambda = spec.params.get("boxcox_lambda")
     if boxcox_lambda is not None and len(values) and (values > 0).all():
         try:
-            values = pd.Series(
-                stats.boxcox(values.to_numpy(dtype=float), float(boxcox_lambda)),
-                index=values.index,
-            )
+            values = stats.boxcox(values, float(boxcox_lambda))
         except Exception:
             pass
     lsl = spec.params.get("lsl")
@@ -579,8 +639,8 @@ def capability(spec: PlotSpec):
     elif distribution in {"normal", "", "boxcox", "box-cox"} and len(values) > 2:
         know_mean = spec.params.get("mean")
         know_std = spec.params.get("std_overall")
-        mean = float(know_mean) if know_mean is not None else float(values.mean())
-        std = float(know_std) if know_std is not None else float(values.std(ddof=1))
+        mean = float(know_mean) if know_mean is not None else float(np.mean(values))
+        std = float(know_std) if know_std is not None else float(np.std(values, ddof=1))
         if std > 0:
             xs = np.linspace(values.min(), values.max(), 300)
             ax.plot(xs, stats.norm.pdf(xs, mean, std), color=color(1), linewidth=2, label="Normal")
@@ -593,23 +653,23 @@ def capability(spec: PlotSpec):
 
 
 def _x_value_label(value) -> str:
-    if pd.isna(value):
+    if dtypes.is_missing(value):
         return "(missing)"
     if hasattr(value, "strftime"):
         return value.strftime("%Y-%m-%d")
     if isinstance(value, np.datetime64):
-        return pd.Timestamp(value).strftime("%Y-%m-%d")
+        return str(np.datetime_as_string(value, unit="D"))
     return str(value)
 
 
-def _nested_x_levels(data: pd.DataFrame, columns: list[str]) -> list[str]:
-    unique = data[columns].drop_duplicates()
+def _nested_x_levels(data: pl.DataFrame, columns: list[str]) -> list[str]:
+    unique = data.select(columns).unique(maintain_order=True)
     try:
-        unique = unique.sort_values(by=columns, kind="stable", na_position="last")
-    except TypeError:
-        unique = unique.assign(**{column: unique[column].astype(str) for column in columns})
-        unique = unique.sort_values(by=columns, kind="stable", na_position="last")
-    return [" / ".join(_x_value_label(value) for value in row) for row in unique.itertuples(index=False, name=None)]
+        unique = unique.sort(columns, nulls_last=True, maintain_order=True)
+    except Exception:
+        unique = unique.with_columns([pl.col(column).cast(pl.String, strict=False).alias(column) for column in columns])
+        unique = unique.sort(columns, nulls_last=True, maintain_order=True)
+    return [" / ".join(_x_value_label(value) for value in row) for row in unique.iter_rows()]
 
 
 def _finite_limit(value) -> float | None:
@@ -632,9 +692,9 @@ def control_chart(spec: PlotSpec):
     ucl_series = numeric(data, spec.params["ucl"])
     lcl_series = numeric(data, spec.params["lcl"])
 
-    def first_finite(series: pd.Series) -> float:
-        finite = series.dropna()
-        return float(finite.iloc[0]) if len(finite) else float("nan")
+    def first_finite(series: pl.Series) -> float:
+        finite = series.drop_nulls().to_numpy()
+        return float(finite[0]) if len(finite) else float("nan")
 
     center = first_finite(center_series)
     ucl = first_finite(ucl_series)
@@ -644,36 +704,37 @@ def control_chart(spec: PlotSpec):
     if len(x_columns) > 1:
         levels = _nested_x_levels(data, x_columns)
         lookup = {level: index for index, level in enumerate(levels)}
-        labels = data[x_columns].apply(
-            lambda row: " / ".join(_x_value_label(value) for value in row),
-            axis=1,
-        )
-        positions = labels.map(lookup).to_numpy(dtype=float)
+        labels = [
+            " / ".join(_x_value_label(value) for value in row)
+            for row in data.select(x_columns).iter_rows()
+        ]
+        positions = np.array([lookup[label] for label in labels], dtype=float)
         ax.set_xticks(range(len(levels)), levels)
         x_display = x_display or " / ".join(x_columns)
     elif len(x_columns) == 1:
         x = data[x_columns[0]]
         x_display = x_display or x_columns[0]
-        if pd.api.types.is_numeric_dtype(x) and not x.isna().any():
-            positions = x.to_numpy(dtype=float)
+        if dtypes.is_numeric(x.dtype) and x.null_count() == 0:
+            positions = x.cast(pl.Float64, strict=False).to_numpy()
         else:
-            positions = np.arange(len(data), dtype=float)
+            positions = np.arange(data.height, dtype=float)
             ax.set_xticks(positions)
-            ax.set_xticklabels([_x_value_label(value) for value in x])
-    elif pd.api.types.is_numeric_dtype(x):
-        positions = x.to_numpy(dtype=float)
+            ax.set_xticklabels([_x_value_label(value) for value in x.to_list()])
+    elif dtypes.is_numeric(x.dtype):
+        positions = x.cast(pl.Float64, strict=False).to_numpy()
         x_display = x_display or str(x_name)
     else:
-        positions = np.arange(len(data), dtype=float)
+        positions = np.arange(data.height, dtype=float)
         ax.set_xticks(positions)
-        ax.set_xticklabels([_x_value_label(value) for value in x])
+        ax.set_xticklabels([_x_value_label(value) for value in x.to_list()])
         x_display = x_display or str(x_name)
-    ax.plot(positions, y, marker="o", color=color(0), linewidth=1.4, markersize=4)
-    variable = center_series.nunique(dropna=True) > 1 or ucl_series.nunique(dropna=True) > 1
+    y_values = y.to_numpy()
+    ax.plot(positions, y_values, marker="o", color=color(0), linewidth=1.4, markersize=4)
+    variable = center_series.drop_nulls().n_unique() > 1 or ucl_series.drop_nulls().n_unique() > 1
     if variable:
-        ax.step(positions, center_series, where="mid", color="#2e7d32", linewidth=1.3)
-        ax.step(positions, ucl_series, where="mid", color="#dc2626", linestyle="-", linewidth=1.3)
-        ax.step(positions, lcl_series, where="mid", color="#dc2626", linestyle="-", linewidth=1.3)
+        ax.step(positions, center_series.to_numpy(), where="mid", color="#2e7d32", linewidth=1.3)
+        ax.step(positions, ucl_series.to_numpy(), where="mid", color="#dc2626", linestyle="-", linewidth=1.3)
+        ax.step(positions, lcl_series.to_numpy(), where="mid", color="#dc2626", linestyle="-", linewidth=1.3)
     else:
         if np.isfinite(center):
             ax.axhline(center, color="#2e7d32", linewidth=1.3)
@@ -702,7 +763,7 @@ def control_chart(spec: PlotSpec):
             bbox={"boxstyle": "round,pad=0.15", "facecolor": "white", "edgecolor": "none", "alpha": 0.85},
         )
     if "Phase" in data.columns:
-        phases = data["Phase"].astype(str).to_numpy()
+        phases = data["Phase"].cast(pl.String, strict=False).to_list()
         for index in range(1, len(phases)):
             if phases[index] != phases[index - 1]:
                 boundary = (positions[index - 1] + positions[index]) / 2
@@ -711,20 +772,20 @@ def control_chart(spec: PlotSpec):
     status_name = spec.params.get("status", "Status")
     status = data[status_name] if status_name in data.columns else None
     if status is not None:
-        status_str = status.astype(str)
-        out_mask = (status_str == "out").to_numpy()
-        rule_mask = status_str.str.startswith("rule", na=False).to_numpy()
+        status_str = status.cast(pl.String, strict=False)
+        out_mask = (status_str == "out").fill_null(False).to_numpy()
+        rule_mask = status_str.str.starts_with("rule").fill_null(False).to_numpy()
         if out_mask.any():
-            ax.scatter(positions[out_mask], y.to_numpy()[out_mask], color=color(4), s=48, zorder=5, label="Out of control")
+            ax.scatter(positions[out_mask], y_values[out_mask], color=color(4), s=48, zorder=5, label="Out of control")
             legend_needed = True
         if rule_mask.any():
-            ax.scatter(positions[rule_mask], y.to_numpy()[rule_mask], color=color(6), s=48, zorder=5, label="Rule violation")
+            ax.scatter(positions[rule_mask], y_values[rule_mask], color=color(6), s=48, zorder=5, label="Rule violation")
             legend_needed = True
     else:
         if np.isfinite(ucl) and np.isfinite(lcl):
-            out = (y > ucl) | (y < lcl)
+            out = (y_values > ucl) | (y_values < lcl)
             if out.any():
-                ax.scatter(positions[out.to_numpy()], y.to_numpy()[out.to_numpy()], color=color(4), s=45, zorder=5)
+                ax.scatter(positions[out], y_values[out], color=color(4), s=45, zorder=5)
     if legend_needed:
         ax.legend(frameon=False, fontsize=8)
     rotate_labels(ax)
@@ -739,14 +800,17 @@ def survival(spec: PlotSpec):
     group_name = spec.params.get("group")
     figure = new_figure()
     ax = figure.add_subplot(111)
-    groups = data.groupby(group_name, dropna=False) if group_name and group_name in data.columns else [(None, data)]
+    groups = group_frames(data, group_name) if group_name and group_name in data.columns else [("All", data)]
     for index, (label, chunk) in enumerate(groups):
-        chunk = chunk.assign(__time=numeric(chunk, time_name)).sort_values("__time", kind="stable")
-        x = numeric(chunk, time_name)
-        y = numeric(chunk, survival_name)
-        ax.step(x, y, where="post", color=color(index), linewidth=2, label=str(label) if label is not None else "All")
+        time_values = numeric(chunk, time_name).to_numpy()
+        order = np.argsort(time_values, kind="stable")
+        x = time_values[order]
+        y = numeric(chunk, survival_name).to_numpy()[order]
+        ax.step(x, y, where="post", color=color(index), linewidth=2, label=str(label) if group_name else "All")
         if "lower" in spec.params and "upper" in spec.params:
-            ax.fill_between(x, numeric(chunk, spec.params["lower"]), numeric(chunk, spec.params["upper"]), step="post", color=color(index), alpha=0.12)
+            lower = numeric(chunk, spec.params["lower"]).to_numpy()[order]
+            upper = numeric(chunk, spec.params["upper"]).to_numpy()[order]
+            ax.fill_between(x, lower, upper, step="post", color=color(index), alpha=0.12)
     if group_name:
         ax.legend(title=str(group_name), frameon=False, fontsize=8)
     style_axes(ax, spec.title or "Kaplan-Meier Survival", "Time", spec.params.get("ylabel", "Survival Probability"))
@@ -760,17 +824,17 @@ def forecast(spec: PlotSpec):
     forecast_name = spec.params["forecast"]
     figure = new_figure()
     ax = figure.add_subplot(111)
-    x = data[x_name].astype(str)
-    actual = pd.to_numeric(data[actual_name], errors="coerce")
-    predicted = pd.to_numeric(data[forecast_name], errors="coerce")
+    x = data[x_name].cast(pl.String, strict=False).to_list()
+    actual = numeric(data, actual_name).to_numpy()
+    predicted = numeric(data, forecast_name).to_numpy()
     ax.plot(x, actual, color=color(0), linewidth=1.8, label="Actual", marker="o", markersize=3)
     ax.plot(x, predicted, color=color(1), linewidth=1.8, label="Forecast", marker="o", markersize=3)
     if "lower" in spec.params and "upper" in spec.params:
-        lower = pd.to_numeric(data[spec.params["lower"]], errors="coerce")
-        upper = pd.to_numeric(data[spec.params["upper"]], errors="coerce")
+        lower = numeric(data, spec.params["lower"]).to_numpy()
+        upper = numeric(data, spec.params["upper"]).to_numpy()
         ax.fill_between(range(len(x)), lower, upper, color=color(1), alpha=0.15)
     step = max(1, len(x) // 12)
-    ax.set_xticks(range(0, len(x), step), [x.iloc[i] for i in range(0, len(x), step)], rotation=45, ha="right")
+    ax.set_xticks(range(0, len(x), step), [x[index] for index in range(0, len(x), step)], rotation=45, ha="right")
     ax.legend(frameon=False)
     style_axes(ax, spec.title or "Forecast", str(x_name), "Value")
     return figure
@@ -778,13 +842,13 @@ def forecast(spec: PlotSpec):
 
 def decomposition(spec: PlotSpec):
     data = frame(spec)
-    x = data["Index"] if "Index" in data.columns else range(len(data))
+    x = data["Index"].to_numpy() if "Index" in data.columns else np.arange(data.height)
     figure = new_figure(8, 7)
     components = ["Observed", "Trend", "Seasonal", "Residual"]
     for index, component in enumerate(components):
         ax = figure.add_subplot(len(components), 1, index + 1)
         if component in data.columns:
-            ax.plot(x, numeric(data, component), color=color(index), linewidth=1.4)
+            ax.plot(x, numeric(data, component).to_numpy(), color=color(index), linewidth=1.4)
         ax.set_ylabel(component, fontsize=9)
         ax.tick_params(labelsize=7)
         if index == 0:
@@ -819,25 +883,43 @@ def density(spec: PlotSpec):
     ax = figure.add_subplot(111)
     if group_name and group_name in data.columns:
         plotted = False
-        for index, (label, chunk) in enumerate(data.groupby(group_name, dropna=False, sort=True)):
-            values = numeric(chunk, name).dropna()
-            if len(values) > 1 and values.nunique(dropna=True) > 1:
-                values.plot.kde(ax=ax, color=color(index), label=str(label))
+        for index, (label, chunk) in enumerate(group_frames(data, group_name)):
+            values = numeric(chunk, name).drop_nulls().to_numpy()
+            if len(values) > 1 and np.unique(values).size > 1:
+                _plot_kde(ax, values, color(index), label)
                 plotted = True
         if not plotted:
-            all_values = numeric(data, name).dropna()
+            all_values = numeric(data, name).drop_nulls().to_numpy()
             if len(all_values):
                 ax.hist(all_values, bins=bins, density=True, color=color(0), alpha=0.4)
         else:
             ax.legend(title=str(group_name), frameon=False, fontsize=8)
     else:
-        values = numeric(data, name).dropna()
-        if len(values) > 1 and values.nunique(dropna=True) > 1:
-            values.plot.kde(ax=ax, color=color(0))
+        values = numeric(data, name).drop_nulls().to_numpy()
+        if len(values) > 1 and np.unique(values).size > 1:
+            _plot_kde(ax, values, color(0), None)
         elif len(values):
             ax.hist(values, bins=bins, density=True, color=color(0), alpha=0.4)
     style_axes(ax, spec.title or f"Density of {name}", str(name), "Density")
     return figure
+
+
+def _plot_kde(ax, values: np.ndarray, line_color: str, label: str | None) -> None:
+    grid = np.linspace(float(values.min()), float(values.max()), 200)
+    density = stats.gaussian_kde(values)(grid)
+    ax.plot(grid, density, color=line_color, label=label)
+
+
+def _moving_average(values: np.ndarray, window: int) -> np.ndarray:
+    result = np.empty(len(values), dtype=float)
+    half = window // 2
+    for index in range(len(values)):
+        left = index - half
+        right = index + half + 1 if window % 2 else index + half
+        left = max(0, left)
+        right = min(len(values), max(right, left + 1))
+        result[index] = float(np.mean(values[left:right]))
+    return result
 
 
 def _apply_options(ax, spec: PlotSpec, data=None, x_name=None, y_name=None):
@@ -868,16 +950,16 @@ def _apply_options(ax, spec: PlotSpec, data=None, x_name=None, y_name=None):
         except (TypeError, ValueError):
             continue
     if params.get("smooth") and data is not None and x_name and y_name and x_name in data.columns and y_name in data.columns:
-        if pd.api.types.is_datetime64_any_dtype(data[x_name]):
-            x = pd.Series(mdates.date2num(pd.to_datetime(data[x_name])), index=data.index)
+        if dtypes.is_temporal(data[x_name].dtype):
+            x = date_numeric(data[x_name])
         else:
-            x = pd.to_numeric(data[x_name], errors="coerce")
-        y = pd.to_numeric(data[y_name], errors="coerce")
-        mask = x.notna() & y.notna()
-        if mask.sum() > 1 and x[mask].nunique() > 1:
+            x = numeric(data, x_name).to_numpy()
+        y = numeric(data, y_name).to_numpy()
+        mask = np.isfinite(x) & np.isfinite(y)
+        if mask.sum() > 1 and np.unique(x[mask]).size > 1:
             method = str(params.get("smooth_method") or "linear").lower()
-            x_values = x[mask].to_numpy(dtype=float)
-            y_values = y[mask].to_numpy(dtype=float)
+            x_values = x[mask].astype(float)
+            y_values = y[mask].astype(float)
             order = np.argsort(x_values)
             x_values = x_values[order]
             y_values = y_values[order]
@@ -900,7 +982,7 @@ def _apply_options(ax, spec: PlotSpec, data=None, x_name=None, y_name=None):
                     method = "linear"
             if method in {"moving average", "moving-average", "ma"}:
                 window = max(3, min(len(x_values) // 8, 25))
-                series = pd.Series(y_values).rolling(window=window, center=True, min_periods=1).mean()
+                series = _moving_average(y_values, window)
                 ax.plot(x_values, series, color=color(1), linewidth=2, label=f"Moving average ({window})")
             if method == "linear":
                 coefficients = np.polyfit(x_values, y_values, 1)
@@ -912,7 +994,7 @@ def _apply_options(ax, spec: PlotSpec, data=None, x_name=None, y_name=None):
 def _add_secondary(
     ax,
     spec: PlotSpec,
-    data: pd.DataFrame,
+    data: pl.DataFrame,
     x_name: str,
     categories: list[str] | None = None,
 ):
@@ -933,26 +1015,28 @@ def _add_secondary(
         "markersize": _float_param(spec.params, "y2_marker_size", 5),
         "label": str(y2_name),
     }
-    numeric_y = pd.to_numeric(data[y2_name], errors="coerce")
+    numeric_y = numeric(data, y2_name)
     if categories is not None:
-        keys = data[x_name].fillna("(missing)").astype(str)
-        secondary = numeric_y.groupby(keys).sum().reindex(categories)
+        keys = data[x_name].cast(pl.String, strict=False).fill_null("(missing)")
+        totals = pl.DataFrame({"__key": keys, "__value": numeric_y}).group_by("__key", maintain_order=True).agg(pl.col("__value").sum())
+        totals_map = dict(zip(totals["__key"].to_list(), totals["__value"].to_list()))
+        secondary = np.array([totals_map.get(category, np.nan) for category in categories], dtype=float)
         ax2.plot(
             np.arange(len(categories), dtype=float),
-            secondary.to_numpy(dtype=float),
+            secondary,
             **style,
         )
     elif _is_date_like(data[x_name]):
-        datetime_x = _to_datetime(data[x_name])
-        order = np.argsort(datetime_x.to_numpy())
-        ax2.plot(datetime_x.iloc[order], numeric_y.iloc[order], **style)
+        datetime_x = _to_datetime(data[x_name]).to_numpy()
+        order = np.argsort(datetime_x)
+        ax2.plot(datetime_x[order], numeric_y.to_numpy()[order], **style)
     else:
-        numeric_x = pd.to_numeric(data[x_name], errors="coerce")
-        if numeric_x.notna().sum() == len(numeric_x):
-            order = np.argsort(numeric_x.to_numpy(dtype=float), kind="stable")
-            ax2.plot(numeric_x.iloc[order], numeric_y.iloc[order], **style)
+        numeric_x = numeric(data, x_name)
+        if numeric_x.null_count() == 0:
+            order = np.argsort(numeric_x.to_numpy(), kind="stable")
+            ax2.plot(numeric_x.gather(order).to_numpy(), numeric_y.gather(order).to_numpy(), **style)
         else:
-            ax2.plot(data[x_name], numeric_y, **style)
+            ax2.plot(data[x_name].to_numpy(), numeric_y.to_numpy(), **style)
     ax2.set_ylabel(str(y2_name))
     ax2.grid(False)
     handles, labels = ax.get_legend_handles_labels()
@@ -970,11 +1054,11 @@ def violin(spec: PlotSpec):
     ax = figure.add_subplot(111)
     if group_name and group_name in data.columns:
         groups, labels = [], []
-        for label, chunk in data.groupby(group_name, dropna=False, sort=True):
-            values = numeric(chunk, value_name).dropna()
+        for label, chunk in group_frames(data, group_name):
+            values = numeric(chunk, value_name).drop_nulls().to_numpy()
             if len(values) > 1:
-                groups.append(values.to_numpy())
-                labels.append("Missing" if pd.isna(label) else str(label))
+                groups.append(values)
+                labels.append(label)
         if groups:
             parts = ax.violinplot(groups, showmeans=True, showextrema=False)
             for index, body in enumerate(parts["bodies"]):
@@ -985,7 +1069,7 @@ def violin(spec: PlotSpec):
         rotate_labels(ax)
         style_axes(ax, spec.title or f"{value_name} by {group_name}", str(group_name), str(value_name))
     else:
-        values = numeric(data, value_name).dropna()
+        values = numeric(data, value_name).drop_nulls().to_numpy()
         if len(values) > 1:
             parts = ax.violinplot([values], showmeans=True, showextrema=False)
             for body in parts["bodies"]:
@@ -1005,17 +1089,17 @@ def strip(spec: PlotSpec):
     ax = figure.add_subplot(111)
     if group_name and group_name in data.columns:
         labels = []
-        for index, (label, chunk) in enumerate(data.groupby(group_name, dropna=False, sort=True)):
-            values = numeric(chunk, value_name).dropna()
+        for index, (label, chunk) in enumerate(group_frames(data, group_name)):
+            values = numeric(chunk, value_name).drop_nulls().to_numpy()
             jitter = rng.uniform(-0.18, 0.18, len(values))
             ax.scatter(index + 1 + jitter, values, s=26, alpha=0.75, color=color(index))
-            labels.append("Missing" if pd.isna(label) else str(label))
+            labels.append(label)
         ax.set_xticks(range(1, len(labels) + 1))
         ax.set_xticklabels(labels)
         rotate_labels(ax)
         style_axes(ax, spec.title or f"{value_name} by {group_name}", str(group_name), str(value_name))
     else:
-        values = numeric(data, value_name).dropna()
+        values = numeric(data, value_name).drop_nulls().to_numpy()
         jitter = rng.uniform(-0.18, 0.18, len(values))
         ax.scatter(jitter, values, s=26, alpha=0.75, color=color(0))
         style_axes(ax, spec.title or f"Strip Plot: {value_name}", "", str(value_name))
@@ -1026,14 +1110,11 @@ def strip(spec: PlotSpec):
 def sixpack(spec: PlotSpec):
     data = frame(spec)
     name = spec.params["column"]
-    values = numeric(data, name).dropna()
+    values = numeric(data, name).drop_nulls().to_numpy()
     boxcox_lambda = spec.params.get("boxcox_lambda")
     if boxcox_lambda is not None and len(values) and (values > 0).all():
         try:
-            values = pd.Series(
-                stats.boxcox(values.to_numpy(dtype=float), float(boxcox_lambda)),
-                index=values.index,
-            )
+            values = stats.boxcox(values, float(boxcox_lambda))
         except Exception:
             pass
     lsl = spec.params.get("lsl")
@@ -1054,8 +1135,8 @@ def sixpack(spec: PlotSpec):
     elif distribution in {"normal", "", "boxcox", "box-cox"} and len(values) > 2:
         know_mean = spec.params.get("mean")
         know_std = spec.params.get("std_overall")
-        mean = float(know_mean) if know_mean is not None else float(values.mean())
-        std = float(know_std) if know_std is not None else float(values.std(ddof=1))
+        mean = float(know_mean) if know_mean is not None else float(np.mean(values))
+        std = float(know_std) if know_std is not None else float(np.std(values, ddof=1))
         if std > 0:
             xs = np.linspace(values.min(), values.max(), 300)
             ax.plot(xs, stats.norm.pdf(xs, mean, std), color=color(1), linewidth=2)
@@ -1066,7 +1147,7 @@ def sixpack(spec: PlotSpec):
 
     ax = figure.add_subplot(2, 3, 2)
     ax.plot(np.arange(1, len(values) + 1), values, marker="o", markersize=3, color=color(0), linewidth=1.1)
-    ax.axhline(float(values.mean()), color="#2e7d32", linewidth=1.2)
+    ax.axhline(float(np.mean(values)), color="#2e7d32", linewidth=1.2)
     style_axes(ax, "Run Chart", "Observation", str(name))
 
     ax = figure.add_subplot(2, 3, 3)
@@ -1079,33 +1160,33 @@ def sixpack(spec: PlotSpec):
     style_axes(ax, "Normal Probability Plot", "Theoretical Quantiles", "Ordered Values")
 
     ax = figure.add_subplot(2, 3, 5)
-    moving = values.diff().abs().dropna()
+    moving = np.abs(np.diff(values))
     ax.plot(np.arange(1, len(moving) + 1), moving, marker="o", markersize=3, color=color(1), linewidth=1.1)
     if len(moving):
-        ax.axhline(float(moving.mean()), color="#2e7d32", linewidth=1.2)
+        ax.axhline(float(np.mean(moving)), color="#2e7d32", linewidth=1.2)
     style_axes(ax, "Moving Range", "Observation", "Moving Range")
 
     ax = figure.add_subplot(2, 3, 6)
     columns = ["Metric", "Value"]
     rows = [
         ("N", len(values)),
-        ("Mean", float(values.mean()) if len(values) else np.nan),
-        ("Std Dev", float(values.std(ddof=1)) if len(values) > 1 else np.nan),
-        ("Min", float(values.min()) if len(values) else np.nan),
-        ("Median", float(values.median()) if len(values) else np.nan),
-        ("Max", float(values.max()) if len(values) else np.nan),
+        ("Mean", float(np.mean(values)) if len(values) else np.nan),
+        ("Std Dev", float(np.std(values, ddof=1)) if len(values) > 1 else np.nan),
+        ("Min", float(np.min(values)) if len(values) else np.nan),
+        ("Median", float(np.median(values)) if len(values) else np.nan),
+        ("Max", float(np.max(values)) if len(values) else np.nan),
     ]
-    if lsl is not None and usl is not None and len(values) > 1 and values.std() > 0:
+    if lsl is not None and usl is not None and len(values) > 1 and np.std(values, ddof=1) > 0:
         known_cp = spec.params.get("cp")
         known_cpk = spec.params.get("cpk")
         if known_cp is not None:
             cp = float(known_cp)
         else:
-            cp = (usl - lsl) / (6 * values.std(ddof=1))
+            cp = (usl - lsl) / (6 * np.std(values, ddof=1))
         if known_cpk is not None:
             cpk = float(known_cpk)
         else:
-            cpk = min((usl - values.mean()) / (3 * values.std(ddof=1)), (values.mean() - lsl) / (3 * values.std(ddof=1)))
+            cpk = min((usl - np.mean(values)) / (3 * np.std(values, ddof=1)), (np.mean(values) - lsl) / (3 * np.std(values, ddof=1)))
         rows.extend([("Cp", float(cp)), ("Cpk", float(cpk))])
     ax.axis("off")
     table = ax.table(cellText=[[k, f"{v:.6g}" if isinstance(v, (int, float, np.floating)) else str(v)] for k, v in rows], colLabels=columns, loc="center")

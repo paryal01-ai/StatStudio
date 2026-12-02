@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
+
+from statstudio.core import dtypes
 
 CONTINUOUS = "continuous"
 NOMINAL = "nominal"
@@ -49,19 +52,12 @@ ROLE_ENCODINGS: dict[str, tuple[str, ...]] = {
 
 HIGH_CARDINALITY_CUTOFF = 10
 TARGET_SMOOTHING = 10.0
-# SVM and neural models scale internally in a Pipeline, so continuous predictors
-# default to passthrough rather than being standardized twice.
 STANDARDIZE_FAMILIES: set[str] = set()
 
 
 def _label(value: Any) -> str | None:
-    if value is None:
+    if value is None or dtypes.is_missing(value):
         return None
-    try:
-        if pd.isna(value):
-            return None
-    except (TypeError, ValueError):
-        pass
     if isinstance(value, (bool, np.bool_)):
         return "True" if bool(value) else "False"
     if isinstance(value, (int, np.integer)):
@@ -74,6 +70,10 @@ def _label(value: Any) -> str | None:
     return str(value)
 
 
+def _labels(series: pl.Series) -> pl.Series:
+    return pl.Series("", [_label(value) for value in series.to_list()], dtype=pl.Utf8)
+
+
 def _numeric_key(value: str) -> tuple[int, float, str]:
     try:
         return (0, float(value), value)
@@ -81,8 +81,8 @@ def _numeric_key(value: str) -> tuple[int, float, str]:
         return (1, 0.0, value)
 
 
-def _sorted_levels(labels: pd.Series, order: Sequence[Any] | None = None) -> list[str]:
-    present = {label for label in labels.dropna().tolist() if label is not None}
+def _sorted_levels(labels: pl.Series, order: Sequence[Any] | None = None) -> list[str]:
+    present = {label for label in labels.to_list() if label is not None}
     if order:
         ordered = [str(value) for value in order if str(value) in present]
         remaining = sorted(present - set(ordered), key=_numeric_key)
@@ -90,22 +90,22 @@ def _sorted_levels(labels: pd.Series, order: Sequence[Any] | None = None) -> lis
     return sorted(present, key=_numeric_key)
 
 
-def data_type(series: pd.Series) -> str:
+def data_type(series: pl.Series) -> str:
     """Human-readable storage type for the encoding review dialog."""
     dtype = series.dtype
-    if pd.api.types.is_bool_dtype(dtype):
+    if dtypes.is_boolean(dtype):
         return "boolean"
-    if pd.api.types.is_numeric_dtype(dtype):
+    if dtypes.is_numeric(dtype):
         return "numeric"
-    if pd.api.types.is_datetime64_any_dtype(dtype):
+    if dtypes.is_temporal(dtype):
         return "datetime"
-    if isinstance(dtype, pd.CategoricalDtype):
+    if dtypes.is_categorical(dtype):
         return "categorical"
     return "text"
 
 
 def detect_role(
-    series: pd.Series,
+    series: pl.Series,
     declared_modeling_type: str | None = None,
     *,
     n_distinct: int | None = None,
@@ -115,14 +115,14 @@ def detect_role(
         return ORDINAL
     if declared in {"nominal", "categorical"}:
         return NOMINAL
-    if declared in {"continuous", "numeric"} and pd.api.types.is_numeric_dtype(series.dtype):
+    if declared in {"continuous", "numeric"} and dtypes.is_numeric(series.dtype):
         return CONTINUOUS
-    distinct = int(series.nunique(dropna=True) if n_distinct is None else n_distinct)
-    if isinstance(series.dtype, pd.CategoricalDtype):
-        return ORDINAL if series.dtype.ordered else NOMINAL
-    if pd.api.types.is_bool_dtype(series.dtype):
+    distinct = int(series.drop_nulls().n_unique() if n_distinct is None else n_distinct)
+    if dtypes.is_categorical(series.dtype):
+        return NOMINAL
+    if dtypes.is_boolean(series.dtype):
         return BINARY
-    if pd.api.types.is_numeric_dtype(series.dtype):
+    if dtypes.is_numeric(series.dtype):
         return BINARY if distinct == 2 else CONTINUOUS
     if distinct == 2:
         return BINARY
@@ -173,7 +173,7 @@ class EncodingSpec:
 
 
 def resolve_specs(
-    frame: pd.DataFrame,
+    frame: pl.DataFrame,
     columns: Sequence[str],
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None,
     *,
@@ -197,13 +197,12 @@ def resolve_specs(
         if column not in frame.columns:
             continue
         series = frame[column]
-        n_distinct = int(series.nunique(dropna=True))
+        n_distinct = int(series.drop_nulls().n_unique())
         choice = provided.get(column, {})
         role = str(choice.get("role") or "").strip().lower()
         if role not in ROLES:
-            declared = (frame.attrs.get("modeling_types") or {}).get(column)
-            role = detect_role(series, declared, n_distinct=n_distinct)
-        elif role == CONTINUOUS and not pd.api.types.is_numeric_dtype(series.dtype):
+            role = detect_role(series, None, n_distinct=n_distinct)
+        elif role == CONTINUOUS and not dtypes.is_numeric(series.dtype):
             raise ValueError(
                 f"Predictor '{column}' is not numeric; choose a categorical role instead of Continuous."
             )
@@ -212,48 +211,51 @@ def resolve_specs(
             encoding = suggest_encoding(role, n_distinct, model_family, cutoff=cutoff)
         order = [str(value) for value in (choice.get("order") or [])]
         if not order and role == ORDINAL:
-            labels = series.map(_label)
-            if isinstance(series.dtype, pd.CategoricalDtype) and series.dtype.ordered:
-                order = _sorted_levels(labels, [str(value) for value in series.cat.categories])
-            else:
-                order = _sorted_levels(labels)
+            order = _sorted_levels(_labels(series))
         specs.append(EncodingSpec(column=column, role=role, encoding=encoding, order=order))
     return specs
 
 
+def _target_pairs(labels: pl.Series, targets: Any):
+    label_values = labels.to_list()
+    target_values = np.asarray(targets, dtype=float)
+    for label, target in zip(label_values, target_values):
+        if label is None or not np.isfinite(target):
+            continue
+        yield label, float(target)
+
+
 def _smoothed_target(
-    labels: pd.Series,
-    targets: pd.Series,
+    labels: pl.Series,
+    targets: Any,
     prior: float,
     smoothing: float,
 ) -> dict[str, float]:
     mapping: dict[str, float] = {}
-    valid = labels.notna() & targets.notna()
-    grouped = targets[valid].groupby(labels[valid])
-    for level, values in grouped:
-        count = float(values.count())
-        mean = float(values.mean())
-        mapping[str(level)] = (count * mean + smoothing * prior) / (count + smoothing)
+    seen: dict[str, list[float]] = {}
+    for label, target in _target_pairs(labels, targets):
+        seen.setdefault(label, []).append(target)
+    for label, values in seen.items():
+        count = float(len(values))
+        mapping[label] = (count * float(np.mean(values)) + smoothing * prior) / (count + smoothing)
     return mapping
 
 
 def _target_stats(
-    labels: pd.Series,
-    targets: pd.Series,
+    labels: pl.Series,
+    targets: Any,
 ) -> tuple[dict[str, float], dict[str, float]]:
-    valid = labels.notna() & targets.notna()
-    grouped = targets[valid].groupby(labels[valid])
     sums: dict[str, float] = {}
     counts: dict[str, float] = {}
-    for level, values in grouped:
-        sums[str(level)] = float(values.sum())
-        counts[str(level)] = float(values.count())
+    for label, target in _target_pairs(labels, targets):
+        sums[label] = sums.get(label, 0.0) + target
+        counts[label] = counts.get(label, 0.0) + 1.0
     return sums, counts
 
 
 def _leave_one_out_encoding(
-    labels: pd.Series,
-    full: pd.Series,
+    labels: pl.Series,
+    full: pl.Series,
     targets: np.ndarray,
     oof_mask: np.ndarray,
     sums: Mapping[str, float],
@@ -261,17 +263,21 @@ def _leave_one_out_encoding(
     prior: float,
     smoothing: float,
 ) -> np.ndarray:
-    target_series = pd.Series(np.asarray(targets, dtype=float), index=labels.index)
-    level_counts = labels.map(lambda value: counts.get(value, 0.0) if value is not None else 0.0)
-    level_sums = labels.map(lambda value: sums.get(value, 0.0) if value is not None else 0.0)
-    loo_count = level_counts - 1.0
-    denominator = loo_count + smoothing
-    numerator = (level_sums - target_series) + smoothing * prior
-    oof = numerator / denominator
-    oof = oof.where(labels.notna() & (loo_count > 0.0), full)
-    values = full.to_numpy(dtype=float).copy()
-    mask = np.asarray(oof_mask, dtype=bool)
-    values[mask] = oof.to_numpy(dtype=float)[mask]
+    label_values = labels.to_list()
+    full_values = full.cast(pl.Float64, strict=False).to_numpy()
+    target_values = np.asarray(targets, dtype=float)
+    values = full_values.copy()
+    for index, (label, target) in enumerate(zip(label_values, target_values)):
+        if label is None:
+            continue
+        count = float(counts.get(label, 0.0))
+        total = float(sums.get(label, 0.0))
+        loo_count = count - 1.0
+        if loo_count > 0.0:
+            oof = (total - target + smoothing * prior) / (loo_count + smoothing)
+            values[index] = oof
+    outside = ~np.asarray(oof_mask, dtype=bool)
+    values[outside] = full_values[outside]
     return values
 
 
@@ -306,7 +312,7 @@ class ColumnEncoder:
 
     def fit(
         self,
-        series: pd.Series,
+        series: pl.Series,
         y: np.ndarray | None = None,
         *,
         classification: bool = False,
@@ -314,14 +320,14 @@ class ColumnEncoder:
     ) -> "ColumnEncoder":
         encoding = self.spec.encoding
         if encoding in {PASSTHROUGH, STANDARDIZE}:
-            numeric = pd.to_numeric(series, errors="coerce")
-            finite = numeric[np.isfinite(numeric)]
-            self.mean = float(finite.mean()) if len(finite) else 0.0
-            std = float(finite.std(ddof=0)) if len(finite) else 0.0
+            array = series.cast(pl.Float64, strict=False).to_numpy()
+            finite = array[np.isfinite(array)]
+            self.mean = float(np.mean(finite)) if len(finite) else 0.0
+            std = float(np.std(finite, ddof=0)) if len(finite) else 0.0
             self.std = std if std > 0 and np.isfinite(std) else 1.0
             return self
 
-        labels = series.map(_label)
+        labels = _labels(series)
         self.levels = _sorted_levels(labels, self.spec.order)
         if encoding == ORDINAL_CODE:
             self.mapping = {level: float(index) for index, level in enumerate(self.levels)}
@@ -331,8 +337,8 @@ class ColumnEncoder:
                 if len(self.levels) > 1:
                     self.mapping[self.levels[-1]] = 1.0
         elif encoding == FREQUENCY:
-            total = max(1, int(labels.notna().sum()))
-            counts = labels.value_counts()
+            total = max(1, int(labels.drop_nulls().len()))
+            counts = Counter(label for label in labels.to_list() if label is not None)
             self.counts = {str(level): float(count) / total for level, count in counts.items()}
         elif encoding == TARGET:
             self._fit_target(labels, y, classification, class_labels)
@@ -340,25 +346,25 @@ class ColumnEncoder:
 
     def _fit_target(
         self,
-        labels: pd.Series,
+        labels: pl.Series,
         y: np.ndarray | None,
         classification: bool,
         class_labels: Sequence[str] | None,
     ) -> None:
         if y is None or len(y) == 0:
             self.spec = EncodingSpec(self.column, self.spec.role, FREQUENCY, self.spec.order)
-            total = max(1, int(labels.notna().sum()))
-            self.counts = {str(level): float(count) / total for level, count in labels.value_counts().items()}
+            total = max(1, int(labels.drop_nulls().len()))
+            counts = Counter(label for label in labels.to_list() if label is not None)
+            self.counts = {str(level): float(count) / total for level, count in counts.items()}
             return
-        target = pd.Series(np.asarray(y, dtype=float))
-        target.index = labels.index
+        target = np.asarray(y, dtype=float)
         if classification:
-            codes = sorted(pd.unique(target.dropna()).tolist())
+            codes = sorted(np.unique(target[np.isfinite(target)]).tolist())
             self.class_labels = (
                 [str(value) for value in codes] if class_labels is None else [str(value) for value in class_labels]
             )
             if len(codes) <= 2:
-                self.prior = float(target.mean()) if target.notna().any() else 0.0
+                self.prior = float(target.mean()) if np.isfinite(target).any() else 0.0
                 self.mapping = _smoothed_target(labels, target, self.prior, self.smoothing)
                 self._target_sums, self._target_counts = _target_stats(labels, target)
                 self.target_columns = [self.column]
@@ -373,48 +379,51 @@ class ColumnEncoder:
                     index = int(code)
                     label = self.class_labels[index] if 0 <= index < len(self.class_labels) else str(code)
                     binary = (target == float(code)).astype(float)
-                    prior = float(binary.mean()) if binary.notna().any() else 0.0
+                    prior = float(binary.mean()) if np.isfinite(binary).any() else 0.0
                     self._class_priors[label] = prior
                     self._class_sums[label], self._class_counts[label] = _target_stats(labels, binary)
                     self._class_maps[label] = _smoothed_target(labels, binary, prior, self.smoothing)
         else:
-            self.prior = float(target.mean()) if target.notna().any() else 0.0
+            self.prior = float(target.mean()) if np.isfinite(target).any() else 0.0
             self.mapping = _smoothed_target(labels, target, self.prior, self.smoothing)
             self._target_sums, self._target_counts = _target_stats(labels, target)
             self.target_columns = [self.column]
 
-    def transform(self, series: pd.Series, y: np.ndarray | None = None, oof_mask: np.ndarray | None = None) -> pd.DataFrame:
+    def transform(self, series: pl.Series, y: np.ndarray | None = None, oof_mask: np.ndarray | None = None) -> pl.DataFrame:
         encoding = self.spec.encoding
-        index = series.index
         if encoding == PASSTHROUGH:
-            return pd.DataFrame({self.column: pd.to_numeric(series, errors="coerce").to_numpy(dtype=float)}, index=index)
+            return pl.DataFrame({self.column: series.cast(pl.Float64, strict=False)})
         if encoding == STANDARDIZE:
-            values = pd.to_numeric(series, errors="coerce").to_numpy(dtype=float)
-            return pd.DataFrame({self.column: (values - self.mean) / self.std}, index=index)
+            array = series.cast(pl.Float64, strict=False).to_numpy()
+            return pl.DataFrame({self.column: (array - self.mean) / self.std})
 
-        labels = series.map(_label)
+        labels = _labels(series)
+        label_values = labels.to_list()
         if encoding == ORDINAL_CODE:
-            values = labels.map(lambda value: self.mapping.get(value, -1.0) if value is not None else -1.0)
-            return pd.DataFrame({self.column: values.to_numpy(dtype=float)}, index=index)
+            values = [self.mapping.get(label, -1.0) if label is not None else -1.0 for label in label_values]
+            return pl.DataFrame({self.column: values})
         if encoding == BINARY_CODE:
-            values = labels.map(lambda value: self.mapping.get(value, 0.0) if value is not None else 0.0)
-            return pd.DataFrame({self.column: values.to_numpy(dtype=float)}, index=index)
+            values = [self.mapping.get(label, 0.0) if label is not None else 0.0 for label in label_values]
+            return pl.DataFrame({self.column: values})
         if encoding == FREQUENCY:
-            values = labels.map(lambda value: self.counts.get(value, 0.0) if value is not None else 0.0)
-            return pd.DataFrame({self.column: values.to_numpy(dtype=float)}, index=index)
+            values = [self.counts.get(label, 0.0) if label is not None else 0.0 for label in label_values]
+            return pl.DataFrame({self.column: values})
         if encoding == TARGET:
             if len(self.target_columns) > 1:
-                data = {}
+                data: dict[str, Any] = {}
                 y_array = np.asarray(y, dtype=float) if y is not None else None
                 for position, label in enumerate(self.class_labels):
                     mapping = self._class_maps.get(label, {})
                     prior = self._class_priors.get(label, 0.0)
-                    full = labels.map(lambda value, m=mapping: m.get(value, prior) if value is not None else prior)
-                    if oof_mask is not None and y_array is not None and len(y_array) == len(labels):
+                    full_values = np.asarray(
+                        [mapping.get(value, prior) if value is not None else prior for value in label_values],
+                        dtype=float,
+                    )
+                    if oof_mask is not None and y_array is not None and len(y_array) == len(label_values):
                         own = (y_array == position).astype(float)
                         values = _leave_one_out_encoding(
                             labels,
-                            full,
+                            pl.Series("", full_values),
                             own,
                             oof_mask,
                             self._class_sums.get(label, {}),
@@ -423,14 +432,17 @@ class ColumnEncoder:
                             self.smoothing,
                         )
                     else:
-                        values = full.to_numpy(dtype=float)
+                        values = full_values
                     data[f"{self.column}_te_{label}"] = values
-                return pd.DataFrame(data, index=index)
-            full = labels.map(lambda value: self.mapping.get(value, self.prior) if value is not None else self.prior)
-            if oof_mask is not None and y is not None and len(y) == len(labels):
+                return pl.DataFrame(data)
+            full_values = np.asarray(
+                [self.mapping.get(value, self.prior) if value is not None else self.prior for value in label_values],
+                dtype=float,
+            )
+            if oof_mask is not None and y is not None and len(y) == len(label_values):
                 values = _leave_one_out_encoding(
                     labels,
-                    full,
+                    pl.Series("", full_values),
                     np.asarray(y, dtype=float),
                     oof_mask,
                     self._target_sums,
@@ -439,18 +451,20 @@ class ColumnEncoder:
                     self.smoothing,
                 )
             else:
-                values = full.to_numpy(dtype=float)
-            return pd.DataFrame({self.column: values}, index=index)
+                values = full_values
+            return pl.DataFrame({self.column: values})
 
         levels = self.levels
         if encoding == DROP_FIRST:
             levels = self.levels[1:]
         data = {}
         for level in levels:
-            data[f"{self.column}_{level}"] = (labels == level).to_numpy(dtype=float)
+            data[f"{self.column}_{level}"] = np.asarray(
+                [1.0 if label == level else 0.0 for label in label_values], dtype=float
+            )
         if not data:
-            data[self.column] = np.zeros(len(series), dtype=float)
-        return pd.DataFrame(data, index=index)
+            data[self.column] = np.zeros(len(label_values), dtype=float)
+        return pl.DataFrame(data)
 
     def feature_names(self) -> list[str]:
         encoding = self.spec.encoding
@@ -465,7 +479,7 @@ class ColumnEncoder:
 
 
 def fit_encoders(
-    frame: pd.DataFrame,
+    frame: pl.DataFrame,
     specs: Sequence[EncodingSpec],
     fit_indices: np.ndarray,
     y: np.ndarray | None,
@@ -478,7 +492,9 @@ def fit_encoders(
     for spec in specs:
         if spec.column not in frame.columns:
             continue
-        series = frame[spec.column].iloc[indices] if len(indices) else frame[spec.column]
+        series = frame[spec.column]
+        if len(indices):
+            series = series.gather(indices)
         target = None
         if y is not None and len(indices):
             target = np.asarray(y, dtype=float)[indices]
@@ -489,7 +505,7 @@ def fit_encoders(
 
 
 def transform_frame(
-    frame: pd.DataFrame,
+    frame: pl.DataFrame,
     specs: Sequence[EncodingSpec],
     encoders: Mapping[str, ColumnEncoder],
     y: np.ndarray | None = None,
@@ -506,16 +522,16 @@ def transform_frame(
             continue
         encoded = encoder.transform(frame[spec.column], y=y, oof_mask=oof_mask)
         columns = list(encoded.columns)
-        pieces.append(encoded.to_numpy(dtype=float))
+        pieces.append(encoded.to_numpy())
         names.extend(columns)
         grouping[spec.column] = columns
     if not pieces:
-        return np.empty((len(frame), 0)), [], {}
+        return np.empty((frame.height, 0)), [], {}
     return np.hstack(pieces), names, grouping
 
 
 def encode_frame(
-    frame: pd.DataFrame,
+    frame: pl.DataFrame,
     specs: Sequence[EncodingSpec],
     fit_indices: np.ndarray,
     y: np.ndarray | None = None,

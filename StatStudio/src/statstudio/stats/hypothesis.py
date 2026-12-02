@@ -4,12 +4,13 @@ import math
 from typing import Any, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from scipy import stats
 from statsmodels.stats.proportion import proportions_ztest
 
+from statstudio.core import dtypes
 from statstudio.stats.common import display_formula, p_stars
 from statstudio.stats.results import AnalysisResult
 
@@ -18,23 +19,28 @@ def _q(name: str) -> str:
     return f'Q("{name}")'
 
 
-def _matches_value(values: pd.Series, target: Any) -> pd.Series:
+def _matches_value(values: pl.Series, target: Any) -> pl.Series:
     if target is None:
-        return pd.Series(False, index=values.index)
-    if pd.api.types.is_numeric_dtype(values) and not isinstance(target, bool):
-        numeric_target = pd.to_numeric(pd.Series([target]), errors="coerce").iloc[0]
-        if not pd.isna(numeric_target):
-            return pd.to_numeric(values, errors="coerce") == numeric_target
-    return values.astype(str) == str(target)
+        return pl.Series(values.name, [False] * len(values), dtype=pl.Boolean)
+    if dtypes.is_numeric(values.dtype) and not isinstance(target, bool):
+        try:
+            numeric_target = float(target)
+        except (TypeError, ValueError):
+            numeric_target = None
+        if numeric_target is not None and not dtypes.is_missing(numeric_target):
+            return values.cast(pl.Float64, strict=False) == numeric_target
+    return values.cast(pl.Utf8) == str(target)
 
 
-def _clean_two_groups(df: pd.DataFrame, value: str, group: str) -> tuple[pd.DataFrame, list[Any]]:
+def _clean_two_groups(df: pl.DataFrame, value: str, group: str) -> tuple[pl.DataFrame, list[Any]]:
     if value not in df.columns or group not in df.columns:
         raise KeyError("Value or group column not found.")
-    frame = df[[value, group]].copy()
-    frame[value] = pd.to_numeric(frame[value], errors="coerce")
-    frame = frame.dropna()
-    levels = list(pd.unique(frame[group]))
+    frame = (
+        df.select([value, group])
+        .with_columns(pl.col(value).cast(pl.Float64, strict=False))
+        .drop_nulls()
+    )
+    levels = frame[group].unique(maintain_order=True).to_list()
     if len(levels) < 2:
         raise ValueError("The group column must contain at least two levels.")
     if len(levels) > 2:
@@ -42,14 +48,50 @@ def _clean_two_groups(df: pd.DataFrame, value: str, group: str) -> tuple[pd.Data
     return frame, levels
 
 
-def one_sample_t_test(df: pd.DataFrame, column: str, mu: float = 0.0, alternative: str = "two-sided") -> AnalysisResult:
-    values = pd.to_numeric(df[column], errors="coerce").dropna()
+def _group_values(frame: pl.DataFrame, response: str, factor: str) -> list[np.ndarray]:
+    levels = frame[factor].unique(maintain_order=True).to_list()
+    return [
+        frame.filter(pl.col(factor) == level)[response].cast(pl.Float64, strict=False).to_numpy()
+        for level in levels
+    ]
+
+
+def _crosstab(frame: pl.DataFrame, row: str, column: str) -> tuple[pl.DataFrame, list[str], np.ndarray]:
+    counts = frame.group_by([row, column]).len()
+    table = (
+        counts.pivot(values="len", index=row, on=column, aggregate_function="sum")
+        .fill_null(0)
+    )
+    try:
+        table = table.sort(row)
+    except Exception:
+        pass
+    value_columns = [name for name in table.columns if name != row]
+    return table, value_columns, table.select(value_columns).to_numpy()
+
+
+def _mixed_frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
+    if not rows:
+        return pl.DataFrame()
+    columns = list(rows[0].keys())
+    data: dict[str, pl.Series] = {}
+    for column in columns:
+        values = [row.get(column) for row in rows]
+        if column == "Value":
+            data[column] = pl.Series(column, values, dtype=pl.Object)
+        else:
+            data[column] = pl.Series(column, values)
+    return pl.DataFrame(data)
+
+
+def one_sample_t_test(df: pl.DataFrame, column: str, mu: float = 0.0, alternative: str = "two-sided") -> AnalysisResult:
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
     if len(values) < 2:
         raise ValueError("At least two observations are required.")
     statistic, pvalue = stats.ttest_1samp(values, mu, alternative=alternative)
     n = len(values)
-    mean = float(values.mean())
-    std = float(values.std(ddof=1))
+    mean = float(np.mean(values))
+    std = float(np.std(values, ddof=1))
     se = std / math.sqrt(n)
     diff = mean - mu
     result = AnalysisResult(
@@ -59,7 +101,7 @@ def one_sample_t_test(df: pd.DataFrame, column: str, mu: float = 0.0, alternativ
     )
     result.add_table(
         "Test",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Hypothesized Mean": mu,
@@ -78,15 +120,15 @@ def one_sample_t_test(df: pd.DataFrame, column: str, mu: float = 0.0, alternativ
     )
     result.add_table(
         "Descriptive",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "N": n,
                     "Mean": mean,
                     "Std Dev": std,
-                    "Min": float(values.min()),
-                    "Median": float(values.median()),
-                    "Max": float(values.max()),
+                    "Min": float(np.min(values)),
+                    "Median": float(np.median(values)),
+                    "Max": float(np.max(values)),
                 }
             ]
         ),
@@ -100,20 +142,20 @@ def one_sample_t_test(df: pd.DataFrame, column: str, mu: float = 0.0, alternativ
 
 
 def two_sample_t_test(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     value: str,
     group: str,
     equal_var: bool = False,
     alternative: str = "two-sided",
 ) -> AnalysisResult:
     frame, levels = _clean_two_groups(df, value, group)
-    first = frame.loc[frame[group] == levels[0], value]
-    second = frame.loc[frame[group] == levels[1], value]
+    first = frame.filter(pl.col(group) == levels[0])[value].to_numpy()
+    second = frame.filter(pl.col(group) == levels[1])[value].to_numpy()
     if len(first) < 2 or len(second) < 2:
         raise ValueError("Each group requires at least two observations.")
     statistic, pvalue = stats.ttest_ind(first, second, equal_var=equal_var, alternative=alternative)
-    mean1, mean2 = float(first.mean()), float(second.mean())
-    var1, var2 = float(first.var(ddof=1)), float(second.var(ddof=1))
+    mean1, mean2 = float(np.mean(first)), float(np.mean(second))
+    var1, var2 = float(np.var(first, ddof=1)), float(np.var(second, ddof=1))
     n1, n2 = len(first), len(second)
     if equal_var:
         pooled = ((n1 - 1) * var1 + (n2 - 1) * var2) / (n1 + n2 - 2)
@@ -126,7 +168,7 @@ def two_sample_t_test(
     )
     pooled_std = math.sqrt(((n1 - 1) * var1 + (n2 - 1) * var2) / max(1, n1 + n2 - 2))
     cohen_d = diff / pooled_std if pooled_std else np.nan
-    table = pd.DataFrame(
+    table = pl.DataFrame(
         [
             {
                 "Group 1": str(levels[0]),
@@ -153,12 +195,14 @@ def two_sample_t_test(
         params={"value": value, "group": group, "equal_var": equal_var, "alternative": alternative},
     )
     result.add_table("Test", table)
-    group_summary = (
-        frame.groupby(group)[value]
-        .agg(["count", "mean", "std", "min", "median", "max"])
-        .reset_index()
+    group_summary = frame.group_by(group).agg(
+        pl.len().alias("N"),
+        pl.col(value).mean().alias("Mean"),
+        pl.col(value).std().alias("Std Dev"),
+        pl.col(value).min().alias("Min"),
+        pl.col(value).median().alias("Median"),
+        pl.col(value).max().alias("Max"),
     )
-    group_summary.columns = [group, "N", "Mean", "Std Dev", "Min", "Median", "Max"]
     result.add_table("Group Summary", group_summary)
     result.add_plot("box", {"column": value, "group": group}, title=f"{value} by {group}", data=df)
     result.summary = (
@@ -168,13 +212,19 @@ def two_sample_t_test(
     return result
 
 
-def paired_t_test(df: pd.DataFrame, column1: str, column2: str, alternative: str = "two-sided") -> AnalysisResult:
-    frame = df[[column1, column2]].apply(pd.to_numeric, errors="coerce").dropna()
+def paired_t_test(df: pl.DataFrame, column1: str, column2: str, alternative: str = "two-sided") -> AnalysisResult:
+    frame = (
+        df.select([column1, column2])
+        .with_columns([pl.col(column).cast(pl.Float64, strict=False) for column in (column1, column2)])
+        .drop_nulls()
+    )
     if len(frame) < 2:
         raise ValueError("At least two complete pairs are required.")
-    statistic, pvalue = stats.ttest_rel(frame[column1], frame[column2], alternative=alternative)
+    first = frame[column1].to_numpy()
+    second = frame[column2].to_numpy()
+    statistic, pvalue = stats.ttest_rel(first, second, alternative=alternative)
     n_pairs = len(frame)
-    diff = frame[column1] - frame[column2]
+    diff = first - second
     result = AnalysisResult(
         title=f"Paired t Test: {column1} vs {column2}",
         analysis_type="t_test_paired",
@@ -182,13 +232,13 @@ def paired_t_test(df: pd.DataFrame, column1: str, column2: str, alternative: str
     )
     result.add_table(
         "Test",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "N Pairs": n_pairs,
-                    "Mean Difference": float(diff.mean()),
-                    "Std Dev Difference": float(diff.std(ddof=1)),
-                    "Std Error": float(diff.std(ddof=1) / math.sqrt(len(diff))),
+                    "Mean Difference": float(np.mean(diff)),
+                    "Std Dev Difference": float(np.std(diff, ddof=1)),
+                    "Std Error": float(np.std(diff, ddof=1) / math.sqrt(len(diff))),
                     "t": statistic,
                     "df": len(frame) - 1,
                     "p-value": pvalue,
@@ -203,34 +253,38 @@ def paired_t_test(df: pd.DataFrame, column1: str, column2: str, alternative: str
         title=f"{column1} vs {column2}",
         data=df,
     )
-    result.summary = f"Mean paired difference {diff.mean():.4g}, p = {pvalue:.4g}. {_interpret_p(pvalue)}"
+    result.summary = f"Mean paired difference {np.mean(diff):.4g}, p = {pvalue:.4g}. {_interpret_p(pvalue)}"
     return result
 
 
 def anova_oneway(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     factor: str,
     *,
     tukey_letters: bool = True,
     alpha: float = 0.05,
 ) -> AnalysisResult:
-    frame = df[[response, factor]].copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    frame = frame.dropna()
-    if frame[factor].nunique() < 2:
+    frame = (
+        df.select([response, factor])
+        .with_columns(pl.col(response).cast(pl.Float64, strict=False))
+        .drop_nulls()
+    )
+    if frame[factor].n_unique() < 2:
         raise ValueError("The factor must contain at least two levels.")
-    groups = [chunk[response].to_numpy() for _, chunk in frame.groupby(factor)]
+    groups = _group_values(frame, response, factor)
     statistic, pvalue = stats.f_oneway(*groups)
-    model = smf.ols(f"{_q(response)} ~ C({_q(factor)})", data=frame).fit()
+    model = smf.ols(f"{_q(response)} ~ C({_q(factor)})", data=frame.to_pandas()).fit()
     anova = sm.stats.anova_lm(model, typ=2).reset_index().rename(columns={"index": "Source"})
     anova["Source"] = anova["Source"].map(display_formula)
-    means = (
-        frame.groupby(factor)[response]
-        .agg(["count", "mean", "std", "min", "median", "max"])
-        .reset_index()
+    means = frame.group_by(factor).agg(
+        pl.len().alias("N"),
+        pl.col(response).mean().alias("Mean"),
+        pl.col(response).std().alias("Std Dev"),
+        pl.col(response).min().alias("Min"),
+        pl.col(response).median().alias("Median"),
+        pl.col(response).max().alias("Max"),
     )
-    means.columns = [factor, "N", "Mean", "Std Dev", "Min", "Median", "Max"]
     result = AnalysisResult(
         title=f"One-Way ANOVA: {response} by {factor}",
         analysis_type="anova",
@@ -243,7 +297,7 @@ def anova_oneway(
     )
     result.add_table(
         "ANOVA",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "F": statistic,
@@ -255,25 +309,24 @@ def anova_oneway(
             ]
         ),
     )
-    result.add_table("ANOVA Table", anova)
+    result.add_table("ANOVA Table", pl.from_pandas(anova))
     result.add_plot("box", {"column": response, "group": factor}, title=f"{response} by {factor}", data=df)
     result.summary = f"F = {statistic:.4g}, p = {pvalue:.4g}. {_interpret_p(pvalue)}"
     if tukey_letters:
         try:
             rows = _tukey_rows(frame, response, factor, alpha)
-            letters = _compact_letters(
-                list(means[factor]),
-                dict(zip(means[factor], means["Mean"], strict=True)),
-                rows,
-                alpha,
+            level_list = means[factor].to_list()
+            mean_map = dict(zip(level_list, means["Mean"].to_list(), strict=True))
+            letters = _compact_letters(level_list, mean_map, rows, alpha)
+            means = means.with_columns(
+                pl.Series("Tukey Grouping", [letters[level] for level in level_list])
             )
-            means["Tukey Grouping"] = means[factor].map(letters)
             result.add_table(
                 "Group Means",
                 means,
                 notes=f"Groups sharing a Tukey HSD letter are not significantly different at alpha {alpha:.3g}.",
             )
-            result.add_table("Tukey HSD", pd.DataFrame(rows))
+            result.add_table("Tukey HSD", pl.DataFrame(rows))
             result.summary += (
                 " Tukey HSD letters are shown in Group Means; "
                 "groups sharing a letter are not significantly different."
@@ -287,14 +340,14 @@ def anova_oneway(
 
 
 def _tukey_rows(
-    frame: pd.DataFrame,
+    frame: pl.DataFrame,
     response: str,
     factor: str,
     alpha: float,
 ) -> list[dict[str, object]]:
     from statsmodels.stats.multicomp import pairwise_tukeyhsd
 
-    outcome = pairwise_tukeyhsd(frame[response], frame[factor], alpha=alpha)
+    outcome = pairwise_tukeyhsd(frame[response].to_numpy(), frame[factor].to_numpy(), alpha=alpha)
     rows: list[dict[str, object]] = []
     for item in outcome.summary().data[1:]:
         rows.append(
@@ -376,11 +429,13 @@ def _compact_letters(
     return {level: "".join(labels) for level, labels in assigned.items()}
 
 
-def kruskal_test(df: pd.DataFrame, response: str, factor: str) -> AnalysisResult:
-    frame = df[[response, factor]].copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    frame = frame.dropna()
-    groups = [chunk[response].to_numpy() for _, chunk in frame.groupby(factor)]
+def kruskal_test(df: pl.DataFrame, response: str, factor: str) -> AnalysisResult:
+    frame = (
+        df.select([response, factor])
+        .with_columns(pl.col(response).cast(pl.Float64, strict=False))
+        .drop_nulls()
+    )
+    groups = _group_values(frame, response, factor)
     if len(groups) < 2:
         raise ValueError("The factor must contain at least two levels.")
     statistic, pvalue = stats.kruskal(*groups)
@@ -391,7 +446,7 @@ def kruskal_test(df: pd.DataFrame, response: str, factor: str) -> AnalysisResult
     )
     result.add_table(
         "Test",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "H": statistic,
@@ -407,10 +462,10 @@ def kruskal_test(df: pd.DataFrame, response: str, factor: str) -> AnalysisResult
     return result
 
 
-def mann_whitney_test(df: pd.DataFrame, value: str, group: str, alternative: str = "two-sided") -> AnalysisResult:
+def mann_whitney_test(df: pl.DataFrame, value: str, group: str, alternative: str = "two-sided") -> AnalysisResult:
     frame, levels = _clean_two_groups(df, value, group)
-    first = frame.loc[frame[group] == levels[0], value]
-    second = frame.loc[frame[group] == levels[1], value]
+    first = frame.filter(pl.col(group) == levels[0])[value].to_numpy()
+    second = frame.filter(pl.col(group) == levels[1])[value].to_numpy()
     statistic, pvalue = stats.mannwhitneyu(first, second, alternative=alternative)
     result = AnalysisResult(
         title=f"Mann-Whitney U Test: {value} by {group}",
@@ -419,15 +474,15 @@ def mann_whitney_test(df: pd.DataFrame, value: str, group: str, alternative: str
     )
     result.add_table(
         "Test",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Group 1": str(levels[0]),
                     "N 1": len(first),
-                    "Median 1": float(first.median()),
+                    "Median 1": float(np.median(first)),
                     "Group 2": str(levels[1]),
                     "N 2": len(second),
-                    "Median 2": float(second.median()),
+                    "Median 2": float(np.median(second)),
                     "U": statistic,
                     "p-value": pvalue,
                     "Significance": p_stars(pvalue),
@@ -440,13 +495,19 @@ def mann_whitney_test(df: pd.DataFrame, value: str, group: str, alternative: str
     return result
 
 
-def wilcoxon_test(df: pd.DataFrame, column1: str, column2: str, alternative: str = "two-sided") -> AnalysisResult:
-    frame = df[[column1, column2]].apply(pd.to_numeric, errors="coerce").dropna()
+def wilcoxon_test(df: pl.DataFrame, column1: str, column2: str, alternative: str = "two-sided") -> AnalysisResult:
+    frame = (
+        df.select([column1, column2])
+        .with_columns([pl.col(column).cast(pl.Float64, strict=False) for column in (column1, column2)])
+        .drop_nulls()
+    )
     if len(frame) < 2:
         raise ValueError("At least two complete pairs are required.")
-    statistic, pvalue = stats.wilcoxon(frame[column1], frame[column2], alternative=alternative)
+    first = frame[column1].to_numpy()
+    second = frame[column2].to_numpy()
+    statistic, pvalue = stats.wilcoxon(first, second, alternative=alternative)
     n_pairs = len(frame)
-    n_nonzero = int((frame[column1] != frame[column2]).sum())
+    n_nonzero = int(np.sum(first != second))
     result = AnalysisResult(
         title=f"Wilcoxon Signed-Rank Test: {column1} vs {column2}",
         analysis_type="wilcoxon",
@@ -454,7 +515,7 @@ def wilcoxon_test(df: pd.DataFrame, column1: str, column2: str, alternative: str
     )
     result.add_table(
         "Test",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "N Pairs": n_pairs,
@@ -470,23 +531,23 @@ def wilcoxon_test(df: pd.DataFrame, column1: str, column2: str, alternative: str
     return result
 
 
-def chi_square_test(df: pd.DataFrame, row: str, column: str) -> AnalysisResult:
-    frame = df[[row, column]].dropna()
-    table = pd.crosstab(frame[row], frame[column])
-    if table.shape[0] < 2 or table.shape[1] < 2:
+def chi_square_test(df: pl.DataFrame, row: str, column: str) -> AnalysisResult:
+    frame = df.select([row, column]).drop_nulls()
+    table, value_columns, matrix = _crosstab(frame, row, column)
+    if table.height < 2 or len(value_columns) < 2:
         raise ValueError("The two columns must each contain at least two levels.")
-    chi2, pvalue, dof, expected = stats.chi2_contingency(table, correction=False)
+    chi2, pvalue, dof, expected = stats.chi2_contingency(matrix, correction=False)
     result = AnalysisResult(
         title=f"Chi-Square Test: {row} by {column}",
         analysis_type="chi_square",
         params={"row": row, "column": column},
     )
-    result.add_table("Contingency Table", table.reset_index())
-    expected_frame = pd.DataFrame(expected, index=table.index, columns=table.columns).reset_index()
+    result.add_table("Contingency Table", table)
+    expected_frame = table.select(row).hstack(pl.DataFrame(expected, schema=value_columns))
     result.add_table("Expected Counts", expected_frame)
     result.add_table(
         "Test",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Chi-Square": chi2,
@@ -498,12 +559,12 @@ def chi_square_test(df: pd.DataFrame, row: str, column: str) -> AnalysisResult:
             ]
         ),
     )
-    if table.shape == (2, 2):
-        yates, yates_p, _, _ = stats.chi2_contingency(table, correction=True)
-        _, fisher_p = stats.fisher_exact(table)
+    if matrix.shape == (2, 2):
+        yates, yates_p, _, _ = stats.chi2_contingency(matrix, correction=True)
+        _, fisher_p = stats.fisher_exact(matrix)
         result.add_table(
             "Small-Sample Alternatives",
-            pd.DataFrame(
+            pl.DataFrame(
                 [
                     {"Test": "Yates-corrected Pearson", "Statistic": yates, "p-value": yates_p, "Significance": p_stars(yates_p)},
                     {"Test": "Fisher Exact", "Statistic": np.nan, "p-value": fisher_p, "Significance": p_stars(fisher_p)},
@@ -518,13 +579,13 @@ def chi_square_test(df: pd.DataFrame, row: str, column: str) -> AnalysisResult:
 
 
 def proportion_test(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     success: Any,
     null_proportion: float = 0.5,
     group: str | None = None,
 ) -> AnalysisResult:
-    frame = df[[column] + ([group] if group else [])].dropna()
+    frame = df.select([column] + ([group] if group else [])).drop_nulls()
     mask = _matches_value(frame[column], success)
     count = int(mask.sum())
     nobs = len(frame)
@@ -536,15 +597,15 @@ def proportion_test(
         params={"column": column, "success": success, "null_proportion": null_proportion, "group": group},
     )
     if group and group in frame.columns:
-        levels = list(pd.unique(frame[group]))
+        levels = frame[group].unique(maintain_order=True).to_list()
         if len(levels) != 2:
             raise ValueError("The group column must have exactly two levels for a two-sample proportion test.")
         first = frame[group] == levels[0]
         second = frame[group] == levels[1]
-        counts = np.array([mask[first].sum(), mask[second].sum()])
-        totals = np.array([first.sum(), second.sum()])
+        counts = np.array([int((mask & first).sum()), int((mask & second).sum())])
+        totals = np.array([int(first.sum()), int(second.sum())])
         statistic, pvalue = proportions_ztest(counts, totals)
-        table = pd.DataFrame(
+        table = pl.DataFrame(
             [
                 {
                     "Group 1": str(levels[0]),
@@ -567,7 +628,7 @@ def proportion_test(
         pvalue = stats.binomtest(count, nobs, null_proportion).pvalue
         result.add_table(
             "One-Sample Proportion Test",
-            pd.DataFrame(
+            pl.DataFrame(
                 [
                     {
                         "Successes": count,
@@ -581,12 +642,17 @@ def proportion_test(
             ),
         )
         result.summary = f"Observed proportion {count / nobs:.4g}, p = {pvalue:.4g}. {_interpret_p(pvalue)}"
-    result.add_plot("bar", {"x": column, "y": "Count"}, title=f"Counts of {column}", data=frame[column].astype(str).value_counts().rename_axis(column).reset_index(name="Count"))
+    result.add_plot(
+        "bar",
+        {"x": column, "y": "Count"},
+        title=f"Counts of {column}",
+        data=frame[column].cast(pl.Utf8).value_counts(sort=True, name="Count"),
+    )
     return result
 
 
-def normality_test(df: pd.DataFrame, column: str) -> AnalysisResult:
-    values = pd.to_numeric(df[column], errors="coerce").dropna().to_numpy(dtype=float)
+def normality_test(df: pl.DataFrame, column: str) -> AnalysisResult:
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
     if len(values) < 3:
         raise ValueError("At least three observations are required.")
     rows = []
@@ -611,8 +677,10 @@ def normality_test(df: pd.DataFrame, column: str) -> AnalysisResult:
         ks_statistic, ks_pvalue = stats.kstest(values, "norm", args=(mean, std))
         ks_label = "Kolmogorov-Smirnov"
     rows.append({"Test": ks_label, "Statistic": float(ks_statistic), "p-value": float(ks_pvalue)})
-    table = pd.DataFrame(rows)
-    table["Significance"] = table["p-value"].map(p_stars)
+    table = pl.DataFrame(rows)
+    table = table.with_columns(
+        pl.Series("Significance", [p_stars(value) for value in table["p-value"].to_list()])
+    )
     result = AnalysisResult(
         title=f"Normality Test: {column}",
         analysis_type="normality",
@@ -622,11 +690,12 @@ def normality_test(df: pd.DataFrame, column: str) -> AnalysisResult:
     result.notes = "Anderson-Darling and Ryan-Joiner are reported as statistics; interpret them against distribution-specific critical values rather than a p-value."
     result.add_table(
         "Summary",
-        pd.DataFrame([{"N": len(values), "Mean": mean, "Std Dev": std, "Min": float(np.min(values)), "Max": float(np.max(values))}]),
+        pl.DataFrame([{"N": len(values), "Mean": mean, "Std Dev": std, "Min": float(np.min(values)), "Max": float(np.max(values))}]),
     )
     result.add_plot("histogram", {"column": column, "normal_overlay": True}, title=f"Distribution of {column}", data=df)
     result.add_plot("qq", {"column": column}, title=f"Normal Q-Q Plot: {column}", data=df)
-    pvalue = float(table.loc[table["Test"] == "Shapiro-Wilk", "p-value"].iloc[0]) if "Shapiro-Wilk" in set(table["Test"]) else float(ks_pvalue)
+    shapiro = table.filter(pl.col("Test") == "Shapiro-Wilk")
+    pvalue = float(shapiro["p-value"][0]) if shapiro.height else float(ks_pvalue)
     result.summary = f"Normality tests for {column}; primary p = {pvalue:.4g}. " + (
         "Evidence against normality." if pvalue < 0.05 else "No strong evidence against normality."
     )
@@ -648,11 +717,13 @@ def _interpret_p(pvalue: float) -> str:
 # Additional analyses (Fit Y by X, mean comparisons, contingency, post-hoc)
 # ---------------------------------------------------------------------------
 
-def levene_test(df: pd.DataFrame, response: str, factor: str) -> AnalysisResult:
-    frame = df[[response, factor]].copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    frame = frame.dropna()
-    groups = [chunk[response].to_numpy() for _, chunk in frame.groupby(factor)]
+def levene_test(df: pl.DataFrame, response: str, factor: str) -> AnalysisResult:
+    frame = (
+        df.select([response, factor])
+        .with_columns(pl.col(response).cast(pl.Float64, strict=False))
+        .drop_nulls()
+    )
+    groups = _group_values(frame, response, factor)
     if len(groups) < 2:
         raise ValueError("The factor must contain at least two levels.")
     statistic, pvalue = stats.levene(*groups, center="median")
@@ -663,7 +734,7 @@ def levene_test(df: pd.DataFrame, response: str, factor: str) -> AnalysisResult:
     )
     result.add_table(
         "Homogeneity of Variance",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Test": "Brown-Forsythe (median-centered Levene)",
@@ -683,12 +754,12 @@ def levene_test(df: pd.DataFrame, response: str, factor: str) -> AnalysisResult:
     return result
 
 
-def fit_y_by_x(df: pd.DataFrame, response: str, factor: str, robust: bool = False) -> AnalysisResult:
+def fit_y_by_x(df: pl.DataFrame, response: str, factor: str, robust: bool = False) -> AnalysisResult:
     """Fit Y by X: regression for continuous X, ANOVA for categorical X."""
     if response not in df.columns or factor not in df.columns:
         raise KeyError("Response or X column missing.")
-    numeric_x = pd.api.types.is_numeric_dtype(df[factor]) and not pd.api.types.is_bool_dtype(df[factor])
-    if numeric_x and df[factor].nunique(dropna=True) > 10:
+    numeric_x = dtypes.is_numeric(df.schema[factor]) and not dtypes.is_boolean(df.schema[factor])
+    if numeric_x and df[factor].drop_nulls().n_unique() > 10:
         from statstudio.stats import regression
 
         result = regression.linear_regression(df, response, [factor], interactions=False, robust=robust)
@@ -715,17 +786,19 @@ def fit_y_by_x(df: pd.DataFrame, response: str, factor: str, robust: bool = Fals
 
 
 def two_way_anova(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     factor1: str,
     factor2: str,
     interaction: bool = True,
     ss_type: int = 2,
 ) -> AnalysisResult:
-    frame = df[[response, factor1, factor2]].copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    frame = frame.dropna()
-    if frame[factor1].nunique() < 2 or frame[factor2].nunique() < 2:
+    frame = (
+        df.select([response, factor1, factor2])
+        .with_columns(pl.col(response).cast(pl.Float64, strict=False))
+        .drop_nulls()
+    )
+    if frame[factor1].n_unique() < 2 or frame[factor2].n_unique() < 2:
         raise ValueError("Each factor must contain at least two levels.")
     contrast = ", Sum" if int(ss_type) == 3 else ""
     term1 = f"C({_q(factor1)}{contrast})"
@@ -734,19 +807,18 @@ def two_way_anova(
     if interaction:
         terms.append(f"{term1}:{term2}")
     formula = f"{_q(response)} ~ " + " + ".join(terms)
-    model = smf.ols(formula, data=frame).fit()
+    model = smf.ols(formula, data=frame.to_pandas()).fit()
     anova = sm.stats.anova_lm(model, typ=min(3, max(1, int(ss_type)))).reset_index().rename(columns={"index": "Source"})
     anova["Source"] = anova["Source"].map(display_formula)
     residual_mask = anova["Source"].astype(str).str.contains("Residual", case=False, na=False)
     residual_ss = float(anova.loc[residual_mask, "sum_sq"].sum())
     anova["Partial Eta Squared"] = (anova["sum_sq"] / (anova["sum_sq"] + residual_ss)).where(~residual_mask)
     anova["Significance"] = anova["PR(>F)"].map(p_stars) if "PR(>F)" in anova else ""
-    means = (
-        frame.groupby([factor1, factor2], dropna=False)[response]
-        .agg(["count", "mean", "std"])
-        .reset_index()
+    means = frame.group_by([factor1, factor2], maintain_order=True).agg(
+        pl.len().alias("N"),
+        pl.col(response).mean().alias("Mean"),
+        pl.col(response).std().alias("Std Dev"),
     )
-    means.columns = [factor1, factor2, "N", "Mean", "Std Dev"]
     result = AnalysisResult(
         title=f"Two-Way ANOVA: {response}",
         analysis_type="two_way_anova",
@@ -759,20 +831,19 @@ def two_way_anova(
             "ss_type": ss_type,
         },
     )
-    result.add_table("ANOVA", anova)
+    result.add_table("ANOVA", pl.from_pandas(anova))
     result.add_table("Cell Means", means)
     result.add_table(
         "Model Metrics",
-        pd.DataFrame(
+        _mixed_frame(
             [
-                ("N", len(frame)),
-                ("R-squared", model.rsquared),
-                ("Adjusted R-squared", model.rsquared_adj),
-                ("F statistic", model.fvalue),
-                ("Model p-value", model.f_pvalue),
-                ("RMSE", float(np.sqrt(model.mse_resid))),
-            ],
-            columns=["Metric", "Value"],
+                {"Metric": "N", "Value": len(frame)},
+                {"Metric": "R-squared", "Value": model.rsquared},
+                {"Metric": "Adjusted R-squared", "Value": model.rsquared_adj},
+                {"Metric": "F statistic", "Value": model.fvalue},
+                {"Metric": "Model p-value", "Value": model.f_pvalue},
+                {"Metric": "RMSE", "Value": float(np.sqrt(model.mse_resid))},
+            ]
         ),
     )
     result.add_plot(
@@ -786,7 +857,7 @@ def two_way_anova(
 
 
 def repeated_measures_anova(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     subject: str,
     within: list[str],
@@ -798,11 +869,13 @@ def repeated_measures_anova(
     if not within:
         raise ValueError("Choose at least one within-subject factor.")
     columns = list(dict.fromkeys([response, subject] + within))
-    frame = df[columns].dropna()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    frame = frame.dropna()
+    frame = (
+        df.select(columns)
+        .with_columns(pl.col(response).cast(pl.Float64, strict=False))
+        .drop_nulls()
+    )
     try:
-        model = AnovaRM(frame, response, subject, within=within).fit()
+        model = AnovaRM(frame.to_pandas(), response, subject, within=within).fit()
     except Exception as exc:
         raise ValueError(f"Repeated-measures ANOVA failed: {exc}") from exc
     table = model.anova_table.reset_index().rename(columns={"index": "Effect"})
@@ -813,84 +886,87 @@ def repeated_measures_anova(
         analysis_type="repeated_measures_anova",
         params={"response": response, "subject": subject, "within": list(within)},
     )
-    result.add_table("Within-Subject Effects", table)
+    result.add_table("Within-Subject Effects", pl.from_pandas(table))
     result.add_table(
         "Design",
-        pd.DataFrame(
+        _mixed_frame(
             [
-                ("Subjects", frame[subject].nunique()),
-                ("Observations", len(frame)),
-                ("Within factors", ", ".join(within)),
-            ],
-            columns=["Metric", "Value"],
+                {"Metric": "Subjects", "Value": frame[subject].n_unique()},
+                {"Metric": "Observations", "Value": len(frame)},
+                {"Metric": "Within factors", "Value": ", ".join(within)},
+            ]
         ),
     )
-    result.summary = f"Repeated-measures ANOVA for {response} with {frame[subject].nunique()} subjects."
+    result.summary = f"Repeated-measures ANOVA for {response} with {frame[subject].n_unique()} subjects."
     return result
 
 
-def contingency_table(df: pd.DataFrame, row: str, column: str) -> AnalysisResult:
-    frame = df[[row, column]].dropna()
-    table = pd.crosstab(frame[row], frame[column])
-    if table.shape[0] < 2 or table.shape[1] < 2:
+def contingency_table(df: pl.DataFrame, row: str, column: str) -> AnalysisResult:
+    frame = df.select([row, column]).drop_nulls()
+    table, value_columns, matrix = _crosstab(frame, row, column)
+    if table.height < 2 or len(value_columns) < 2:
         raise ValueError("Both columns must contain at least two levels.")
-    chi2, pvalue, dof, expected = stats.chi2_contingency(table, correction=False)
-    total = table.to_numpy().sum()
-    expected_frame = pd.DataFrame(expected, index=table.index, columns=table.columns)
-    std_resid = (table.to_numpy() - expected) / np.sqrt(expected)
-    row_pct = table.div(table.sum(axis=1), axis=0) * 100
-    col_pct = table.div(table.sum(axis=0), axis=1) * 100
-    obs = table.to_numpy().astype(float)
+    obs = matrix.astype(float)
+    chi2, pvalue, dof, expected = stats.chi2_contingency(obs, correction=False)
+    total = float(obs.sum())
     exp = np.asarray(expected, dtype=float)
+    std_resid = (obs - exp) / np.sqrt(exp)
+    row_totals = obs.sum(axis=1)
+    col_totals = obs.sum(axis=0)
+    row_pct = obs / row_totals[:, None] * 100
+    col_pct = obs / col_totals[None, :] * 100
     with np.errstate(divide="ignore", invalid="ignore"):
         terms = np.where(obs > 0, obs * np.log(obs / exp), 0.0)
     g = 2 * float(np.sum(terms))
-    min_dim = min(table.shape) - 1
+    min_dim = min(obs.shape) - 1
     cramers_v = float(np.sqrt(chi2 / (total * min_dim))) if total and min_dim else np.nan
+    row_values = table[row].to_list()
     rows = []
-    for row_value in table.index:
-        for column_value in table.columns:
+    for i, row_value in enumerate(row_values):
+        for j, column_value in enumerate(value_columns):
             rows.append(
                 {
                     row: row_value,
                     column: column_value,
-                    "Count": int(table.loc[row_value, column_value]),
-                    "Expected": float(expected_frame.loc[row_value, column_value]),
-                    "Row %": float(row_pct.loc[row_value, column_value]),
-                    "Column %": float(col_pct.loc[row_value, column_value]),
-                    "Std Residual": float(std_resid[list(table.index).index(row_value), list(table.columns).index(column_value)]),
+                    "Count": int(obs[i, j]),
+                    "Expected": float(exp[i, j]),
+                    "Row %": float(row_pct[i, j]),
+                    "Column %": float(col_pct[i, j]),
+                    "Std Residual": float(std_resid[i, j]),
                 }
             )
-    detail = pd.DataFrame(rows)
-    tests = pd.DataFrame(
+    detail = pl.DataFrame(rows)
+    tests = pl.DataFrame(
         [
             {"Test": "Pearson Chi-Square", "Statistic": chi2, "df": dof, "p-value": pvalue},
             {"Test": "Likelihood-Ratio G", "Statistic": g, "df": dof, "p-value": float(stats.chi2.sf(g, dof)) if g == g else np.nan},
         ]
     )
-    tests["Significance"] = tests["p-value"].map(p_stars)
+    tests = tests.with_columns(
+        pl.Series("Significance", [p_stars(value) for value in tests["p-value"].to_list()])
+    )
     result = AnalysisResult(
         title=f"Contingency Analysis: {row} by {column}",
         analysis_type="contingency",
         params={"row": row, "column": column},
     )
-    result.add_table("Contingency Table", table.reset_index())
+    result.add_table("Contingency Table", table)
     result.add_table("Cell Details", detail)
     result.add_table("Tests", tests)
     result.add_table(
         "Association",
-        pd.DataFrame([{"Cramer's V": cramers_v, "N": int(total), "Min Expected": float(expected.min())}]),
+        pl.DataFrame([{"Cramer's V": cramers_v, "N": int(total), "Min Expected": float(exp.min())}]),
     )
-    if table.shape == (2, 2):
-        _, fisher_p = stats.fisher_exact(table)
-        result.add_table("Fisher Exact", pd.DataFrame([{"p-value": fisher_p, "Significance": p_stars(fisher_p)}]))
+    if matrix.shape == (2, 2):
+        _, fisher_p = stats.fisher_exact(matrix)
+        result.add_table("Fisher Exact", pl.DataFrame([{"p-value": fisher_p, "Significance": p_stars(fisher_p)}]))
     result.add_plot("mosaic", {"row": row, "column": column}, title=f"{row} by {column}", data=df)
     result.summary = f"Chi-square = {chi2:.4g}, df = {dof}, p = {pvalue:.4g}, Cramer's V = {cramers_v:.3f}. {_interpret_p(pvalue)}"
     return result
 
 
 def posthoc_test(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     factor: str,
     method: str = "tukey",
@@ -901,14 +977,19 @@ def posthoc_test(
     from itertools import combinations
     from statsmodels.stats.multitest import multipletests
 
-    frame = df[[response, factor]].copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    frame = frame.dropna()
-    levels = list(pd.unique(frame[factor]))
+    frame = (
+        df.select([response, factor])
+        .with_columns(pl.col(response).cast(pl.Float64, strict=False))
+        .drop_nulls()
+    )
+    levels = frame[factor].unique(maintain_order=True).to_list()
     if len(levels) < 2:
         raise ValueError("The factor must contain at least two levels.")
     method = method.lower().replace("_", "-")
-    groups = {level: frame.loc[frame[factor] == level, response].to_numpy(dtype=float) for level in levels}
+    groups = {
+        level: frame.filter(pl.col(factor) == level)[response].to_numpy()
+        for level in levels
+    }
     rows: list[dict[str, object]] = []
     label = ""
     if method in {"tukey", "hsd"}:
@@ -1027,24 +1108,21 @@ def posthoc_test(
         analysis_type="posthoc",
         params={"response": response, "factor": factor, "method": method, "control": control, "alpha": alpha, "equal_var": equal_var},
     )
-    result.add_table(label, pd.DataFrame(rows))
+    result.add_table(label, pl.DataFrame(rows))
     result.summary = f"{label} across {len(levels)} levels of {factor} at alpha {alpha}."
     if method in {"tukey", "hsd"}:
         try:
-            means = (
-                frame.groupby(factor)[response]
-                .agg(["count", "mean"])
-                .reset_index()
+            means = frame.group_by(factor).agg(
+                pl.len().alias("N"),
+                pl.col(response).mean().alias("Mean"),
             )
-            means.columns = [factor, "N", "Mean"]
-            letters = _compact_letters(
-                list(means[factor]),
-                dict(zip(means[factor], means["Mean"], strict=True)),
-                rows,
-                alpha,
+            level_list = means[factor].to_list()
+            mean_map = dict(zip(level_list, means["Mean"].to_list(), strict=True))
+            letters = _compact_letters(level_list, mean_map, rows, alpha)
+            means = means.with_columns(
+                pl.Series("Tukey Grouping", [letters[level] for level in level_list])
             )
-            means["Tukey Grouping"] = means[factor].map(letters)
-            means = means.sort_values("Mean", ascending=False, kind="stable").reset_index(drop=True)
+            means = means.sort("Mean", descending=True)
             result.add_table(
                 "Tukey Grouping",
                 means,
@@ -1204,8 +1282,8 @@ def _steel_dwass_test(levels: list[Any], groups: dict[Any, np.ndarray], alpha: f
     return rows, "Steel-Dwass (DSCF, studentized range)"
 
 
-def sign_test(df: pd.DataFrame, column: str, hypothesized_median: float = 0.0, alternative: str = "two-sided") -> AnalysisResult:
-    values = pd.to_numeric(df[column], errors="coerce").dropna().to_numpy(dtype=float)
+def sign_test(df: pl.DataFrame, column: str, hypothesized_median: float = 0.0, alternative: str = "two-sided") -> AnalysisResult:
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
     above = int(np.sum(values > hypothesized_median))
     below = int(np.sum(values < hypothesized_median))
     n = above + below
@@ -1218,54 +1296,64 @@ def sign_test(df: pd.DataFrame, column: str, hypothesized_median: float = 0.0, a
     else:
         pvalue = float(min(1.0, 2 * min(stats.binom.cdf(min(above, below), n, 0.5), stats.binom.sf(max(above, below) - 1, n, 0.5))))
     result = AnalysisResult(title=f"Sign Test: {column}", analysis_type="sign_test", params={"column": column, "hypothesized_median": hypothesized_median, "alternative": alternative})
-    result.add_table("Test", pd.DataFrame([{"Above": above, "Below": below, "N": n, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
+    result.add_table("Test", pl.DataFrame([{"Above": above, "Below": below, "N": n, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
     result.summary = f"Sign test p = {pvalue:.4g}. {_interpret_p(pvalue)}"
     return result
 
 
-def one_sample_wilcoxon(df: pd.DataFrame, column: str, hypothesized_median: float = 0.0, alternative: str = "two-sided") -> AnalysisResult:
-    values = pd.to_numeric(df[column], errors="coerce").dropna().to_numpy(dtype=float)
+def one_sample_wilcoxon(df: pl.DataFrame, column: str, hypothesized_median: float = 0.0, alternative: str = "two-sided") -> AnalysisResult:
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
     statistic, pvalue = stats.wilcoxon(values - hypothesized_median, alternative=alternative)
     result = AnalysisResult(title=f"One-Sample Wilcoxon: {column}", analysis_type="one_sample_wilcoxon", params={"column": column, "hypothesized_median": hypothesized_median, "alternative": alternative})
-    result.add_table("Test", pd.DataFrame([{"N": len(values), "Statistic": statistic, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
+    result.add_table("Test", pl.DataFrame([{"N": len(values), "Statistic": statistic, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
     result.summary = f"Wilcoxon statistic {statistic:.4g}, p = {pvalue:.4g}. {_interpret_p(pvalue)}"
     return result
 
 
-def mood_median_test(df: pd.DataFrame, response: str, factor: str) -> AnalysisResult:
-    frame = df[[response, factor]].copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    frame = frame.dropna()
-    groups = [chunk[response].to_numpy(dtype=float) for _, chunk in frame.groupby(factor)]
+def mood_median_test(df: pl.DataFrame, response: str, factor: str) -> AnalysisResult:
+    frame = (
+        df.select([response, factor])
+        .with_columns(pl.col(response).cast(pl.Float64, strict=False))
+        .drop_nulls()
+    )
+    levels = frame[factor].unique(maintain_order=True).to_list()
+    groups = [
+        frame.filter(pl.col(factor) == level)[response].to_numpy()
+        for level in levels
+    ]
     if len(groups) < 2:
         raise ValueError("The factor must contain at least two levels.")
     combined = np.concatenate(groups)
     grand_median = float(np.median(combined))
     above = np.array([np.sum(group > grand_median) for group in groups])
     below = np.array([np.sum(group < grand_median) for group in groups])
-    table = pd.DataFrame({"Above": above, "Below": below})
-    statistic, pvalue, dof, _ = stats.chi2_contingency(table.to_numpy(), correction=False)
+    table = pl.DataFrame({factor: levels, "Above": above, "Below": below})
+    statistic, pvalue, dof, _ = stats.chi2_contingency(np.column_stack([above, below]), correction=False)
     result = AnalysisResult(title=f"Mood's Median Test: {response} by {factor}", analysis_type="mood_median", params={"response": response, "factor": factor})
-    result.add_table("Counts", table.reset_index().rename(columns={"index": factor}))
-    result.add_table("Test", pd.DataFrame([{"Grand Median": grand_median, "Chi-Square": statistic, "df": dof, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
+    result.add_table("Counts", table)
+    result.add_table("Test", pl.DataFrame([{"Grand Median": grand_median, "Chi-Square": statistic, "df": dof, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
     result.summary = f"Mood's median chi-square = {statistic:.4g}, p = {pvalue:.4g}. {_interpret_p(pvalue)}"
     return result
 
 
-def friedman_test(df: pd.DataFrame, columns: Sequence[str]) -> AnalysisResult:
+def friedman_test(df: pl.DataFrame, columns: Sequence[str]) -> AnalysisResult:
     columns = [c for c in columns if c in df.columns]
     if len(columns) < 3:
         raise ValueError("Friedman test requires at least three related columns.")
-    frame = df.loc[:, columns].apply(pd.to_numeric, errors="coerce").dropna()
-    statistic, pvalue = stats.friedmanchisquare(*[frame[c].to_numpy(dtype=float) for c in columns])
+    frame = (
+        df.select(columns)
+        .with_columns([pl.col(column).cast(pl.Float64, strict=False) for column in columns])
+        .drop_nulls()
+    )
+    statistic, pvalue = stats.friedmanchisquare(*[frame[c].to_numpy() for c in columns])
     result = AnalysisResult(title="Friedman Test", analysis_type="friedman", params={"columns": list(columns)})
-    result.add_table("Test", pd.DataFrame([{"N Blocks": len(frame), "Statistic": statistic, "df": len(columns) - 1, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
+    result.add_table("Test", pl.DataFrame([{"N Blocks": len(frame), "Statistic": statistic, "df": len(columns) - 1, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
     result.summary = f"Friedman chi-square = {statistic:.4g}, p = {pvalue:.4g}. {_interpret_p(pvalue)}"
     return result
 
 
-def runs_test(df: pd.DataFrame, column: str) -> AnalysisResult:
-    values = pd.to_numeric(df[column], errors="coerce").dropna().to_numpy(dtype=float)
+def runs_test(df: pl.DataFrame, column: str) -> AnalysisResult:
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
     if len(values) < 3:
         raise ValueError("At least three observations are required.")
     median = float(np.median(values))
@@ -1281,13 +1369,13 @@ def runs_test(df: pd.DataFrame, column: str) -> AnalysisResult:
     z_value = (runs - mean) / math.sqrt(variance) if variance > 0 else np.nan
     pvalue = float(2 * stats.norm.sf(abs(z_value))) if np.isfinite(z_value) else np.nan
     result = AnalysisResult(title=f"Runs Test: {column}", analysis_type="runs_test", params={"column": column})
-    result.add_table("Test", pd.DataFrame([{"Runs": runs, "Above Median": n1, "Below Median": n2, "Z": z_value, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
+    result.add_table("Test", pl.DataFrame([{"Runs": runs, "Above Median": n1, "Below Median": n2, "Z": z_value, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
     result.summary = f"Runs = {runs}, Z = {z_value:.4g}, p = {pvalue:.4g}. {_interpret_p(pvalue)}"
     return result
 
 
 def equivalence_test(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     value: str,
     group: str,
     margin: float,
@@ -1305,8 +1393,8 @@ def equivalence_test(
     if not math.isfinite(alpha) or not (0 < alpha < 1):
         raise ValueError("Alpha must be between 0 and 1.")
     frame, levels = _clean_two_groups(df, value, group)
-    first = frame.loc[frame[group] == levels[0], value].to_numpy(dtype=float)
-    second = frame.loc[frame[group] == levels[1], value].to_numpy(dtype=float)
+    first = frame.filter(pl.col(group) == levels[0])[value].to_numpy()
+    second = frame.filter(pl.col(group) == levels[1])[value].to_numpy()
     first = first[np.isfinite(first)]
     second = second[np.isfinite(second)]
     diff = float(np.mean(first) - np.mean(second))
@@ -1322,7 +1410,7 @@ def equivalence_test(
     p_upper = float(stats.t.cdf((diff - margin) / se, df_value)) if se else np.nan
     pvalue = max(p_lower, p_upper) if np.isfinite(p_lower) and np.isfinite(p_upper) else np.nan
     result = AnalysisResult(title=f"Equivalence Test: {value} by {group}", analysis_type="equivalence", params={"value": value, "group": group, "margin": margin, "alpha": alpha})
-    result.add_table("TOST", pd.DataFrame([{
+    result.add_table("TOST", pl.DataFrame([{
         "Group 1": str(levels[0]),
         "Group 2": str(levels[1]),
         "Difference": diff,

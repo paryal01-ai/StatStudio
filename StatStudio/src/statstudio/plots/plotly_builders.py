@@ -10,11 +10,61 @@ from __future__ import annotations
 from typing import Callable
 
 import numpy as np
-import pandas as pd
 import plotly.graph_objects as go
+import polars as pl
 
-from statstudio.plots.common import COLORS, error_column_name, numeric
+from statstudio.core import dtypes
+from statstudio.plots.common import COLORS, error_column_name
 from statstudio.stats.results import PlotSpec
+
+_POSITION_COLUMN = "__plot_position__"
+
+
+def _numeric(data: pl.DataFrame, name: str) -> np.ndarray:
+    if data is None or name not in data.columns:
+        return np.full(getattr(data, "height", 0), np.nan)
+    return dtypes.numeric_values(data[name])
+
+
+def _missing_label(value) -> str:
+    if value is None or dtypes.is_missing(value):
+        return "Missing"
+    return str(value)
+
+
+def _display(value) -> str:
+    if value is None or dtypes.is_missing(value):
+        return "nan"
+    return str(value)
+
+
+def _group_sort_key(label):
+    if label is None or dtypes.is_missing(label):
+        return (2, "")
+    if isinstance(label, (int, float, np.integer, np.floating)) and not isinstance(label, bool):
+        return (0, float(label))
+    return (1, str(label))
+
+
+def _grouped(data: pl.DataFrame, group_name: str | None):
+    if not group_name or group_name not in data.columns:
+        return [(None, data, np.arange(data.height, dtype=int))]
+    indexed = data.with_row_index(_POSITION_COLUMN)
+    grouped = indexed.group_by(group_name, maintain_order=True).agg(pl.col(_POSITION_COLUMN))
+    items = []
+    for row in grouped.iter_rows(named=True):
+        label = row[group_name]
+        positions = np.asarray(row[_POSITION_COLUMN], dtype=int)
+        items.append((label, data[positions], positions))
+    items.sort(key=lambda item: _group_sort_key(item[0]))
+    return items
+
+
+def _sort_chunk(data: pl.DataFrame, column: str):
+    indexed = data.with_row_index(_POSITION_COLUMN)
+    ordered = indexed.sort(column, nulls_last=True)
+    positions = ordered[_POSITION_COLUMN].to_numpy().astype(int)
+    return ordered.drop(_POSITION_COLUMN), positions
 
 
 def _positional_ids(spec: PlotSpec, index) -> list:
@@ -23,21 +73,36 @@ def _positional_ids(spec: PlotSpec, index) -> list:
     return list(index)
 
 
-def _ids_for(spec: PlotSpec, data: pd.DataFrame, index) -> list:
-    if spec.row_ids is None or len(spec.row_ids) != len(data.index):
-        return list(index)
-    if not data.index.has_duplicates:
-        return pd.Series(spec.row_ids, index=data.index).loc[index].tolist()
-    positions: dict[object, list[int]] = {}
-    for position, label in enumerate(data.index):
-        key = "__nan__" if pd.isna(label) else label
-        positions.setdefault(key, []).append(position)
+def _ids_for(spec: PlotSpec, data, positions) -> list:
+    positions = list(positions)
+    if spec.row_ids is None:
+        return positions
+    height = getattr(data, "height", None)
+    index = getattr(data, "index", None)
+    if height is None:
+        height = len(index) if index is not None else None
+    if height is None or len(spec.row_ids) != height:
+        return positions
+    if getattr(data, "height", None) is None and index is not None:
+        lookup: dict[object, list[int]] = {}
+        for offset, label in enumerate(index):
+            key = "__nan__" if dtypes.is_missing(label) else label
+            lookup.setdefault(key, []).append(offset)
+        result = []
+        for label in positions:
+            key = "__nan__" if dtypes.is_missing(label) else label
+            available = lookup.get(key, [])
+            offset = available.pop(0) if available else None
+            result.append(spec.row_ids[offset] if offset is not None else label)
+        return result
     result = []
-    for label in index:
-        key = "__nan__" if pd.isna(label) else label
-        available = positions.get(key, [])
-        position = available.pop(0) if available else None
-        result.append(spec.row_ids[position] if position is not None else label)
+    for position in positions:
+        try:
+            offset = int(position)
+        except (TypeError, ValueError):
+            result.append(position)
+            continue
+        result.append(spec.row_ids[offset] if 0 <= offset < height else position)
     return result
 
 
@@ -293,10 +358,13 @@ def _y1_mode(params: dict, kind: str) -> str | None:
     )
 
 
-def _grouped(data: pd.DataFrame, group_name: str | None):
-    if group_name and group_name in data.columns:
-        return list(data.groupby(group_name, dropna=False, sort=True))
-    return [(None, data)]
+def _scaled_sizes(data: pl.DataFrame, size_name: str | None, base: float, span: float, default: float) -> np.ndarray:
+    if size_name and size_name in data.columns:
+        sizes = np.abs(_numeric(data, size_name))
+        finite = sizes[np.isfinite(sizes)]
+        if finite.size and float(finite.max()) != float(finite.min()):
+            return base + span * (sizes - float(finite.min())) / (float(finite.max()) - float(finite.min()))
+    return np.full(data.height, default, dtype=float)
 
 
 def scatter(spec: PlotSpec) -> go.Figure:
@@ -305,26 +373,36 @@ def scatter(spec: PlotSpec) -> go.Figure:
     x_name, y_name = params.get("x"), params.get("y")
     figure = _figure(spec)
     mode = _y1_mode(params, "scatter")
-    x_values = data[x_name]
-    if params.get("jitter") and pd.api.types.is_numeric_dtype(x_values):
-        values = pd.to_numeric(x_values, errors="coerce")
-        finite = values.dropna()
-        span = float(finite.max() - finite.min()) if len(finite) else 0.0
-        width = span * 0.02 if span > 0 else 0.02
-        rng = np.random.default_rng(0)
-        x_values = values + pd.Series(rng.uniform(-width, width, len(values)), index=values.index)
-    if mode:
-        for position, (label, chunk) in enumerate(_grouped(data, params.get("group"))):
-            ordered = chunk.sort_values(x_name) if "lines" in mode else chunk
-            row_ids = _ids_for(spec, data, ordered.index)
+    group_name = params.get("group")
+    grouped = bool(group_name and group_name in data.columns)
+    x_values = []
+    if x_name in data.columns and y_name in data.columns:
+        x_series = data[x_name]
+        if params.get("jitter") and dtypes.is_numeric(x_series.dtype):
+            values = dtypes.numeric_values(x_series)
+            finite = values[np.isfinite(values)]
+            span = float(finite.max() - finite.min()) if finite.size else 0.0
+            width = span * 0.02 if span > 0 else 0.02
+            rng = np.random.default_rng(0)
+            x_values = values + rng.uniform(-width, width, values.size)
+        else:
+            x_values = x_series.to_list()
+    if mode and x_name in data.columns and y_name in data.columns:
+        for position, (label, chunk, positions) in enumerate(_grouped(data, group_name)):
+            if "lines" in mode:
+                ordered, local = _sort_chunk(chunk, x_name)
+                positions = positions[local]
+            else:
+                ordered = chunk
+            row_ids = _ids_for(spec, data, positions)
             custom, template = _hover_data(spec, row_ids)
             series_color = params.get("y1_color") or COLORS[position % len(COLORS)]
             figure.add_trace(
                 go.Scatter(
-                    x=x_values.loc[ordered.index],
-                    y=numeric(ordered, y_name),
+                    x=[x_values[position] for position in positions],
+                    y=_numeric(ordered, y_name),
                     mode=mode,
-                    name=str(label) if label is not None else y_name,
+                    name=_display(label) if grouped else y_name,
                     line=dict(color=series_color, width=_float_param(params, "y1_line_width", 1.8)),
                     marker=dict(size=_marker_size(params), color=series_color, opacity=0.85),
                     customdata=custom,
@@ -342,15 +420,15 @@ def line(spec: PlotSpec) -> go.Figure:
     x_name, y_name = params.get("x"), params.get("y")
     figure = _figure(spec)
     mode = _y1_mode(params, "line")
-    if mode:
-        ordered = data.sort_values(x_name)
-        ids = _ids_for(spec, data, ordered.index)
+    if mode and x_name in data.columns and y_name in data.columns:
+        ordered, positions = _sort_chunk(data, x_name)
+        ids = _ids_for(spec, data, positions)
         custom, template = _hover_data(spec, ids)
         series_color = params.get("y1_color") or COLORS[0]
         figure.add_trace(
             go.Scatter(
-                x=ordered[x_name],
-                y=numeric(ordered, y_name),
+                x=ordered[x_name].to_list(),
+                y=_numeric(ordered, y_name),
                 mode=mode,
                 name=y_name,
                 line=dict(color=series_color, width=_float_param(params, "y1_line_width", 1.8)),
@@ -377,33 +455,45 @@ def bar(spec: PlotSpec) -> go.Figure:
     x_name, y_name, group_name = params.get("x"), params.get("y"), params.get("group")
     figure = _figure(spec)
     if y_name:
-        work = pd.DataFrame(
-            {
-                "__x": data[x_name].fillna("(missing)").astype(str),
-                "__y": numeric(data, y_name),
-            }
-        )
+        work = data.select(
+            pl.col(x_name).cast(pl.Utf8, strict=False).fill_null("(missing)").alias("__x")
+        ).with_columns(pl.Series("__y", _numeric(data, y_name)))
         error_name = error_column_name(params, data)
         if error_name:
-            work["__e"] = numeric(data, error_name)
+            work = work.with_columns(pl.Series("__e", _numeric(data, error_name)))
         if group_name and group_name in data.columns:
-            work["__g"] = data[group_name].fillna("(missing)").astype(str)
-            aggregated = work.groupby(["__x", "__g"], sort=False, dropna=False)["__y"].sum().unstack("__g")
-            error_agg = None
-            if error_name:
-                error_agg = work.groupby(["__x", "__g"], sort=False, dropna=False)["__e"].sum().unstack("__g")
-            categories = [str(value) for value in aggregated.index]
-            for position, group_label in enumerate(aggregated.columns):
+            work = work.with_columns(
+                pl.Series("__g", data[group_name].cast(pl.Utf8, strict=False).fill_null("(missing)"))
+            )
+            aggregated = work.group_by(["__x", "__g"], maintain_order=True).agg(
+                pl.col("__y").sum().alias("__y"),
+                *([pl.col("__e").sum().alias("__e")] if error_name else []),
+            )
+            categories = work["__x"].unique(maintain_order=True).to_list()
+            groups = work["__g"].unique(maintain_order=True).to_list()
+            value_map = {(row["__x"], row["__g"]): row["__y"] for row in aggregated.iter_rows(named=True)}
+            error_map = (
+                {(row["__x"], row["__g"]): row["__e"] for row in aggregated.iter_rows(named=True)}
+                if error_name
+                else {}
+            )
+            for position, group_label in enumerate(groups):
                 error_y = None
-                if error_agg is not None and group_label in error_agg.columns:
+                if error_name:
                     error_y = dict(
                         type="data",
-                        array=error_agg[group_label].reindex(aggregated.index).to_numpy(dtype=float),
+                        array=np.asarray(
+                            [error_map.get((category, group_label), np.nan) for category in categories],
+                            dtype=float,
+                        ),
                     )
                 figure.add_trace(
                     go.Bar(
-                        x=categories,
-                        y=aggregated[group_label].to_numpy(dtype=float),
+                        x=[str(value) for value in categories],
+                        y=np.asarray(
+                            [value_map.get((category, group_label), np.nan) for category in categories],
+                            dtype=float,
+                        ),
                         name=str(group_label),
                         marker_color=COLORS[position % len(COLORS)],
                         error_y=error_y,
@@ -411,16 +501,21 @@ def bar(spec: PlotSpec) -> go.Figure:
                 )
             figure.update_layout(barmode="group")
         else:
-            aggregated = work.groupby("__x", sort=False, dropna=False)["__y"].sum()
-            categories = [str(value) for value in aggregated.index]
+            aggregated = work.group_by("__x", maintain_order=True).agg(
+                pl.col("__y").sum().alias("__y"),
+                *([pl.col("__e").sum().alias("__e")] if error_name else []),
+            )
+            categories = aggregated["__x"].to_list()
             error_y = None
             if error_name:
-                error_values = work.groupby("__x", sort=False)["__e"].sum().reindex(aggregated.index)
-                error_y = dict(type="data", array=error_values.to_numpy(dtype=float))
+                error_y = dict(
+                    type="data",
+                    array=aggregated["__e"].cast(pl.Float64, strict=False).to_numpy(),
+                )
             figure.add_trace(
                 go.Bar(
-                    x=categories,
-                    y=aggregated.to_numpy(dtype=float),
+                    x=[str(value) for value in categories],
+                    y=aggregated["__y"].cast(pl.Float64, strict=False).to_numpy(),
                     name=y_name,
                     marker_color=COLORS[0],
                     error_y=error_y,
@@ -429,12 +524,23 @@ def bar(spec: PlotSpec) -> go.Figure:
         y2_name = params.get("y2")
         mode = _y2_mode(params)
         if y2_name and y2_name in data.columns and mode:
-            secondary = numeric(data, y2_name).groupby(work["__x"]).sum().reindex(aggregated.index)
+            secondary_work = data.select(
+                pl.col(x_name).cast(pl.Utf8, strict=False).fill_null("(missing)").alias("__x")
+            ).with_columns(pl.Series("__y2", _numeric(data, y2_name)).fill_nan(None))
+            secondary = secondary_work.group_by("__x", maintain_order=True).agg(
+                pl.col("__y2").sum().alias("__y2")
+            )
+            secondary_map = {
+                row["__x"]: row["__y2"] for row in secondary.iter_rows(named=True)
+            }
             y2_color = params.get("y2_color") or COLORS[1]
             figure.add_trace(
                 go.Scatter(
-                    x=categories,
-                    y=secondary.to_numpy(dtype=float),
+                    x=[str(value) for value in categories],
+                    y=np.asarray(
+                        [secondary_map.get(category, np.nan) for category in categories],
+                        dtype=float,
+                    ),
                     mode=mode,
                     name=y2_name,
                     yaxis="y2",
@@ -444,8 +550,14 @@ def bar(spec: PlotSpec) -> go.Figure:
             )
             figure.update_layout(yaxis2=dict(title=str(y2_name), overlaying="y", side="right"))
     else:
-        counts = data[x_name].value_counts(dropna=False)
-        figure.add_trace(go.Bar(x=list(counts.index.astype(str)), y=list(counts.to_numpy()), name="Count"))
+        counts = data[x_name].value_counts(sort=True)
+        figure.add_trace(
+            go.Bar(
+                x=[_display(value) for value in counts[x_name].to_list()],
+                y=counts["count"].to_numpy(),
+                name="Count",
+            )
+        )
     _style_axes(figure, spec)
     return figure
 
@@ -457,11 +569,13 @@ def histogram(spec: PlotSpec) -> go.Figure:
     bins = params.get("bins")
     nbinsx = int(bins) if isinstance(bins, (int, float)) and int(bins) > 0 else None
     figure = _figure(spec)
-    for position, (label, chunk) in enumerate(_grouped(data, params.get("group"))):
+    group_name = params.get("group")
+    grouped = bool(group_name and group_name in data.columns)
+    for position, (label, chunk, _positions) in enumerate(_grouped(data, group_name)):
         figure.add_trace(
             go.Histogram(
-                x=numeric(chunk, column),
-                name=str(label) if label is not None else column,
+                x=_numeric(chunk, column),
+                name=_display(label) if grouped else column,
                 nbinsx=nbinsx,
                 opacity=0.65,
                 marker_color=COLORS[position % len(COLORS)],
@@ -480,34 +594,19 @@ def _distribution_figure(spec: PlotSpec, kind: str) -> go.Figure:
     group_name = params.get("group") or params.get("x")
     show_points = bool(params.get("show_points", True))
     figure = _figure(spec)
-    if group_name and group_name in data.columns:
-        for position, (label, chunk) in enumerate(data.groupby(group_name, dropna=False, sort=True)):
-            values = numeric(chunk, column).dropna()
-            custom, hover = _hover_data(spec, _ids_for(spec, data, values.index))
-            if kind == "box":
-                figure.add_trace(
-                    go.Box(
-                        y=values,
-                        name=str(label),
-                        marker_color=COLORS[position % len(COLORS)],
-                        boxpoints="all" if show_points else "outliers",
-                        jitter=0.35,
-                        pointpos=0,
-                        customdata=custom,
-                        hovertemplate=hover,
-                    )
-                )
-            else:
-                figure.add_trace(go.Violin(y=values, name=str(label), box_visible=True, meanline_visible=True))
-    else:
-        values = numeric(data, column).dropna()
-        custom, hover = _hover_data(spec, _ids_for(spec, data, values.index))
+    grouped = bool(group_name and group_name in data.columns)
+    for position, (label, chunk, positions) in enumerate(_grouped(data, group_name)):
+        raw = _numeric(chunk, column)
+        mask = np.isfinite(raw)
+        values = raw[mask]
+        custom, hover = _hover_data(spec, _ids_for(spec, data, positions[mask]))
+        name = _display(label) if grouped else column
         if kind == "box":
             figure.add_trace(
                 go.Box(
                     y=values,
-                    name=column,
-                    marker_color=COLORS[0],
+                    name=name,
+                    marker_color=COLORS[position % len(COLORS)],
                     boxpoints="all" if show_points else "outliers",
                     jitter=0.35,
                     pointpos=0,
@@ -516,7 +615,7 @@ def _distribution_figure(spec: PlotSpec, kind: str) -> go.Figure:
                 )
             )
         else:
-            figure.add_trace(go.Violin(y=values, name=column, box_visible=True, meanline_visible=True))
+            figure.add_trace(go.Violin(y=values, name=name, box_visible=True, meanline_visible=True))
     _style_axes(figure, spec)
     if not params.get("y_label") and not params.get("y") and column:
         figure.update_yaxes(title_text=str(column))
@@ -539,9 +638,11 @@ def strip(spec: PlotSpec) -> go.Figure:
     figure = _figure(spec)
     rng = np.random.default_rng(0)
     if group_name and group_name in data.columns:
-        for position, (label, chunk) in enumerate(data.groupby(group_name, dropna=False, sort=True)):
-            values = numeric(chunk, column).dropna()
-            if values.empty:
+        groups = _grouped(data, group_name)
+        for position, (label, chunk, _positions) in enumerate(groups):
+            values = _numeric(chunk, column)
+            values = values[np.isfinite(values)]
+            if values.size == 0:
                 continue
             jitter = rng.uniform(-0.2, 0.2, len(values))
             figure.add_trace(
@@ -549,15 +650,15 @@ def strip(spec: PlotSpec) -> go.Figure:
                     x=[position + offset for offset in jitter],
                     y=values,
                     mode="markers",
-                    name="Missing" if pd.isna(label) else str(label),
+                    name=_missing_label(label),
                     marker=dict(color=COLORS[position % len(COLORS)], size=7),
                 )
             )
-        groups = list(data.groupby(group_name, dropna=False, sort=True))
-        labels = ["Missing" if pd.isna(label) else str(label) for label, _ in groups]
+        labels = [_missing_label(label) for label, _chunk, _positions in groups]
         figure.update_xaxes(tickvals=list(range(len(groups))), ticktext=labels)
     else:
-        values = numeric(data, column).dropna()
+        values = _numeric(data, column)
+        values = values[np.isfinite(values)]
         figure.add_trace(go.Scatter(x=rng.uniform(-0.2, 0.2, len(values)), y=values, mode="markers", name=column))
     _style_axes(figure, spec)
     return figure
@@ -575,30 +676,20 @@ def bubble(spec: PlotSpec) -> go.Figure:
         scale = 1.0
     scale = min(5.0, max(0.05, scale))
     figure = _figure(spec)
-    if size_name and size_name in data.columns:
-        sizes = numeric(data, size_name).abs()
-        finite = sizes.dropna()
-        if len(finite) and float(finite.max()) != float(finite.min()):
-            scaled = 8 + 34 * (sizes - float(finite.min())) / (float(finite.max()) - float(finite.min()))
-        else:
-            scaled = pd.Series([16.0] * len(data), index=data.index)
-    else:
-        scaled = pd.Series([16.0] * len(data), index=data.index)
-    scaled = scaled * scale
+    scaled = _scaled_sizes(data, size_name, 8.0, 34.0, 16.0) * scale
 
-    color_values = numeric(data, color_name) if color_name and color_name in data.columns else None
-    continuous = bool(
-        color_values is not None
-        and color_values.notna().any()
-        and color_values.nunique(dropna=True) > 12
-    )
+    color_values = _numeric(data, color_name) if color_name and color_name in data.columns else None
+    continuous = False
+    if color_values is not None:
+        finite = color_values[np.isfinite(color_values)]
+        continuous = bool(finite.size and np.unique(finite).size > 12)
     if continuous:
-        row_ids = _ids_for(spec, data, data.index)
+        row_ids = _ids_for(spec, data, np.arange(data.height, dtype=int))
         custom, template = _hover_data(spec, row_ids)
         figure.add_trace(
             go.Scatter(
-                x=data[x_name],
-                y=numeric(data, y_name),
+                x=data[x_name].to_list(),
+                y=_numeric(data, y_name),
                 mode="markers",
                 name=str(color_name),
                 marker=dict(
@@ -615,17 +706,18 @@ def bubble(spec: PlotSpec) -> go.Figure:
             )
         )
     else:
-        for position, (label, chunk) in enumerate(_grouped(data, color_name)):
-            row_ids = _ids_for(spec, data, chunk.index)
+        grouped = bool(color_name and color_name in data.columns)
+        for position, (label, chunk, positions) in enumerate(_grouped(data, color_name)):
+            row_ids = _ids_for(spec, data, positions)
             custom, template = _hover_data(spec, row_ids)
             figure.add_trace(
                 go.Scatter(
-                    x=chunk[x_name],
-                    y=numeric(chunk, y_name),
+                    x=chunk[x_name].to_list(),
+                    y=_numeric(chunk, y_name),
                     mode="markers",
-                    name=str(label) if label is not None else y_name,
+                    name=_display(label) if grouped else y_name,
                     marker=dict(
-                        size=scaled.loc[chunk.index],
+                        size=scaled[positions],
                         color=COLORS[position % len(COLORS)],
                         opacity=0.75,
                         line=dict(width=0.5, color="white"),
@@ -645,30 +737,31 @@ def area(spec: PlotSpec) -> go.Figure:
     group_name = params.get("group")
     figure = _figure(spec)
     if group_name and group_name in data.columns:
-        for position, (label, chunk) in enumerate(_grouped(data, group_name)):
-            ordered = chunk.sort_values(x_name)
-            ids = _ids_for(spec, data, ordered.index)
+        for position, (label, chunk, positions) in enumerate(_grouped(data, group_name)):
+            ordered, local = _sort_chunk(chunk, x_name)
+            positions = positions[local]
+            ids = _ids_for(spec, data, positions)
             custom, template = _hover_data(spec, ids)
             figure.add_trace(
                 go.Scatter(
-                    x=ordered[x_name],
-                    y=numeric(ordered, y_name),
+                    x=ordered[x_name].to_list(),
+                    y=_numeric(ordered, y_name),
                     mode="lines",
                     fill="tozeroy",
-                    name="Missing" if pd.isna(label) else str(label),
+                    name=_missing_label(label),
                     line=dict(color=COLORS[position % len(COLORS)]),
                     customdata=custom,
                     hovertemplate=template,
                 )
             )
     else:
-        ordered = data.sort_values(x_name)
-        ids = _ids_for(spec, data, ordered.index)
+        ordered, positions = _sort_chunk(data, x_name)
+        ids = _ids_for(spec, data, positions)
         custom, template = _hover_data(spec, ids)
         figure.add_trace(
             go.Scatter(
-                x=ordered[x_name],
-                y=numeric(ordered, y_name),
+                x=ordered[x_name].to_list(),
+                y=_numeric(ordered, y_name),
                 mode="lines",
                 fill="tozeroy",
                 name=y_name,
@@ -681,19 +774,38 @@ def area(spec: PlotSpec) -> go.Figure:
     return figure
 
 
+def _pivot_mean(data: pl.DataFrame, x_name: str, y_name: str, z_name: str):
+    if any(name not in data.columns for name in (x_name, y_name, z_name)):
+        return [], [], np.empty((0, 0))
+    work = data.select(
+        pl.col(x_name).alias("__x"),
+        pl.col(y_name).alias("__y"),
+    ).with_columns(pl.Series("__z", _numeric(data, z_name)).fill_nan(None))
+    work = work.drop_nulls(["__x", "__y", "__z"])
+    if work.is_empty():
+        return [], [], np.empty((0, 0))
+    x_levels = work["__x"].unique().sort(nulls_last=True).to_list()
+    y_levels = work["__y"].unique().sort(nulls_last=True).to_list()
+    x_index = {value: index for index, value in enumerate(x_levels)}
+    y_index = {value: index for index, value in enumerate(y_levels)}
+    aggregated = work.group_by(["__y", "__x"]).agg(pl.col("__z").mean())
+    values = np.full((len(y_levels), len(x_levels)), np.nan)
+    for row in aggregated.iter_rows(named=True):
+        values[y_index[row["__y"]], x_index[row["__x"]]] = row["__z"]
+    return [str(value) for value in x_levels], [str(value) for value in y_levels], values
+
+
 def heatmap(spec: PlotSpec) -> go.Figure:
     data = spec.data
     params = spec.params
     x_name, y_name, z_name = params.get("x"), params.get("y"), params.get("z")
     figure = _figure(spec)
-    working = data.loc[:, [x_name, y_name]].copy()
-    working["__z__"] = pd.to_numeric(data[z_name], errors="coerce")
-    pivot = working.pivot_table(index=y_name, columns=x_name, values="__z__", aggfunc="mean")
+    x_values, y_values, z_values = _pivot_mean(data, x_name, y_name, z_name)
     figure.add_trace(
         go.Heatmap(
-            x=[str(value) for value in pivot.columns],
-            y=[str(value) for value in pivot.index],
-            z=pivot.to_numpy(),
+            x=x_values,
+            y=y_values,
+            z=z_values,
             colorscale="Viridis",
         )
     )
@@ -701,28 +813,95 @@ def heatmap(spec: PlotSpec) -> go.Figure:
     return figure
 
 
+def _pearson(a: np.ndarray, b: np.ndarray) -> float:
+    mask = np.isfinite(a) & np.isfinite(b)
+    a = a[mask]
+    b = b[mask]
+    if a.size < 2:
+        return float("nan")
+    a_centered = a - a.mean()
+    b_centered = b - b.mean()
+    denominator = float(np.sqrt(np.sum(a_centered * a_centered) * np.sum(b_centered * b_centered)))
+    if not np.isfinite(denominator) or denominator == 0:
+        return float("nan")
+    return float(np.sum(a_centered * b_centered) / denominator)
+
+
+def _correlation_matrix(data: pl.DataFrame, columns: list[str], method: str) -> np.ndarray:
+    if method not in {"pearson", "spearman", "kendall"}:
+        raise ValueError(f"Unsupported correlation method: {method}")
+    values = [dtypes.numeric_values(data[column]) for column in columns]
+    size = len(columns)
+    matrix = np.full((size, size), np.nan)
+    if method == "kendall":
+        from scipy.stats import kendalltau
+    elif method == "spearman":
+        from scipy.stats import rankdata
+    for row in range(size):
+        for col in range(row, size):
+            first = values[row]
+            second = values[col]
+            mask = np.isfinite(first) & np.isfinite(second)
+            first = first[mask]
+            second = second[mask]
+            if first.size < 2:
+                value = float("nan")
+            elif method == "kendall":
+                value = float(kendalltau(first, second).statistic)
+            elif method == "spearman":
+                value = _pearson(rankdata(first), rankdata(second))
+            else:
+                value = _pearson(first, second)
+            matrix[row, col] = value
+            matrix[col, row] = value
+    return matrix
+
+
+def _matrix_from_params(matrix: dict):
+    keys = list(matrix.keys())
+    if "Variable" in keys:
+        rows = list(matrix["Variable"])
+        columns = [key for key in keys if key != "Variable"]
+        values = np.asarray(
+            [[matrix[column][index] for column in columns] for index in range(len(rows))],
+            dtype=float,
+        )
+    else:
+        columns = keys
+        length = len(matrix[columns[0]]) if columns else 0
+        rows = list(range(length))
+        values = np.asarray(
+            [[matrix[column][index] for column in columns] for index in range(length)],
+            dtype=float,
+        )
+    return columns, rows, values
+
+
 def correlation_heatmap(spec: PlotSpec) -> go.Figure:
     data = spec.data
     params = spec.params
     figure = _figure(spec)
     if "matrix" in params:
-        correlations = pd.DataFrame(params["matrix"])
-        if "Variable" in correlations.columns:
-            correlations = correlations.set_index("Variable")
+        columns, rows, correlations = _matrix_from_params(params["matrix"])
     else:
-        columns = [column for column in (params.get("columns") or [str(c) for c in data.columns]) if column in data.columns]
+        columns = [
+            column
+            for column in (params.get("columns") or [str(item) for item in data.columns])
+            if column in data.columns
+        ]
         method = params.get("method") or "pearson"
-        correlations = data[columns].apply(pd.to_numeric, errors="coerce").corr(method=method)
+        correlations = _correlation_matrix(data, columns, method)
+        rows = columns
     figure.add_trace(
         go.Heatmap(
-            x=list(correlations.columns),
-            y=list(correlations.index),
-            z=correlations.to_numpy(),
+            x=list(columns),
+            y=list(rows),
+            z=correlations,
             zmin=-1,
             zmax=1,
             colorscale="RdBu",
             reversescale=True,
-            text=np.round(correlations.to_numpy(), 2),
+            text=np.round(correlations, 2),
             texttemplate="%{text}",
         )
     )
@@ -736,26 +915,20 @@ def scatter3d(spec: PlotSpec) -> go.Figure:
     x_name, y_name, z_name = params.get("x"), params.get("y"), params.get("z")
     size_name = params.get("size")
     figure = _figure(spec)
-    if size_name and size_name in data.columns:
-        sizes = numeric(data, size_name).abs()
-        finite = sizes.dropna()
-        if len(finite) and float(finite.max()) != float(finite.min()):
-            scaled = 4 + 14 * (sizes - float(finite.min())) / (float(finite.max()) - float(finite.min()))
-        else:
-            scaled = pd.Series([8.0] * len(data), index=data.index)
-    else:
-        scaled = pd.Series([8.0] * len(data), index=data.index)
-    for position, (label, chunk) in enumerate(_grouped(data, params.get("group"))):
-        row_ids = _ids_for(spec, data, chunk.index)
+    scaled = _scaled_sizes(data, size_name, 4.0, 14.0, 8.0)
+    group_name = params.get("group")
+    grouped = bool(group_name and group_name in data.columns)
+    for position, (label, chunk, positions) in enumerate(_grouped(data, group_name)):
+        row_ids = _ids_for(spec, data, positions)
         custom, template = _hover_data(spec, row_ids)
         figure.add_trace(
             go.Scatter3d(
-                x=chunk[x_name],
-                y=numeric(chunk, y_name),
-                z=numeric(chunk, z_name),
+                x=chunk[x_name].to_list(),
+                y=_numeric(chunk, y_name),
+                z=_numeric(chunk, z_name),
                 mode="markers",
-                name=str(label) if label is not None else z_name,
-                marker=dict(size=scaled.loc[chunk.index], color=COLORS[position % len(COLORS)], opacity=0.8),
+                name=_display(label) if grouped else z_name,
+                marker=dict(size=scaled[positions], color=COLORS[position % len(COLORS)], opacity=0.8),
                 customdata=custom,
                 hovertemplate=template,
             )
@@ -772,14 +945,16 @@ def _add_secondary(figure: go.Figure, spec: PlotSpec) -> None:
     if not y2_name or data is None or y2_name not in data.columns or not mode:
         return
     x_name = params.get("x")
-    ordered = data.sort_values(x_name)
-    ids = _ids_for(spec, data, ordered.index)
+    if x_name not in data.columns:
+        return
+    ordered, positions = _sort_chunk(data, x_name)
+    ids = _ids_for(spec, data, positions)
     custom, template = _hover_data(spec, ids)
     y2_color = params.get("y2_color") or COLORS[1]
     figure.add_trace(
         go.Scatter(
-            x=ordered[x_name],
-            y=numeric(ordered, y2_name),
+            x=ordered[x_name].to_list(),
+            y=_numeric(ordered, y2_name),
             mode=mode,
             name=y2_name,
             yaxis="y2",

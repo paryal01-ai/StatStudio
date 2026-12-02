@@ -3,21 +3,43 @@ from __future__ import annotations
 from typing import Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy import stats
 
-from statstudio.stats.common import moment_kurtosis, moment_skewness, numeric_columns, numeric_frame, resolve_roles, weighted_mean, weighted_std
+from statstudio.core import dtypes
+from statstudio.stats.common import moment_kurtosis, moment_skewness, numeric_columns, resolve_roles, weighted_mean, weighted_std
 from statstudio.stats.results import AnalysisResult
 
 
-def _summary_rows(series: pd.Series, label: str, group: str = "", weights: pd.Series | None = None) -> dict[str, object]:
-    numeric_values = pd.to_numeric(series, errors="coerce")
-    valid = numeric_values.notna()
+def _group_levels(frame: pl.DataFrame, column: str) -> list[object]:
+    levels = frame[column].unique().to_list()
+    non_missing = [value for value in levels if not dtypes.is_missing(value)]
+    missing = [value for value in levels if dtypes.is_missing(value)]
+    try:
+        non_missing = sorted(non_missing)
+    except TypeError:
+        non_missing = sorted(non_missing, key=str)
+    return non_missing + ([missing[0]] if missing else [])
+
+
+def _group_chunk(frame: pl.DataFrame, column: str, level: object) -> pl.DataFrame:
+    if dtypes.is_missing(level):
+        mask = pl.col(column).is_null()
+        if dtypes.is_float(frame.schema[column]):
+            mask = mask | pl.col(column).is_nan()
+        return frame.filter(mask)
+    return frame.filter(pl.col(column) == level)
+
+
+def _summary_rows(series: pl.Series, label: str, group: str = "", weights: pl.Series | None = None) -> dict[str, object]:
+    numeric_values = series.cast(pl.Float64, strict=False).to_numpy()
+    valid = ~np.isnan(numeric_values)
     if weights is not None:
-        valid = valid & pd.Series(weights, index=series.index).notna()
+        weight_array = weights.cast(pl.Float64, strict=False).to_numpy()
+        valid = valid & ~np.isnan(weight_array)
     values = numeric_values[valid]
-    n = int(values.count())
-    missing = int(numeric_values.isna().sum())
+    n = int(values.size)
+    missing = int(np.isnan(numeric_values).sum())
     if n == 0:
         return {
             "Variable": label,
@@ -26,24 +48,29 @@ def _summary_rows(series: pd.Series, label: str, group: str = "", weights: pd.Se
             "Missing": missing,
             "Mean": np.nan,
             "Std Dev": np.nan,
+            "Std Error": np.nan,
+            "CV": np.nan,
             "Min": np.nan,
             "Q1": np.nan,
             "Median": np.nan,
             "Q3": np.nan,
             "Max": np.nan,
+            "Range": np.nan,
+            "Sum of Squares": np.nan,
+            "Trimmed Mean": np.nan,
+            "MSSD": np.nan,
             "Skewness": np.nan,
             "Kurtosis": np.nan,
             "CI Low": np.nan,
             "CI High": np.nan,
         }
-    weights_valid = weights[valid] if weights is not None else None
+    weights_valid = weight_array[valid] if weights is not None else None
     mean = weighted_mean(values, weights_valid)
     std = weighted_std(values, weights_valid) if n > 1 else np.nan
     effective_n = float(n)
     if weights_valid is not None:
-        weight_array = pd.to_numeric(weights_valid, errors="coerce").to_numpy(dtype=float)
-        total_weight = float(weight_array.sum())
-        squared_weight = float(np.sum(weight_array**2))
+        total_weight = float(weights_valid.sum())
+        squared_weight = float(np.sum(weights_valid**2))
         if squared_weight > 0:
             effective_n = total_weight**2 / squared_weight
     if effective_n > 1 and std and np.isfinite(std):
@@ -52,9 +79,9 @@ def _summary_rows(series: pd.Series, label: str, group: str = "", weights: pd.Se
         ci_low = ci_high = np.nan
     if weights_valid is None:
         minimum = float(values.min())
-        q1 = float(values.quantile(0.25))
-        median = float(values.median())
-        q3 = float(values.quantile(0.75))
+        q1 = float(np.quantile(values, 0.25))
+        median = float(np.median(values))
+        q3 = float(np.quantile(values, 0.75))
         maximum = float(values.max())
         sum_squares = float(np.sum((values - mean) ** 2))
         trimmed_mean = float(stats.trim_mean(values, 0.1))
@@ -62,10 +89,9 @@ def _summary_rows(series: pd.Series, label: str, group: str = "", weights: pd.Se
         skewness = moment_skewness(values) if n > 2 else np.nan
         kurtosis = moment_kurtosis(values) if n > 3 else np.nan
     else:
-        weight_array = pd.to_numeric(weights_valid, errors="coerce").to_numpy(dtype=float)
-        valid_weight = np.isfinite(weight_array) & (weight_array > 0)
-        weighted_values = values.to_numpy(dtype=float)[valid_weight]
-        weighted = weight_array[valid_weight]
+        valid_weight = np.isfinite(weights_valid) & (weights_valid > 0)
+        weighted_values = values[valid_weight]
+        weighted = weights_valid[valid_weight]
         order = np.argsort(weighted_values, kind="stable")
         sorted_values = weighted_values[order]
         sorted_weights = weighted[order]
@@ -118,7 +144,7 @@ def _summary_rows(series: pd.Series, label: str, group: str = "", weights: pd.Se
 
 
 def describe(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     columns: Sequence[str] | None = None,
     group: str | None = None,
     weight: str | None = None,
@@ -138,17 +164,18 @@ def describe(
     )
     frame = roles.frame
     rows: list[dict[str, object]] = []
-    weights = roles.weight
     if group and group in frame.columns:
-        for group_value, chunk in frame.groupby(group, dropna=False, sort=True):
-            label = "Missing" if pd.isna(group_value) else str(group_value)
+        for group_value in _group_levels(frame, group):
+            label = "Missing" if dtypes.is_missing(group_value) else str(group_value)
+            chunk = _group_chunk(frame, group, group_value)
+            chunk_weights = chunk[weight] if weight else None
             for column in columns:
-                chunk_weights = weights.reindex(chunk.index) if weights is not None else None
                 rows.append(_summary_rows(chunk[column], column, label, chunk_weights))
     else:
+        weights = frame[weight] if weight else None
         for column in columns:
             rows.append(_summary_rows(frame[column], column, weights=weights))
-    summary_frame = pd.DataFrame(rows)
+    summary_frame = pl.DataFrame(rows)
     result = AnalysisResult(
         title="Descriptive Statistics",
         analysis_type="descriptive",
@@ -167,10 +194,13 @@ def describe(
     else:
         for column in columns:
             result.add_plot("histogram", {"column": column}, title=f"Distribution of {column}", data=frame)
-    numeric = numeric_frame(frame, columns)
-    correlation = numeric.corr(numeric_only=True)
     if len(columns) > 1:
-        result.add_table("Correlations", correlation.reset_index().rename(columns={"index": "Variable"}))
+        numeric = frame.select([pl.col(column).cast(pl.Float64, strict=False) for column in columns])
+        correlation = numeric.corr()
+        correlation_table = correlation.with_columns(
+            pl.Series("Variable", correlation.columns)
+        ).select(["Variable", *correlation.columns])
+        result.add_table("Correlations", correlation_table)
         result.add_plot("correlation_heatmap", {"columns": list(columns)}, title="Correlation Heatmap", data=frame)
     result.summary = (
         f"Summary for {len(columns)} variable(s)"
@@ -180,29 +210,36 @@ def describe(
     return result
 
 
-def frequency_table(df: pd.DataFrame, column: str, max_levels: int = 50) -> AnalysisResult:
+def frequency_table(df: pl.DataFrame, column: str, max_levels: int = 50) -> AnalysisResult:
     if column not in df.columns:
         raise KeyError(column)
     series = df[column]
-    missing_count = int(series.isna().sum())
-    non_missing = series.dropna().astype(str)
-    all_counts = non_missing.value_counts()
+    if dtypes.is_float(series.dtype):
+        raw_values = series.cast(pl.Float64, strict=False).to_numpy()
+        missing_count = int(np.isnan(raw_values).sum())
+        non_missing = pl.Series(column, raw_values[~np.isnan(raw_values)]).cast(pl.Utf8)
+    else:
+        missing_count = int(series.is_null().sum())
+        non_missing = series.drop_nulls().cast(pl.Utf8)
+    counts = non_missing.value_counts().rename({"count": "Count"})
     if missing_count:
         missing_label = "(missing)"
+        existing = set(counts[column].to_list())
         index = 2
-        while missing_label in all_counts.index:
+        while missing_label in existing:
             missing_label = f"(missing {index})"
             index += 1
-        all_counts.loc[missing_label] = missing_count
-        all_counts = all_counts.sort_values(ascending=False, kind="stable")
-    counts = all_counts.head(max_levels)
-    frame = counts.rename_axis(column).reset_index(name="Count")
-    frame["Percent"] = (frame["Count"] / len(df) * 100).round(3)
-    if len(all_counts) > max_levels:
-        omitted = int(all_counts.iloc[max_levels:].sum())
+        missing_row = pl.DataFrame({column: [missing_label], "Count": [missing_count]})
+        counts = pl.concat([counts, missing_row], how="vertical_relaxed")
+    counts = counts.sort("Count", descending=True, maintain_order=True)
+    total_levels = counts.height
+    frame = counts.head(max_levels)
+    frame = frame.with_columns((pl.col("Count") / len(df) * 100).round(3).alias("Percent"))
+    if total_levels > max_levels:
+        omitted = int(counts.slice(max_levels)["Count"].sum())
         other_percent = round(100.0 - float(frame["Percent"].sum()), 3)
-        other = pd.DataFrame([{column: "(other levels)", "Count": omitted, "Percent": other_percent}])
-        frame = pd.concat([frame, other], ignore_index=True)
+        other = pl.DataFrame({column: ["(other levels)"], "Count": [omitted], "Percent": [other_percent]})
+        frame = pl.concat([frame, other], how="vertical_relaxed")
     result = AnalysisResult(
         title=f"Distribution of {column}",
         analysis_type="frequency",
@@ -210,29 +247,34 @@ def frequency_table(df: pd.DataFrame, column: str, max_levels: int = 50) -> Anal
     )
     result.add_table("Frequency", frame)
     result.add_plot("bar", {"x": column, "y": "Count"}, title=f"Counts of {column}", data=frame)
-    result.summary = f"{int(len(df) - missing_count)} non-missing values across {len(all_counts)} levels ({missing_count} missing)."
-    if len(all_counts) > max_levels:
-        result.notes = f"Showing the {max_levels} most frequent of {len(all_counts)} levels; {len(all_counts) - max_levels} level(s) are omitted."
+    result.summary = f"{int(len(df) - missing_count)} non-missing values across {total_levels} levels ({missing_count} missing)."
+    if total_levels > max_levels:
+        result.notes = f"Showing the {max_levels} most frequent of {total_levels} levels; {total_levels - max_levels} level(s) are omitted."
     return result
 
 
 def grouped_summary(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     group: str,
     aggregate: str = "mean",
 ) -> AnalysisResult:
     if response not in df.columns or group not in df.columns:
         raise KeyError("Response or group column missing.")
-    frame = df.copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
-    grouped = frame.groupby(group, dropna=False)[response]
+    frame = df.with_columns(pl.col(response).cast(pl.Float64, strict=False).alias(response))
     aggregate = aggregate.lower()
     if aggregate not in {"mean", "median", "sum", "count", "std", "min", "max"}:
         raise ValueError(f"Unsupported aggregate: {aggregate}")
     if aggregate == "mean":
-        table = grouped.agg(["count", "mean", "std", "min", "median", "max"]).reset_index()
-        table.columns = [group, "N", "Mean", "Std Dev", "Min", "Median", "Max"]
+        table = frame.group_by(group, maintain_order=True).agg(
+            pl.col(response).count().alias("N"),
+            pl.col(response).mean().alias("Mean"),
+            pl.col(response).std().alias("Std Dev"),
+            pl.col(response).min().alias("Min"),
+            pl.col(response).median().alias("Median"),
+            pl.col(response).max().alias("Max"),
+        )
+        table = table.sort(group, nulls_last=True)
         result = AnalysisResult(
             title=f"{response} by {group}",
             analysis_type="grouped_summary",
@@ -241,7 +283,16 @@ def grouped_summary(
         result.add_table("Group Summary", table)
         result.add_plot("bar", {"x": group, "y": "Mean", "error": "Std Dev"}, title=f"Mean {response} by {group}", data=table)
         return result
-    values = grouped.agg(aggregate).reset_index(name=aggregate.title())
+    expressions = {
+        "median": pl.col(response).median(),
+        "sum": pl.col(response).sum(),
+        "count": pl.col(response).count(),
+        "std": pl.col(response).std(),
+        "min": pl.col(response).min(),
+        "max": pl.col(response).max(),
+    }
+    values = frame.group_by(group, maintain_order=True).agg(expressions[aggregate].alias(aggregate.title()))
+    values = values.sort(group, nulls_last=True)
     result = AnalysisResult(
         title=f"{response} by {group}",
         analysis_type="grouped_summary",

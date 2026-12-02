@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy.optimize import minimize
 
 from statstudio.stats.results import AnalysisResult
@@ -77,8 +77,8 @@ def multi_response_optimize(
         raise ValueError("At least one model and one factor are required.")
     rng = np.random.default_rng(seed)
 
-    def settings_frame(values: Sequence[float]) -> pd.DataFrame:
-        return pd.DataFrame([{factor.name: float(value) for factor, value in zip(factors, values)}])
+    def settings_frame(values: Sequence[float]) -> pl.DataFrame:
+        return pl.DataFrame([{factor.name: float(value) for factor, value in zip(factors, values)}])
 
     def desirability(values: Sequence[float]) -> tuple[float, dict[str, float], dict[str, float]]:
         encoded = settings_frame(values)
@@ -86,7 +86,11 @@ def multi_response_optimize(
         predictions = {}
         for model_name, model in models.items():
             goal = goals.get(model_name, {"goal": "maximize"})
-            prediction = float(model.predict(encoded).iloc[0])
+            try:
+                predicted = model.predict(encoded.to_dict(as_series=False))
+            except Exception:
+                predicted = model.predict(encoded.to_numpy())
+            prediction = float(np.asarray(predicted).reshape(-1)[0])
             predictions[model_name] = prediction
             scores[model_name] = desirability_score(
                 prediction,
@@ -122,14 +126,14 @@ def multi_response_optimize(
     for name, value in predictions.items():
         row[f"Predicted {name}"] = value
         row[f"Desirability {name}"] = individual.get(name)
-    table = pd.DataFrame([row])
+    table = pl.DataFrame([row])
     result = AnalysisResult(
         title=f"Multi-Response Optimization: {response}",
         analysis_type="multi_response_optimization",
         params={"responses": list(models.keys()), "goals": goals, "starts": starts, "seed": seed, "order": int(order), "response": response},
     )
     result.add_table("Optimal Settings", table)
-    detail = pd.DataFrame([{"Response": name, "Prediction": predictions[name], "Desirability": individual[name], "Importance": goals.get(name, {}).get("importance", 1.0)} for name in models])
+    detail = pl.DataFrame([{"Response": name, "Prediction": predictions[name], "Desirability": individual[name], "Importance": goals.get(name, {}).get("importance", 1.0)} for name in models])
     result.add_table("Response Desirability", detail)
     result.add_plot("bar", {"x": "Response", "y": "Desirability"}, title="Desirability by Response", data=detail)
     result.summary = f"Overall desirability = {score:.4f} across {len(models)} responses."

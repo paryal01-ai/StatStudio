@@ -5,7 +5,7 @@ import math
 from typing import Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 from statstudio.core.table import DataTable
 from statstudio.stats.common import display_formula
@@ -137,14 +137,19 @@ def optimal_design(
     for position, row_index in enumerate(inverse):
         seen[row_index] += 1
         replicate_number[position] = seen[row_index]
-    frame = pd.DataFrame({
+    frame = pl.DataFrame({
         "Std Order": np.arange(1, runs + 1),
         "Run Order": rng.permutation(np.arange(1, runs + 1)),
         "Replicate": replicate_number,
-        "Point Type": "Optimal",
+        "Point Type": ["Optimal"] * runs,
     })
     for index, factor in enumerate(factors):
-        frame[factor.name] = [factor.actual(float(value)) for value in best_design[:, index]]
+        frame = frame.with_columns(
+            pl.Series(
+                factor.name,
+                [factor.actual(float(value)) for value in best_design[:, index]],
+            )
+        )
     table = DataTable(
         frame,
         name=f"{criterion.upper()}-Optimal Design",
@@ -192,11 +197,13 @@ def mixture_design(
         rows.append({name: total * value / step_count for name, value in zip(components, composition)})
     rng = np.random.default_rng(seed)
     order = rng.permutation(len(rows))
-    frame = pd.DataFrame(rows).iloc[order].reset_index(drop=True)
-    frame.insert(0, "Point Type", "Mixture")
-    frame.insert(0, "Replicate", 1)
-    frame.insert(0, "Run Order", np.arange(1, len(frame) + 1))
-    frame.insert(0, "Std Order", np.arange(1, len(frame) + 1))
+    frame = pl.DataFrame([rows[index] for index in order])
+    frame = frame.with_columns(
+        pl.Series("Std Order", np.arange(1, frame.height + 1)),
+        pl.Series("Run Order", np.arange(1, frame.height + 1)),
+        pl.lit(1).alias("Replicate"),
+        pl.lit("Mixture").alias("Point Type"),
+    ).select(["Std Order", "Run Order", "Replicate", "Point Type", *components])
     table = DataTable(
         frame,
         name="Mixture Design",
@@ -224,7 +231,7 @@ def mixture_design(
 
 
 def analyze_mixture(table: DataTable, response: str, order: int = 1) -> AnalysisResult:
-    import statsmodels.formula.api as smf
+    import statsmodels.api as sm
 
     info = table.metadata.get("design") or {}
     components = info.get("components") or [item.get("name") for item in info.get("factors", [])]
@@ -234,33 +241,40 @@ def analyze_mixture(table: DataTable, response: str, order: int = 1) -> Analysis
     frame = table.analysis_df()
     if response not in frame.columns:
         raise KeyError(response)
-    data = frame.loc[:, components + [response]].apply(pd.to_numeric, errors="coerce").dropna()
-    terms = [f'Q("{name}")' for name in components]
+    selected = components + [response]
+    data = frame.select(
+        [pl.col(name).cast(pl.Float64, strict=False).alias(name) for name in selected]
+    ).drop_nulls()
+    values = data.select(components).to_numpy().astype(float)
+    labels = list(components)
+    columns = [values[:, index] for index in range(values.shape[1])]
     if order >= 2:
-        terms.extend(f'Q("{first}"):Q("{second}")' for first, second in itertools.combinations(components, 2))
-    formula = f'Q("{response}") ~ -1 + ' + " + ".join(terms)
-    model = smf.ols(formula, data=data).fit()
+        for first, second in itertools.combinations(range(values.shape[1]), 2):
+            columns.append(values[:, first] * values[:, second])
+            labels.append(f"{components[first]}:{components[second]}")
+    matrix = np.column_stack(columns)
+    model = sm.OLS(data[response].to_numpy(), matrix).fit()
     result = AnalysisResult(
         title=f"Mixture Analysis: {response}",
         analysis_type="mixture_analysis",
         params={"response": response, "components": components, "order": order},
         source_table=table.name,
     )
-    result.add_table("Mixture Coefficients", pd.DataFrame({
-        "Term": [display_formula(name) for name in model.params.index],
-        "Estimate": model.params.to_numpy(),
-        "Std Error": model.bse.to_numpy(),
-        "t": model.tvalues.to_numpy(),
-        "p-value": model.pvalues.to_numpy(),
+    result.add_table("Mixture Coefficients", pl.DataFrame({
+        "Term": [display_formula(name) for name in labels],
+        "Estimate": np.asarray(model.params),
+        "Std Error": np.asarray(model.bse),
+        "t": np.asarray(model.tvalues),
+        "p-value": np.asarray(model.pvalues),
     }))
-    result.add_table("Model Metrics", pd.DataFrame([{
-        "Runs": len(data),
+    result.add_table("Model Metrics", pl.DataFrame([{
+        "Runs": data.height,
         "Components": len(components),
         "R-squared": model.rsquared,
-        "Adjusted R-squared": model.rsquared_adj,
+        "R-squared adjusted": model.rsquared_adj,
         "AIC": model.aic,
         "BIC": model.bic,
     }]))
     result.add_model("mixture_model", model)
-    result.summary = f"Scheffe mixture model for {response} with R² = {model.rsquared:.4f} over {len(data)} runs."
+    result.summary = f"Scheffe mixture model for {response} with R² = {model.rsquared:.4f} over {data.height} runs."
     return result

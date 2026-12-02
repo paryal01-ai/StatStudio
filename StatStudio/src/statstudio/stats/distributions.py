@@ -3,9 +3,10 @@ from __future__ import annotations
 from typing import Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy import stats
 
+from statstudio.core import dtypes
 from statstudio.stats.common import moment_kurtosis, moment_skewness
 from statstudio.stats.results import AnalysisResult
 
@@ -34,8 +35,33 @@ POSITIVE = {"lognorm", "gamma", "weibull_min", "loglogistic", "invgauss", "genpa
 UNIT_INTERVAL = {"beta"}
 
 
+def _values(series: pl.Series) -> np.ndarray:
+    raw = series.cast(pl.Float64, strict=False).to_numpy()
+    return raw[~np.isnan(raw)]
+
+
+def _group_levels(frame: pl.DataFrame, column: str) -> list[object]:
+    levels = frame[column].unique().to_list()
+    non_missing = [value for value in levels if not dtypes.is_missing(value)]
+    missing = [value for value in levels if dtypes.is_missing(value)]
+    try:
+        non_missing = sorted(non_missing)
+    except TypeError:
+        non_missing = sorted(non_missing, key=str)
+    return non_missing + ([missing[0]] if missing else [])
+
+
+def _group_chunk(frame: pl.DataFrame, column: str, level: object) -> pl.DataFrame:
+    if dtypes.is_missing(level):
+        mask = pl.col(column).is_null()
+        if dtypes.is_float(frame.schema[column]):
+            mask = mask | pl.col(column).is_nan()
+        return frame.filter(mask)
+    return frame.filter(pl.col(column) == level)
+
+
 def fit_distribution(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     distribution: str = "normal",
     bootstrap_ks: bool = True,
@@ -45,7 +71,7 @@ def fit_distribution(
         raise KeyError(column)
     if distribution not in DISTRIBUTIONS:
         raise ValueError(f"Unsupported distribution: {distribution}")
-    values = pd.to_numeric(df[column], errors="coerce").dropna().to_numpy(dtype=float)
+    values = _values(df[column])
     if len(values) < 5:
         raise ValueError("At least five observations are required.")
     if distribution in POSITIVE and np.any(values <= 0):
@@ -86,24 +112,42 @@ def fit_distribution(
         ks_pvalue = np.nan
         ks_label = "KS p-value (bootstrap not computed)"
     names = _parameter_names(distribution, parameter_count)
-    parameters_frame = pd.DataFrame(
-        [{"Parameter": name, "Estimate": value} for name, value in zip(names, parameters)]
+    parameters_frame = pl.DataFrame(
+        {
+            "Parameter": names,
+            "Estimate": [float(value) for value in parameters],
+        }
     )
-    metrics = pd.DataFrame(
-        [
-            ("Distribution", DISTRIBUTIONS[distribution]),
-            ("N", len(values)),
-            ("Mean", float(np.mean(values))),
-            ("Std Dev", float(np.std(values, ddof=1))),
-            ("Log likelihood", log_likelihood),
-            ("AIC", aic),
-            ("AICc", aicc),
-            ("BIC", bic),
-            ("Anderson-Darling", ad_statistic),
-            ("KS statistic", ks_statistic),
-            (ks_label, ks_pvalue),
-        ],
-        columns=["Metric", "Value"],
+    metrics = pl.DataFrame(
+        {
+            "Metric": [
+                "Distribution",
+                "N",
+                "Mean",
+                "Std Dev",
+                "Log likelihood",
+                "AIC",
+                "AICc",
+                "BIC",
+                "Anderson-Darling",
+                "KS statistic",
+                ks_label,
+            ],
+            "Value": [
+                DISTRIBUTIONS[distribution],
+                len(values),
+                float(np.mean(values)),
+                float(np.std(values, ddof=1)),
+                log_likelihood,
+                aic,
+                aicc,
+                bic,
+                ad_statistic,
+                ks_statistic,
+                ks_pvalue,
+            ],
+        },
+        schema={"Metric": pl.Utf8, "Value": pl.Object},
     )
     result = AnalysisResult(
         title=f"Distribution Fit: {column} ({DISTRIBUTIONS[distribution]})",
@@ -183,10 +227,10 @@ def _anderson_darling(values: np.ndarray, distribution, parameters: tuple) -> fl
     return float(-n - np.sum((2 * index - 1) * (np.log(cdf) + np.log(1 - cdf[::-1]))) / n)
 
 
-def distribution_id(df: pd.DataFrame, column: str, candidates: Sequence[str] | None = None) -> AnalysisResult:
+def distribution_id(df: pl.DataFrame, column: str, candidates: Sequence[str] | None = None) -> AnalysisResult:
     if column not in df.columns:
         raise KeyError(column)
-    values = pd.to_numeric(df[column], errors="coerce").dropna().to_numpy(dtype=float)
+    values = _values(df[column])
     if len(values) < 5:
         raise ValueError("At least five observations are required.")
     keys = list(candidates or DISTRIBUTIONS.keys())
@@ -201,9 +245,10 @@ def distribution_id(df: pd.DataFrame, column: str, candidates: Sequence[str] | N
             continue
         try:
             result = fit_distribution(df, column, key, bootstrap_ks=False)
-            metrics = result.tables[1].frame.set_index("Metric")["Value"]
+            metrics_frame = result.tables[1].frame
+            metrics = dict(zip(metrics_frame["Metric"].to_list(), metrics_frame["Value"].to_list()))
             fit_parameters[key] = [
-                float(value) for value in result.tables[0].frame["Estimate"].tolist()
+                float(value) for value in result.tables[0].frame["Estimate"].to_list()
             ]
             rows.append({
                 "Distribution": DISTRIBUTIONS[key],
@@ -217,11 +262,16 @@ def distribution_id(df: pd.DataFrame, column: str, candidates: Sequence[str] | N
             continue
     if not rows:
         raise ValueError("No distribution could be fitted to these values.")
-    table = pd.DataFrame(rows).sort_values(["AICc", "Anderson-Darling"], na_position="last").reset_index(drop=True)
-    table.insert(0, "Rank", np.arange(1, len(table) + 1))
-    best = table.iloc[0]
+    table = pl.DataFrame(rows).sort(["AICc", "Anderson-Darling"], nulls_last=True)
+    table = table.with_columns(pl.Series("Rank", np.arange(1, table.height + 1)))
+    table = table.select(["Rank", *[column_name for column_name in table.columns if column_name != "Rank"]])
+    best = table.row(0, named=True)
     best_key = str(best["Key"])
     best_parameters = fit_parameters.get(best_key, [])
+    try:
+        best_aicc = float(best["AICc"])
+    except (TypeError, ValueError):
+        best_aicc = float("nan")
     result = AnalysisResult(
         title=f"Distribution Identification: {column}",
         analysis_type="distribution_id",
@@ -241,7 +291,7 @@ def distribution_id(df: pd.DataFrame, column: str, candidates: Sequence[str] | N
         title=f"Best Fit: {best['Distribution']}",
         data=df,
     )
-    result.summary = f"Best fitting distribution: {best['Distribution']} (AICc = {best['AICc']:.6g})."
+    result.summary = f"Best fitting distribution: {best['Distribution']} (AICc = {best_aicc:.6g})."
     result.notes = (
         "Ranking is by AICc. Anderson-Darling statistics are provided for comparison; "
         "KS p-values are omitted because they require a separate bootstrap for each candidate."
@@ -260,7 +310,7 @@ def _parameter_names(distribution: str, count: int) -> list[str]:
 
 
 def distribution_summary(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     columns: Sequence[str],
     group: str | None = None,
     ci_width: float = 95.0,
@@ -277,14 +327,33 @@ def distribution_summary(
     normality_rows = []
     alpha = 1 - ci_width / 100.0
 
-    def summarize(series: pd.Series, label: str, group_label: str = "") -> None:
-        values = pd.to_numeric(series, errors="coerce").dropna()
-        n = int(values.count())
+    def summarize(series: pl.Series, label: str, group_label: str = "") -> None:
+        raw = series.cast(pl.Float64, strict=False).to_numpy()
+        missing = int(np.isnan(raw).sum())
+        values = raw[~np.isnan(raw)]
+        n = int(values.size)
         if n == 0:
-            rows.append({"Variable": label, "Group": group_label, "N": 0})
+            rows.append({
+                "Variable": label,
+                "Group": group_label,
+                "N": 0,
+                "Missing": missing,
+                "Mean": np.nan,
+                "Std Dev": np.nan,
+                "Std Error": np.nan,
+                "CI Low": np.nan,
+                "CI High": np.nan,
+                "Min": np.nan,
+                "Q1": np.nan,
+                "Median": np.nan,
+                "Q3": np.nan,
+                "Max": np.nan,
+                "Skewness": np.nan,
+                "Kurtosis": np.nan,
+            })
             return
-        mean = float(values.mean())
-        std = float(values.std(ddof=1)) if n > 1 else 0.0
+        mean = float(np.mean(values))
+        std = float(np.std(values, ddof=1)) if n > 1 else 0.0
         se = std / np.sqrt(n) if n else np.nan
         if n > 1 and std > 0:
             crit = scipy_stats.t.ppf(1 - alpha / 2, n - 1)
@@ -296,16 +365,16 @@ def distribution_summary(
                 "Variable": label,
                 "Group": group_label,
                 "N": n,
-                "Missing": int(series.isna().sum()),
+                "Missing": missing,
                 "Mean": mean,
                 "Std Dev": std,
                 "Std Error": se,
                 "CI Low": ci_low,
                 "CI High": ci_high,
                 "Min": float(values.min()),
-                "Q1": float(values.quantile(0.25)),
-                "Median": float(values.median()),
-                "Q3": float(values.quantile(0.75)),
+                "Q1": float(np.quantile(values, 0.25)),
+                "Median": float(np.median(values)),
+                "Q3": float(np.quantile(values, 0.75)),
                 "Max": float(values.max()),
                 "Skewness": moment_skewness(values) if n > 2 else np.nan,
                 "Kurtosis": moment_kurtosis(values) if n > 3 else np.nan,
@@ -333,8 +402,9 @@ def distribution_summary(
                 pass
 
     if group:
-        for group_value, chunk in df.groupby(group, dropna=False, sort=True):
-            group_label = "Missing" if pd.isna(group_value) else str(group_value)
+        for group_value in _group_levels(df, group):
+            group_label = "Missing" if dtypes.is_missing(group_value) else str(group_value)
+            chunk = _group_chunk(df, group, group_value)
             for column in columns:
                 summarize(chunk[column], column, group_label)
     else:
@@ -345,11 +415,18 @@ def distribution_summary(
         analysis_type="distribution_summary",
         params={"columns": list(columns), "group": group, "ci_width": ci_width},
     )
-    result.add_table("Summary Statistics", pd.DataFrame(rows))
+    result.add_table("Summary Statistics", pl.DataFrame(rows))
     if normality_rows:
-        normality = pd.DataFrame(normality_rows)
-        normality["Significance"] = normality["p-value"].map(
-            lambda p: "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else ""
+        normality = pl.DataFrame(normality_rows)
+        normality = normality.with_columns(
+            pl.when(pl.col("p-value") < 0.001)
+            .then(pl.lit("***"))
+            .when(pl.col("p-value") < 0.01)
+            .then(pl.lit("**"))
+            .when(pl.col("p-value") < 0.05)
+            .then(pl.lit("*"))
+            .otherwise(pl.lit(""))
+            .alias("Significance")
         )
         result.add_table("Normality (Shapiro-Wilk)", normality)
     for column in columns:

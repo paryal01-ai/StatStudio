@@ -4,54 +4,97 @@ from typing import Any
 import math
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy import stats
 
+from statstudio.core import dtypes
 from statstudio.stats.common import p_stars
 from statstudio.stats.results import AnalysisResult
 
 
-def _matches(values: pd.Series, target: Any) -> pd.Series:
+def _metric_frame(rows: list[tuple[Any, Any]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "Metric": [str(metric) for metric, _ in rows],
+            "Value": pl.Series([value for _, value in rows], dtype=pl.Object),
+        }
+    )
+
+
+def _nullify_float(series: pl.Series) -> pl.Series:
+    return series.fill_nan(None) if dtypes.is_float(series.dtype) else series
+
+
+def _drop_frame_missing(frame: pl.DataFrame, subset: list[str] | None = None) -> pl.DataFrame:
+    names = list(subset) if subset is not None else list(frame.columns)
+    expressions = [
+        pl.col(name).fill_nan(None).alias(name)
+        for name in names
+        if dtypes.is_float(frame.schema[name])
+    ]
+    if expressions:
+        frame = frame.with_columns(expressions)
+    return frame.drop_nulls(subset=subset)
+
+
+def _matches(values: pl.Series, target: Any) -> pl.Series:
     if target is None:
-        return pd.Series(False, index=values.index)
-    if pd.api.types.is_numeric_dtype(values) and not isinstance(target, bool):
-        numeric_target = pd.to_numeric(pd.Series([target]), errors="coerce").iloc[0]
-        if not pd.isna(numeric_target):
-            return pd.to_numeric(values, errors="coerce") == numeric_target
-    return values.astype(str) == str(target)
+        return pl.Series("__matches__", [False] * len(values), dtype=pl.Boolean)
+    if dtypes.is_numeric(values.dtype) and not isinstance(target, bool):
+        try:
+            numeric_target = float(target)
+        except (TypeError, ValueError):
+            numeric_target = None
+        if numeric_target is not None and not dtypes.is_missing(numeric_target):
+            return (values.cast(pl.Float64, strict=False) == numeric_target).fill_null(False)
+    return (values.cast(pl.Utf8) == str(target)).fill_null(False)
 
 
-def _event_indicator(values: pd.Series, event_value: Any | None = None) -> pd.Series:
-    result = pd.Series(np.nan, index=values.index, dtype=float)
-    valid = values.notna()
+def _event_indicator(values: pl.Series, event_value: Any | None = None) -> pl.Series:
+    values = _nullify_float(values)
+    result = np.full(len(values), np.nan, dtype=float)
+    valid = values.is_not_null().to_numpy()
     if not valid.any():
-        return result
-    subset = values[valid]
+        return pl.Series("__event__", result, dtype=pl.Float64)
+    subset = values.filter(values.is_not_null())
     if event_value is not None:
-        result.loc[valid] = _matches(subset, event_value).astype(float)
-    elif pd.api.types.is_bool_dtype(subset):
-        result.loc[valid] = subset.astype(float)
-    elif pd.api.types.is_numeric_dtype(subset):
-        result.loc[valid] = (pd.to_numeric(subset, errors="coerce") != 0).astype(float)
+        codes = _matches(subset, event_value).cast(pl.Float64).to_numpy()
+    elif dtypes.is_boolean(subset.dtype):
+        codes = subset.cast(pl.Float64).to_numpy()
+    elif dtypes.is_numeric(subset.dtype):
+        codes = (subset.cast(pl.Float64, strict=False) != 0).cast(pl.Float64).to_numpy()
     else:
         truthy = {"1", "true", "yes", "event", "dead", "death", "failed", "failure"}
-        result.loc[valid] = subset.astype(str).str.lower().isin(truthy).astype(float)
-    return result
+        codes = (
+            subset.cast(pl.Utf8)
+            .str.to_lowercase()
+            .is_in(truthy)
+            .cast(pl.Float64)
+            .to_numpy()
+        )
+    result[valid] = codes
+    return pl.Series("__event__", result, dtype=pl.Float64)
 
 
-def _km_table(time: np.ndarray, event: np.ndarray, confidence: float = 0.95) -> pd.DataFrame:
-    frame = pd.DataFrame({"time": time, "event": event}).dropna()
-    frame = frame[frame["time"] >= 0]
-    unique_times = np.sort(frame["time"].unique())
+def _km_table(time: np.ndarray, event: np.ndarray, confidence: float = 0.95) -> pl.DataFrame:
+    time_values = np.asarray(time, dtype=float)
+    event_values = np.asarray(event, dtype=float)
+    valid = np.isfinite(time_values) & np.isfinite(event_values)
+    time_values = time_values[valid]
+    event_values = event_values[valid]
+    keep = time_values >= 0
+    time_values = time_values[keep]
+    event_values = event_values[keep]
+    unique_times = np.sort(np.unique(time_values))
     survival = 1.0
     cumulative = 0.0
     rows = []
     z_value = float(stats.norm.ppf(1 - (1 - confidence) / 2))
     for value in unique_times:
-        at_risk = int((frame["time"] >= value).sum())
-        at_time = frame[frame["time"] == value]
-        events = int(at_time["event"].sum())
-        censored = int(len(at_time) - events)
+        at_risk = int(np.sum(time_values >= value))
+        at_time_events = event_values[time_values == value]
+        events = int(np.sum(at_time_events))
+        censored = int(len(at_time_events) - events)
         if at_risk > 0:
             survival *= 1 - events / at_risk
             if at_risk - events > 0 and events > 0:
@@ -78,11 +121,33 @@ def _km_table(time: np.ndarray, event: np.ndarray, confidence: float = 0.95) -> 
                 "CI High": ci_high,
             }
         )
-    return pd.DataFrame(rows)
+    if not rows:
+        return pl.DataFrame(
+            {
+                "Time": pl.Series("Time", [], dtype=pl.Float64),
+                "At Risk": pl.Series("At Risk", [], dtype=pl.Int64),
+                "Events": pl.Series("Events", [], dtype=pl.Int64),
+                "Censored": pl.Series("Censored", [], dtype=pl.Int64),
+                "Survival": pl.Series("Survival", [], dtype=pl.Float64),
+                "Std Error": pl.Series("Std Error", [], dtype=pl.Float64),
+                "CI Low": pl.Series("CI Low", [], dtype=pl.Float64),
+                "CI High": pl.Series("CI High", [], dtype=pl.Float64),
+            }
+        )
+    return pl.DataFrame(rows)
+
+
+def _with_leading_column(table: pl.DataFrame, name: str, values: Any) -> pl.DataFrame:
+    if not isinstance(values, pl.Series):
+        values = pl.Series(name, values)
+    else:
+        values = values.alias(name)
+    result = table.with_columns(values)
+    return result.select([name] + [column for column in result.columns if column != name])
 
 
 def kaplan_meier(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     time: str,
     event: str,
     group: str | None = None,
@@ -94,20 +159,22 @@ def kaplan_meier(
     for column in [time, event] + ([group] if group else []):
         if column not in df.columns:
             raise KeyError(column)
-    frame = df.loc[:, [time, event] + ([group] if group else [])].copy()
-    frame[time] = pd.to_numeric(frame[time], errors="coerce")
-    frame["__event__"] = _event_indicator(frame[event], event_value)
-    frame = frame.dropna(subset=[time, "__event__"])
-    frame = frame[frame[time] >= 0]
-    if frame.empty:
+    frame = df.select([time, event] + ([group] if group else []))
+    frame = frame.with_columns(pl.col(time).cast(pl.Float64, strict=False))
+    frame = frame.with_columns(_event_indicator(frame[event], event_value).alias("__event__"))
+    frame = _drop_frame_missing(frame, [time, "__event__"])
+    frame = frame.filter(pl.col(time) >= 0)
+    if frame.height == 0:
         raise ValueError("No valid survival times.")
     frames = []
     if group and group in frame.columns:
-        for label, chunk in frame.groupby(group, dropna=False, sort=True):
+        ordered = frame.sort(group, nulls_last=True)
+        for chunk in ordered.partition_by(group, maintain_order=True):
+            label = chunk[group][0]
             table = _km_table(chunk[time].to_numpy(), chunk["__event__"].to_numpy(), confidence)
-            table.insert(0, "Group", "Missing" if pd.isna(label) else str(label))
+            table = _with_leading_column(table, "Group", ["Missing" if dtypes.is_missing(label) else str(label)] * table.height)
             frames.append(table)
-        combined = pd.concat(frames, ignore_index=True)
+        combined = pl.concat(frames, how="vertical_relaxed")
     else:
         combined = _km_table(frame[time].to_numpy(), frame["__event__"].to_numpy(), confidence)
     result = AnalysisResult(
@@ -116,13 +183,13 @@ def kaplan_meier(
         params={"time": time, "event": event, "group": group, "event_value": event_value, "confidence": confidence},
     )
     result.add_table("Survival Estimates", combined)
-    plot_frame = combined.copy()
+    plot_frame = combined.clone()
     if "Group" not in plot_frame.columns:
-        plot_frame["Group"] = "All"
+        plot_frame = plot_frame.with_columns(pl.lit("All").alias("Group"))
     result.add_plot("survival", {"time": "Time", "survival": "Survival", "group": "Group", "lower": "CI Low", "upper": "CI High"}, title="Kaplan-Meier Curve", data=plot_frame)
     events = int(frame["__event__"].sum())
     result.summary = f"{len(frame)} subjects, {events} events, {len(frame) - events} censored."
-    if group and frame[group].nunique() == 2:
+    if group and frame[group].n_unique() == 2:
         logrank = logrank_test(df, time, event, group, event_value)
         result.tables.extend(logrank.tables)
         result.summary += " " + logrank.summary
@@ -130,23 +197,23 @@ def kaplan_meier(
 
 
 def logrank_test(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     time: str,
     event: str,
     group: str,
     event_value: Any | None = None,
 ) -> AnalysisResult:
-    frame = df.loc[:, [time, event, group]].copy()
-    frame[time] = pd.to_numeric(frame[time], errors="coerce")
-    frame["__event__"] = _event_indicator(frame[event], event_value)
-    frame = frame.dropna(subset=[time, group, "__event__"])
-    frame = frame[frame[time] >= 0]
-    levels = list(pd.unique(frame[group]))
+    frame = df.select([time, event, group])
+    frame = frame.with_columns(pl.col(time).cast(pl.Float64, strict=False))
+    frame = frame.with_columns(_event_indicator(frame[event], event_value).alias("__event__"))
+    frame = _drop_frame_missing(frame, [time, group, "__event__"])
+    frame = frame.filter(pl.col(time) >= 0)
+    levels = frame[group].unique(maintain_order=True).to_list()
     if len(levels) != 2:
         raise ValueError("Log-rank test requires exactly two groups.")
     expected = observed = variance = 0.0
-    for value in np.sort(frame[time].unique()):
-        at_time = frame[frame[time] == value]
+    for value in np.sort(frame[time].unique().to_numpy()):
+        at_time = frame.filter(pl.col(time) == value)
         total_at_risk = int((frame[time] >= value).sum())
         total_events = int(at_time["__event__"].sum())
         if total_at_risk <= 1:
@@ -172,7 +239,7 @@ def logrank_test(
     )
     result.add_table(
         "Log-Rank Test",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Group 1": str(levels[0]),
@@ -192,7 +259,7 @@ def logrank_test(
 
 
 def cox_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     time: str,
     event: str,
     predictors: list[str],
@@ -206,39 +273,43 @@ def cox_regression(
         raise ValueError(f"Cox regression is unavailable: {exc}") from exc
     if not predictors:
         raise ValueError("Choose at least one predictor.")
-    frame = df.loc[:, [time, event] + predictors + ([cluster] if cluster and cluster in df.columns else [])].copy()
-    frame[time] = pd.to_numeric(frame[time], errors="coerce")
-    frame["__event__"] = _event_indicator(frame[event], event_value)
-    frame = frame.dropna()
-    frame = frame[frame[time] >= 0]
-    if frame.empty:
+    frame = df.select([time, event] + predictors + ([cluster] if cluster and cluster in df.columns else []))
+    frame = frame.with_columns(pl.col(time).cast(pl.Float64, strict=False))
+    frame = frame.with_columns(_event_indicator(frame[event], event_value).alias("__event__"))
+    frame = _drop_frame_missing(frame)
+    frame = frame.filter(pl.col(time) >= 0)
+    if frame.height == 0:
         raise ValueError("No valid non-negative survival times.")
     if len(frame) < len(predictors) + 2:
         raise ValueError("Not enough complete observations.")
-    design = pd.get_dummies(frame[predictors], drop_first=True, dtype=float)
-    design = design.loc[:, design.nunique() > 1]
-    if design.empty:
+    design = frame.select(predictors).to_dummies(drop_first=True, separator="_").cast(pl.Float64)
+    design = design.select([column for column in design.columns if design[column].n_unique() > 1])
+    if design.width == 0:
         raise ValueError("Predictors have no variation.")
     try:
-        model = PHReg(frame[time].to_numpy(), design.to_numpy(dtype=float), status=frame["__event__"].to_numpy(), ties=ties)
+        model = PHReg(frame[time].to_numpy(), design.to_numpy(), status=frame["__event__"].to_numpy(), ties=ties)
         fit = model.fit(groups=frame[cluster].to_numpy() if cluster and cluster in frame.columns else None)
     except Exception as exc:
         raise ValueError(f"Cox model failed: {exc}") from exc
     names = list(design.columns)
     conf = np.asarray(fit.conf_int())
-    frame_result = pd.DataFrame(
+    params = np.asarray(fit.params)
+    bse = np.asarray(fit.bse)
+    tvalues = np.asarray(fit.tvalues)
+    pvalues = np.asarray(fit.pvalues)
+    frame_result = pl.DataFrame(
         {
             "Term": names,
-            "Coefficient": fit.params,
-            "Hazard Ratio": np.exp(fit.params),
-            "Std Error": fit.bse,
-            "z": fit.tvalues,
-            "p-value": fit.pvalues,
+            "Coefficient": params,
+            "Hazard Ratio": np.exp(params),
+            "Std Error": bse,
+            "z": tvalues,
+            "p-value": pvalues,
             "HR CI Low": np.exp(conf[:, 0]),
             "HR CI High": np.exp(conf[:, 1]),
         }
     )
-    frame_result["Significance"] = frame_result["p-value"].map(p_stars)
+    frame_result = frame_result.with_columns(pl.Series("Significance", [p_stars(value) for value in pvalues]))
     result = AnalysisResult(
         title="Cox Proportional Hazards",
         analysis_type="cox_regression",
@@ -248,7 +319,7 @@ def cox_regression(
     try:
         residuals = np.asarray(fit.schoenfeld_residuals, dtype=float)
         event_mask = frame["__event__"].to_numpy() == 1
-        times = frame[time].to_numpy(dtype=float)
+        times = frame[time].cast(pl.Float64, strict=False).to_numpy()
         ph_rows = []
         for index, name in enumerate(names):
             if residuals.shape[0] != len(frame) or event_mask.sum() < 3:
@@ -256,7 +327,7 @@ def cox_regression(
             corr, pvalue = stats.pearsonr(residuals[event_mask, index], times[event_mask])
             ph_rows.append({"Term": name, "Schoenfeld/time correlation": float(corr), "p-value": float(pvalue)})
         if ph_rows:
-            result.add_table("Proportional Hazards Check", pd.DataFrame(ph_rows))
+            result.add_table("Proportional Hazards Check", pl.DataFrame(ph_rows))
             result.notes = "Proportional-hazards check uses event-time correlations of scaled Schoenfeld residuals; interpret as a diagnostic screen."
     except Exception:
         pass
@@ -265,15 +336,14 @@ def cox_regression(
     bic = getattr(fit, "bic", -2 * fit.llf + number_parameters * np.log(len(frame)))
     result.add_table(
         "Model Metrics",
-        pd.DataFrame(
+        _metric_frame(
             [
                 ("N", len(frame)),
                 ("Events", int(frame["__event__"].sum())),
                 ("Log likelihood", fit.llf),
                 ("AIC", aic),
                 ("BIC", bic),
-            ],
-            columns=["Metric", "Value"],
+            ]
         ),
     )
     result.summary = f"Cox model with {len(names)} terms over {len(frame)} subjects and {int(frame['__event__'].sum())} events."
@@ -285,45 +355,50 @@ def cox_regression(
 # ---------------------------------------------------------------------------
 
 def cumulative_incidence(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     time: str,
     event: str,
     event_value: Any | None = None,
     competing_value: Any | None = None,
     group: str | None = None,
 ) -> AnalysisResult:
-    frame = df.loc[:, [time, event] + ([group] if group else [])].copy()
-    frame[time] = pd.to_numeric(frame[time], errors="coerce")
-    frame["__code__"] = _cause_code(frame[event], event_value, competing_value)
-    frame = frame.dropna(subset=[time, "__code__"])
-    frame = frame[frame[time] >= 0]
-    if frame.empty:
+    frame = df.select([time, event] + ([group] if group else []))
+    frame = frame.with_columns(pl.col(time).cast(pl.Float64, strict=False))
+    frame = frame.with_columns(_cause_code(frame[event], event_value, competing_value).alias("__code__"))
+    frame = _drop_frame_missing(frame, [time, "__code__"])
+    frame = frame.filter(pl.col(time) >= 0)
+    if frame.height == 0:
         raise ValueError("No valid survival times.")
     frames = []
-    groups = frame.groupby(group, dropna=False, sort=True) if group and group in frame.columns else [(None, frame)]
-    for label, chunk in groups:
+    if group and group in frame.columns:
+        ordered = frame.sort(group, nulls_last=True)
+        groups = ordered.partition_by(group, maintain_order=True)
+    else:
+        groups = [frame]
+    for chunk in groups:
         table = _aalen_johansen(chunk[time].to_numpy(), chunk["__code__"].to_numpy())
         if group:
-            table.insert(0, "Group", "Missing" if pd.isna(label) else str(label))
+            label = chunk[group][0]
+            table = _with_leading_column(table, "Group", ["Missing" if dtypes.is_missing(label) else str(label)] * table.height)
         frames.append(table)
-    combined = pd.concat(frames, ignore_index=True)
+    combined = pl.concat(frames, how="vertical_relaxed")
     result = AnalysisResult(
         title="Cumulative Incidence (Competing Risks)",
         analysis_type="cumulative_incidence",
         params={"time": time, "event": event, "event_value": event_value, "competing_value": competing_value, "group": group},
     )
     result.add_table("Cumulative Incidence", combined)
-    plot_frame = combined.copy()
+    plot_frame = combined.clone()
     if "Group" not in plot_frame.columns:
-        plot_frame["Group"] = "All"
+        plot_frame = plot_frame.with_columns(pl.lit("All").alias("Group"))
     result.add_plot(
         "survival",
         {"time": "Time", "survival": "CIF Event", "group": "Group", "ylabel": "Cumulative Incidence"},
         title="Cumulative Incidence of the Event of Interest",
         data=plot_frame,
     )
-    result.summary = f"Cumulative incidence across {frame[time].nunique()} distinct failure times."
-    if group and frame[group].nunique() == 2:
+    result.summary = f"Cumulative incidence across {frame[time].n_unique()} distinct failure times."
+    if group and frame[group].n_unique() == 2:
         try:
             result.tables.extend(_cause_specific_logrank(df, time, event, group, event_value, competing_value).tables)
         except Exception:
@@ -331,60 +406,78 @@ def cumulative_incidence(
     return result
 
 
-def _cause_code(values: pd.Series, event_value: Any | None, competing_value: Any | None) -> pd.Series:
-    competing_mask = (
-        _matches(values, competing_value).fillna(False)
-        if competing_value is not None
-        else pd.Series(False, index=values.index)
-    )
+def _cause_code(values: pl.Series, event_value: Any | None, competing_value: Any | None) -> pl.Series:
+    values = _nullify_float(values)
+    if competing_value is not None:
+        competing_mask = _matches(values, competing_value).fill_null(False)
+    else:
+        competing_mask = pl.Series([False] * len(values), dtype=pl.Boolean)
     if event_value is not None:
-        event_mask = _matches(values, event_value).fillna(False)
+        event_mask = _matches(values, event_value).fill_null(False)
     else:
         event_mask = _event_indicator(values, None) == 1
         if competing_value is not None:
             event_mask = event_mask & ~competing_mask
-    code = pd.Series(0.0, index=values.index)
-    code[event_mask] = 1.0
-    code[competing_mask & ~event_mask] = 2.0
-    code[values.isna()] = np.nan
-    return code
+    code = np.zeros(len(values), dtype=float)
+    event_values = event_mask.to_numpy()
+    competing_values = competing_mask.to_numpy()
+    code[event_values] = 1.0
+    code[competing_values & ~event_values] = 2.0
+    code[values.is_null().to_numpy()] = np.nan
+    return pl.Series("__code__", code, dtype=pl.Float64)
 
 
-def _aalen_johansen(time: np.ndarray, code: np.ndarray) -> pd.DataFrame:
-    frame = pd.DataFrame({"time": time, "code": code}).dropna()
-    frame = frame[frame["time"] >= 0]
-    unique_times = np.sort(frame["time"].unique())
+def _aalen_johansen(time: np.ndarray, code: np.ndarray) -> pl.DataFrame:
+    time_values = np.asarray(time, dtype=float)
+    code_values = np.asarray(code, dtype=float)
+    valid = np.isfinite(time_values) & np.isfinite(code_values)
+    time_values = time_values[valid]
+    code_values = code_values[valid]
+    keep = time_values >= 0
+    time_values = time_values[keep]
+    code_values = code_values[keep]
+    unique_times = np.sort(np.unique(time_values))
     survival = 1.0
     cif1 = 0.0
     cif2 = 0.0
     rows = []
     for value in unique_times:
-        at_risk = int((frame["time"] >= value).sum())
-        at_time = frame[frame["time"] == value]
-        d1 = int((at_time["code"] == 1).sum())
-        d2 = int((at_time["code"] == 2).sum())
+        at_risk = int(np.sum(time_values >= value))
+        at_time_codes = code_values[time_values == value]
+        d1 = int(np.sum(at_time_codes == 1))
+        d2 = int(np.sum(at_time_codes == 2))
         if at_risk > 0:
             cif1 += survival * d1 / at_risk
             cif2 += survival * d2 / at_risk
             survival *= 1 - (d1 + d2) / at_risk
         rows.append({"Time": value, "At Risk": at_risk, "Events": d1, "Competing": d2, "Overall Survival": survival, "CIF Event": cif1, "CIF Competing": cif2})
-    return pd.DataFrame(rows)
-
-
+    if not rows:
+        return pl.DataFrame(
+            {
+                "Time": pl.Series("Time", [], dtype=pl.Float64),
+                "At Risk": pl.Series("At Risk", [], dtype=pl.Int64),
+                "Events": pl.Series("Events", [], dtype=pl.Int64),
+                "Competing": pl.Series("Competing", [], dtype=pl.Int64),
+                "Overall Survival": pl.Series("Overall Survival", [], dtype=pl.Float64),
+                "CIF Event": pl.Series("CIF Event", [], dtype=pl.Float64),
+                "CIF Competing": pl.Series("CIF Competing", [], dtype=pl.Float64),
+            }
+        )
+    return pl.DataFrame(rows)
 
 
 def _cause_specific_logrank(df, time, event, group, event_value, competing_value) -> AnalysisResult:
-    frame = df.loc[:, [time, event, group]].copy()
-    frame[time] = pd.to_numeric(frame[time], errors="coerce")
-    frame["__code__"] = _cause_code(frame[event], event_value, competing_value)
-    frame = frame.dropna(subset=[time, group, "__code__"])
-    frame = frame[frame[time] >= 0]
-    levels = list(pd.unique(frame[group]))
+    frame = df.select([time, event, group])
+    frame = frame.with_columns(pl.col(time).cast(pl.Float64, strict=False))
+    frame = frame.with_columns(_cause_code(frame[event], event_value, competing_value).alias("__code__"))
+    frame = _drop_frame_missing(frame, [time, group, "__code__"])
+    frame = frame.filter(pl.col(time) >= 0)
+    levels = frame[group].unique(maintain_order=True).to_list()
     if len(levels) != 2:
         raise ValueError("The test requires exactly two groups.")
     observed = expected = variance = 0.0
-    for value in np.sort(frame[time].unique()):
-        at_time = frame[frame[time] == value]
+    for value in np.sort(frame[time].unique().to_numpy()):
+        at_time = frame.filter(pl.col(time) == value)
         at_risk = int((frame[time] >= value).sum())
         total_events = int((at_time["__code__"] == 1).sum())
         if at_risk <= 1:
@@ -407,7 +500,7 @@ def _cause_specific_logrank(df, time, event, group, event_value, competing_value
             "competing_value": competing_value,
         },
     )
-    result.add_table("Cause-Specific Log-Rank", pd.DataFrame([{"Group 1": str(levels[0]), "Group 2": str(levels[1]), "Observed": observed, "Expected": expected, "Chi-Square": chi2, "df": 1, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
+    result.add_table("Cause-Specific Log-Rank", pl.DataFrame([{"Group 1": str(levels[0]), "Group 2": str(levels[1]), "Observed": observed, "Expected": expected, "Chi-Square": chi2, "df": 1, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
     result.summary = f"Cause-specific log-rank chi-square = {chi2:.4g}, p = {pvalue:.4g}."
     return result
 
@@ -417,7 +510,7 @@ def _cause_specific_logrank(df, time, event, group, event_value, competing_value
 # ---------------------------------------------------------------------------
 
 def weibull_aft(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     time: str,
     event: str,
     predictors: list[str] | None = None,
@@ -427,17 +520,20 @@ def weibull_aft(
     from scipy.optimize import minimize
 
     predictors = predictors or []
-    frame = df.loc[:, [time, event] + predictors].copy()
-    frame[time] = pd.to_numeric(frame[time], errors="coerce")
-    frame["__event__"] = _event_indicator(frame[event], event_value)
-    frame = frame.dropna()
-    frame = frame[frame[time] > 0]
+    frame = df.select([time, event] + predictors)
+    frame = frame.with_columns(pl.col(time).cast(pl.Float64, strict=False))
+    frame = frame.with_columns(_event_indicator(frame[event], event_value).alias("__event__"))
+    frame = _drop_frame_missing(frame)
+    frame = frame.filter(pl.col(time) > 0)
     if len(frame) < 5:
         raise ValueError("At least five positive failure times are required.")
-    design = pd.get_dummies(frame[predictors], drop_first=True, dtype=float) if predictors else pd.DataFrame(index=frame.index)
-    design = pd.concat([pd.Series(1.0, index=frame.index, name="Intercept"), design], axis=1)
-    X = design.to_numpy(dtype=float)
-    t = frame[time].to_numpy(dtype=float)
+    if predictors:
+        dummies = frame.select(predictors).to_dummies(drop_first=True, separator="_").cast(pl.Float64)
+        design = pl.DataFrame({"Intercept": np.ones(len(frame), dtype=float)}).hstack(dummies)
+    else:
+        design = pl.DataFrame({"Intercept": np.ones(len(frame), dtype=float)})
+    X = design.to_numpy()
+    t = frame[time].cast(pl.Float64, strict=False).to_numpy()
     censored = (frame["__event__"] == 0).to_numpy()
     distribution = distribution.lower()
     if distribution not in {"weibull", "exponential", "lognormal", "loglogistic"}:
@@ -491,9 +587,9 @@ def weibull_aft(
     params_count = X.shape[1] if distribution == "exponential" else 1 + X.shape[1]
     aic = 2 * params_count - 2 * loglik
     bic = params_count * np.log(len(t)) - 2 * loglik
-    reference = np.zeros(design.shape[1])
+    reference = np.zeros(design.width)
     for index, name in enumerate(design.columns):
-        values = design.iloc[:, index].to_numpy()
+        values = design[name].cast(pl.Float64).to_numpy()
         if name == "Intercept":
             reference[index] = 1.0
         elif np.isin(np.unique(values), [0, 1]).all():
@@ -531,9 +627,23 @@ def weibull_aft(
         analysis_type="weibull_aft",
         params={"time": time, "event": event, "predictors": predictors, "distribution": distribution, "event_value": event_value},
     )
-    result.add_table("Parameters", pd.DataFrame(param_rows))
-    result.add_table("Model Metrics", pd.DataFrame([("Distribution", distribution.title()), ("N", len(t)), ("Events", int((~censored).sum())), ("Log likelihood", loglik), ("AIC", aic), ("BIC", bic), ("Shape", shape), ("Scale (reference)", scale_reference)], columns=["Metric", "Value"]))
-    result.add_table("Life Estimates", pd.DataFrame([{"Mean Life": mean_life, "Median Life": median_life, "B10 Life": b10}], index=["Reference"]).reset_index().rename(columns={"index": "Profile"}))
+    result.add_table("Parameters", pl.DataFrame(param_rows))
+    result.add_table(
+        "Model Metrics",
+        _metric_frame(
+            [
+                ("Distribution", distribution.title()),
+                ("N", len(t)),
+                ("Events", int((~censored).sum())),
+                ("Log likelihood", loglik),
+                ("AIC", aic),
+                ("BIC", bic),
+                ("Shape", shape),
+                ("Scale (reference)", scale_reference),
+            ]
+        ),
+    )
+    result.add_table("Life Estimates", pl.DataFrame([{"Profile": "Reference", "Mean Life": mean_life, "Median Life": median_life, "B10 Life": b10}]))
     try:
         result.add_plot(
             "weibull_plot",
@@ -583,7 +693,7 @@ def reliability_zero_failures(
     )
     result.add_table(
         "Reliability Demonstration",
-        pd.DataFrame([{
+        pl.DataFrame([{
             "Units": units,
             "Test Time per Unit": test_time,
             "Total Time": total_time,
@@ -602,7 +712,7 @@ def reliability_zero_failures(
 
 
 def interval_censored_weibull(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     lower: str,
     upper: str,
     distribution: str = "weibull",
@@ -611,16 +721,22 @@ def interval_censored_weibull(
 
     if lower not in df.columns or upper not in df.columns:
         raise KeyError("Lower and upper time columns are required.")
-    frame = df.loc[:, [lower, upper]].copy()
-    frame[lower] = pd.to_numeric(frame[lower], errors="coerce")
-    frame[upper] = pd.to_numeric(frame[upper], errors="coerce")
-    frame = frame.dropna(subset=[lower])
-    if frame.empty:
+    frame = df.select([lower, upper])
+    frame = frame.with_columns(
+        pl.col(lower).cast(pl.Float64, strict=False),
+        pl.col(upper).cast(pl.Float64, strict=False),
+    )
+    frame = frame.with_columns(
+        _nullify_float(frame[lower]).alias(lower),
+        _nullify_float(frame[upper]).alias(upper),
+    )
+    frame = frame.drop_nulls(subset=[lower])
+    if frame.height == 0:
         raise ValueError("No valid interval-censored observations.")
-    if (frame[lower] < 0).any() or (frame[upper].dropna() < 0).any():
+    if bool((frame[lower] < 0).any()) or bool((frame[upper].drop_nulls() < 0).any()):
         raise ValueError("Interval-censored times cannot be negative.")
-    low = frame[lower].to_numpy(dtype=float)
-    high = frame[upper].to_numpy(dtype=float)
+    low = frame[lower].cast(pl.Float64, strict=False).to_numpy()
+    high = frame[upper].cast(pl.Float64, strict=False).to_numpy()
     exact_zero = np.isfinite(high) & np.isclose(low, high) & (low <= 0)
     if exact_zero.any():
         raise ValueError("Exact interval-censored times must be positive.")
@@ -679,7 +795,7 @@ def interval_censored_weibull(
         analysis_type="interval_censored_weibull",
         params={"lower": lower, "upper": upper, "distribution": distribution},
     )
-    result.add_table("Parameters", pd.DataFrame([{"Parameter": "Shape / Sigma", "Estimate": shape}, {"Parameter": "Scale", "Estimate": scale}]))
-    result.add_table("Model Metrics", pd.DataFrame([{"Distribution": distribution.title(), "N": len(low), "Log likelihood": loglik, "AIC": aic, "BIC": bic}]))
+    result.add_table("Parameters", pl.DataFrame([{"Parameter": "Shape / Sigma", "Estimate": shape}, {"Parameter": "Scale", "Estimate": scale}]))
+    result.add_table("Model Metrics", pl.DataFrame([{"Distribution": distribution.title(), "N": len(low), "Log likelihood": loglik, "AIC": aic, "BIC": bic}]))
     result.summary = f"Interval-censored {distribution} fit: shape = {shape:.4g}, scale = {scale:.4g}, N = {len(low)}."
     return result

@@ -1,107 +1,90 @@
 from __future__ import annotations
 
 
+from typing import Any
+
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy import stats
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
 from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
 
+from statstudio.core import dtypes
 from statstudio.stats.results import AnalysisResult
 
 
-def _index_has_gaps(index: pd.DatetimeIndex) -> bool:
-    if len(index) < 3:
-        return False
-    try:
-        frequency = pd.infer_freq(index)
-    except ValueError:
-        frequency = None
-    if frequency is not None:
-        expected = pd.date_range(index.min(), index.max(), freq=frequency)
-        return len(expected) != len(index)
-    best: pd.DatetimeIndex | None = None
-    for candidate in ("D", "B", "W", "MS", "QS", "YS", "h", "min", "s"):
-        try:
-            expected = pd.date_range(index.min(), index.max(), freq=candidate)
-        except Exception:
-            continue
-        if len(expected) == 0:
-            continue
-        if set(index).issubset(set(expected)) and (best is None or len(expected) < len(best)):
-            best = expected
-    return best is not None and len(best) != len(index)
+def _metric_frame(rows: list[tuple[Any, Any]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "Metric": [str(metric) for metric, _ in rows],
+            "Value": pl.Series([value for _, value in rows], dtype=pl.Object),
+        }
+    )
 
 
-def _series(df: pd.DataFrame, column: str) -> pd.Series:
+def _values_array(series: pl.Series | np.ndarray | list[Any]) -> np.ndarray:
+    if isinstance(series, pl.Series):
+        return series.to_numpy()
+    return np.asarray(series, dtype=float)
+
+
+def _series(df: pl.DataFrame, column: str) -> pl.Series:
     if column not in df.columns:
         raise KeyError(column)
-    series = pd.to_numeric(df[column], errors="coerce")
-    if isinstance(df.index, pd.DatetimeIndex):
-        series.index = df.index
-        if not series.index.is_monotonic_increasing:
-            raise ValueError("The time index must be sorted in ascending order.")
-        if series.index.has_duplicates:
-            raise ValueError("The time index contains duplicate timestamps.")
-        if series.isna().any():
-            raise ValueError(
-                "The time series contains missing values; impute or remove them before analysis."
-            )
-        if _index_has_gaps(series.index):
-            raise ValueError(
-                "The time index contains gaps; provide a complete, regular time series."
-            )
-        return series
-    if series.isna().any():
+    series = df[column].cast(pl.Float64, strict=False)
+    if dtypes.is_float(series.dtype):
+        series = series.fill_nan(None)
+    if series.null_count():
         raise ValueError(
             "The time series contains missing values; impute or remove them before analysis."
         )
-    series.index = pd.RangeIndex(len(series), name="Observation")
     return series
 
 
-def _x_values(series: pd.Series) -> list:
-    return [str(v) if isinstance(v, (pd.Timestamp, np.datetime64)) else v for v in series.index]
+def _x_values(series: pl.Series) -> list[int]:
+    return list(range(len(series)))
 
 
-def time_series_summary(df: pd.DataFrame, column: str, period: int | None = None) -> AnalysisResult:
+def time_series_summary(df: pl.DataFrame, column: str, period: int | None = None) -> AnalysisResult:
     series = _series(df, column)
     if len(series) < 2:
         raise ValueError("At least two observations are required.")
-    differences = series.diff().dropna()
-    table = pd.DataFrame(
+    values = series.to_numpy()
+    differences = np.diff(values)
+    table = pl.DataFrame(
         [
             {
                 "Column": column,
                 "N": len(series),
-                "Start": str(series.index[0]),
-                "End": str(series.index[-1]),
-                "Mean": float(series.mean()),
-                "Std Dev": float(series.std()),
-                "Min": float(series.min()),
-                "Max": float(series.max()),
-                "First Difference Std Dev": float(differences.std()) if len(differences) else np.nan,
+                "Start": str(0),
+                "End": str(len(series) - 1),
+                "Mean": float(np.mean(values)),
+                "Std Dev": float(np.std(values, ddof=1)),
+                "Min": float(np.min(values)),
+                "Max": float(np.max(values)),
+                "First Difference Std Dev": float(np.std(differences, ddof=1)) if len(differences) else np.nan,
                 "Period": period,
             }
         ]
     )
     result = AnalysisResult(title=f"Time Series Summary: {column}", analysis_type="ts_summary", params={"column": column, "period": period})
     result.add_table("Summary", table)
-    line_frame = pd.DataFrame({"Index": _x_values(series), "Value": series.to_numpy()})
+    line_frame = pl.DataFrame({"Index": _x_values(series), "Value": values})
     result.add_plot("line", {"x": "Index", "y": "Value"}, title=f"Time Series: {column}", data=line_frame)
-    result.summary = f"{len(series)} observations from {series.index[0]} to {series.index[-1]}."
+    result.summary = f"{len(series)} observations from {0} to {len(series) - 1}."
     return result
 
 
-def acf_pacf(df: pd.DataFrame, column: str, lags: int = 20) -> AnalysisResult:
+def acf_pacf(df: pl.DataFrame, column: str, lags: int = 20) -> AnalysisResult:
     series = _series(df, column)
     if len(series) < 3:
         raise ValueError("At least three observations are required for ACF and PACF.")
     lags = max(1, min(lags, len(series) - 1))
-    acf_values = acf(series, nlags=lags, fft=False)
-    pacf_values = pacf(series, nlags=lags, method="ywm")
-    acf_frame = pd.DataFrame(
+    values = series.to_numpy()
+    acf_values = acf(values, nlags=lags, fft=False)
+    pacf_values = pacf(values, nlags=lags, method="ywm")
+    acf_frame = pl.DataFrame(
         {
             "Lag": np.arange(len(acf_values)),
             "ACF": acf_values,
@@ -115,11 +98,12 @@ def acf_pacf(df: pd.DataFrame, column: str, lags: int = 20) -> AnalysisResult:
     return result
 
 
-def stationarity_tests(df: pd.DataFrame, column: str) -> AnalysisResult:
+def stationarity_tests(df: pl.DataFrame, column: str) -> AnalysisResult:
     series = _series(df, column)
+    values = series.to_numpy()
     rows = []
     try:
-        adf_result = adfuller(series, autolag="AIC")
+        adf_result = adfuller(values, autolag="AIC")
         rows.append(
             {
                 "Test": "Augmented Dickey-Fuller",
@@ -133,7 +117,7 @@ def stationarity_tests(df: pd.DataFrame, column: str) -> AnalysisResult:
     except Exception as exc:
         rows.append({"Test": "Augmented Dickey-Fuller", "Statistic": np.nan, "p-value": np.nan, "Conclusion": str(exc)})
     try:
-        kpss_result = kpss(series, regression="c", nlags="auto")
+        kpss_result = kpss(values, regression="c", nlags="auto")
         rows.append(
             {
                 "Test": "KPSS",
@@ -147,18 +131,18 @@ def stationarity_tests(df: pd.DataFrame, column: str) -> AnalysisResult:
     except Exception as exc:
         rows.append({"Test": "KPSS", "Statistic": np.nan, "p-value": np.nan, "Conclusion": str(exc)})
     result = AnalysisResult(title=f"Stationarity Tests: {column}", analysis_type="stationarity", params={"column": column})
-    result.add_table("Tests", pd.DataFrame(rows))
+    result.add_table("Tests", pl.DataFrame(rows))
     result.summary = "ADF tests the null of a unit root; KPSS tests the null of stationarity."
     return result
 
 
-def decomposition(df: pd.DataFrame, column: str, period: int, model: str = "additive") -> AnalysisResult:
+def decomposition(df: pl.DataFrame, column: str, period: int, model: str = "additive") -> AnalysisResult:
     series = _series(df, column)
     if period < 2:
         raise ValueError("Period must be at least 2.")
     if len(series) < 2 * period:
         raise ValueError("At least two full periods are required.")
-    values = series.to_numpy(dtype=float)
+    values = series.to_numpy()
     count = len(values)
     if period % 2 == 0:
         weights = np.r_[0.5, np.ones(period - 1), 0.5] / period
@@ -200,7 +184,7 @@ def decomposition(df: pd.DataFrame, column: str, period: int, model: str = "addi
     else:
         residual = values - trend - seasonal
 
-    table = pd.DataFrame(
+    table = pl.DataFrame(
         {
             "Index": _x_values(series),
             "Observed": values,
@@ -217,7 +201,7 @@ def decomposition(df: pd.DataFrame, column: str, period: int, model: str = "addi
 
 
 def arima_forecast(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     order: tuple[int, int, int] = (1, 1, 0),
     seasonal_order: tuple[int, int, int, int] | None = None,
@@ -226,42 +210,38 @@ def arima_forecast(
     series = _series(df, column)
     if len(series) < 10:
         raise ValueError("At least ten observations are recommended for ARIMA.")
+    values = series.to_numpy()
     try:
-        model = ARIMA(series, order=order, seasonal_order=seasonal_order or (0, 0, 0, 0))
+        model = ARIMA(values, order=order, seasonal_order=seasonal_order or (0, 0, 0, 0))
         fit = model.fit()
     except Exception as exc:
         raise ValueError(f"ARIMA fit failed: {exc}") from exc
     forecast = fit.get_forecast(steps=steps)
-    mean = forecast.predicted_mean
-    conf = forecast.conf_int()
-    if isinstance(series.index, pd.DatetimeIndex) and len(series) > 1:
-        freq = pd.infer_freq(series.index) or "D"
-        future_index = pd.date_range(series.index[-1], periods=steps + 1, freq=freq)[1:]
-    else:
-        start = int(series.index[-1]) if not isinstance(series.index[-1], pd.Timestamp) else len(series)
-        future_index = pd.RangeIndex(start + 1, start + 1 + steps, name="Observation")
-    forecast_table = pd.DataFrame(
+    mean = np.asarray(forecast.predicted_mean, dtype=float)
+    conf = np.asarray(forecast.conf_int(), dtype=float)
+    future_index = list(range(len(series), len(series) + steps))
+    forecast_table = pl.DataFrame(
         {
-            "Forecast": mean.to_numpy(),
-            "CI Low": conf.iloc[:, 0].to_numpy(),
-            "CI High": conf.iloc[:, 1].to_numpy(),
-        },
-        index=future_index,
-    ).reset_index().rename(columns={"index": "Index"})
-    actual_frame = pd.DataFrame({"Index": _x_values(series), "Actual": series.to_numpy()})
-    plot_frame = pd.concat(
+            "Index": future_index,
+            "Forecast": mean,
+            "CI Low": conf[:, 0],
+            "CI High": conf[:, 1],
+        }
+    )
+    actual_frame = pl.DataFrame({"Index": _x_values(series), "Actual": values})
+    plot_frame = pl.concat(
         [
             actual_frame,
-            pd.DataFrame(
+            pl.DataFrame(
                 {
-                    "Index": [str(v) if isinstance(v, pd.Timestamp) else v for v in future_index],
-                    "Forecast": mean.to_numpy(),
-                    "CI Low": conf.iloc[:, 0].to_numpy(),
-                    "CI High": conf.iloc[:, 1].to_numpy(),
+                    "Index": future_index,
+                    "Forecast": mean,
+                    "CI Low": conf[:, 0],
+                    "CI High": conf[:, 1],
                 }
             ),
         ],
-        ignore_index=True,
+        how="diagonal_relaxed",
     )
     result = AnalysisResult(
         title=f"ARIMA Forecast: {column}",
@@ -271,15 +251,14 @@ def arima_forecast(
     result.add_table("Forecast", forecast_table)
     result.add_table(
         "Model Metrics",
-        pd.DataFrame(
+        _metric_frame(
             [
                 ("Order", str(order)),
                 ("Seasonal order", str(seasonal_order or (0, 0, 0, 0))),
                 ("AIC", fit.aic),
                 ("BIC", fit.bic),
                 ("N", len(series)),
-            ],
-            columns=["Metric", "Value"],
+            ]
         ),
     )
     result.add_plot("forecast", {"x": "Index", "actual": "Actual", "forecast": "Forecast", "lower": "CI Low", "upper": "CI High"}, title=f"ARIMA Forecast: {column}", data=plot_frame)
@@ -288,7 +267,7 @@ def arima_forecast(
 
 
 def exponential_smoothing(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     trend: str | None = "add",
     seasonal: str | None = None,
@@ -296,9 +275,10 @@ def exponential_smoothing(
     steps: int = 12,
 ) -> AnalysisResult:
     series = _series(df, column)
+    values = series.to_numpy()
     try:
         model = ExponentialSmoothing(
-            series,
+            values,
             trend=trend,
             seasonal=seasonal,
             seasonal_periods=period if seasonal else None,
@@ -308,22 +288,22 @@ def exponential_smoothing(
         forecast = fit.forecast(steps)
     except Exception as exc:
         raise ValueError(f"Exponential smoothing failed: {exc}") from exc
-    frame = pd.DataFrame({"Index": [str(i) for i in forecast.index], "Forecast": forecast.to_numpy()})
+    forecast_values = np.asarray(forecast, dtype=float)
+    future_index = [str(value) for value in range(len(series), len(series) + len(forecast_values))]
+    frame = pl.DataFrame({"Index": future_index, "Forecast": forecast_values})
     result = AnalysisResult(
         title=f"Exponential Smoothing: {column}",
         analysis_type="exponential_smoothing",
         params={"column": column, "trend": trend, "seasonal": seasonal, "period": period, "steps": steps},
     )
     result.add_table("Forecast", frame)
-    result.add_table("Model Metrics", pd.DataFrame([("AIC", fit.aic), ("BIC", fit.bic), ("N", len(series))], columns=["Metric", "Value"]))
+    result.add_table("Model Metrics", _metric_frame([("AIC", fit.aic), ("BIC", fit.bic), ("N", len(series))]))
     result.summary = f"Forecast for {steps} periods; AIC = {fit.aic:.4g}."
     return result
 
 
-
-
 def stl_decomposition(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     period: int,
     seasonal: int = 7,
@@ -339,39 +319,36 @@ def stl_decomposition(
     seasonal = max(3, int(seasonal))
     if seasonal % 2 == 0:
         seasonal += 1
+    values = series.to_numpy()
     try:
-        outcome = STL(series, period=period, seasonal=seasonal, robust=robust).fit()
+        outcome = STL(values, period=period, seasonal=seasonal, robust=robust).fit()
     except Exception as exc:
         raise ValueError(f"STL decomposition failed: {exc}") from exc
-    table = pd.DataFrame(
+    trend = np.asarray(outcome.trend, dtype=float)
+    seasonal_values = np.asarray(outcome.seasonal, dtype=float)
+    residual = np.asarray(outcome.resid, dtype=float)
+    table = pl.DataFrame(
         {
             "Index": _x_values(series),
-            "Observed": series.to_numpy(),
-            "Trend": outcome.trend.to_numpy(),
-            "Seasonal": outcome.seasonal.to_numpy(),
-            "Residual": outcome.resid.to_numpy(),
+            "Observed": values,
+            "Trend": trend,
+            "Seasonal": seasonal_values,
+            "Residual": residual,
         }
     )
-    trend_strength = max(0.0, 1 - float(np.var(outcome.resid)) / float(np.var(outcome.trend + outcome.resid))) if np.var(outcome.trend + outcome.resid) else np.nan
-    seasonal_strength = max(0.0, 1 - float(np.var(outcome.resid)) / float(np.var(outcome.seasonal + outcome.resid))) if np.var(outcome.seasonal + outcome.resid) else np.nan
+    trend_strength = max(0.0, 1 - float(np.var(residual)) / float(np.var(trend + residual))) if np.var(trend + residual) else np.nan
+    seasonal_strength = max(0.0, 1 - float(np.var(residual)) / float(np.var(seasonal_values + residual))) if np.var(seasonal_values + residual) else np.nan
     result = AnalysisResult(title=f"STL Decomposition: {column}", analysis_type="stl", params={"column": column, "period": period, "seasonal": seasonal, "robust": robust})
     result.add_table("Components", table.head(500), include_in_report=False)
-    result.add_table("Strengths", pd.DataFrame([{"Trend Strength": trend_strength, "Seasonal Strength": seasonal_strength, "Remainder SD": float(np.std(outcome.resid))}]))
+    result.add_table("Strengths", pl.DataFrame([{"Trend Strength": trend_strength, "Seasonal Strength": seasonal_strength, "Remainder SD": float(np.std(residual))}]))
     result.add_plot("decomposition", {}, title=f"STL Decomposition: {column}", data=table)
     result.summary = f"STL decomposition with period {period}; seasonal strength {seasonal_strength:.3f}."
     return result
 
 
-def _future_index(series: pd.Series, horizon: int):
-    if isinstance(series.index, pd.DatetimeIndex) and len(series) > 1:
-        freq = pd.infer_freq(series.index) or "D"
-        return pd.date_range(series.index[-1], periods=horizon + 1, freq=freq)[1:]
-    last = series.index[-1]
-    if isinstance(last, (int, np.integer)):
-        start = int(last) + 1
-    else:
-        start = len(series) + 1
-    return pd.RangeIndex(start, start + horizon, name="Observation")
+def _future_index(series: pl.Series, horizon: int) -> list[int]:
+    start = len(series)
+    return list(range(start, start + horizon))
 
 
 def _critical_value(level: float | None, df: int | None) -> float:
@@ -382,38 +359,39 @@ def _critical_value(level: float | None, df: int | None) -> float:
 
 
 def _forecast_intervals(
-    series: pd.Series,
+    series: pl.Series | np.ndarray,
     method: str,
     horizon: int,
     period: int | None,
-    mean: pd.Series,
+    mean: np.ndarray,
     level: float | None,
-) -> tuple[pd.Series, pd.Series]:
+) -> tuple[np.ndarray, np.ndarray]:
+    values = _values_array(series)
     steps = np.arange(1, horizon + 1, dtype=float)
-    n = max(2, len(series))
-    sd = float(np.nanstd(np.asarray(series, dtype=float), ddof=1))
+    n = max(2, len(values))
+    sd = float(np.nanstd(values, ddof=1))
     if method == "mean":
         half = _critical_value(level, n - 1) * sd * np.sqrt(1 + 1 / n)
         half = np.full(horizon, half)
     elif method == "drift":
-        differences = series.diff().dropna()
-        sd = float(differences.std(ddof=1))
+        differences = np.diff(values)
+        sd = float(np.std(differences, ddof=1))
         drift_n = max(1, n - 1)
         half = _critical_value(level, max(1, n - 2)) * sd * np.sqrt(steps * (1 + steps / drift_n))
     elif method == "snaive":
         period_value = max(1, int(period or 1))
-        residuals = (series - series.shift(period_value)).dropna()
-        sd = float(residuals.std(ddof=1))
+        residuals = values[period_value:] - values[:-period_value]
+        sd = float(np.std(residuals, ddof=1))
         half = _critical_value(level, max(1, len(residuals) - 1)) * sd * np.sqrt(np.floor((steps - 1) / period_value) + 1)
     else:
-        differences = series.diff().dropna()
-        sd = float(differences.std(ddof=1))
+        differences = np.diff(values)
+        sd = float(np.std(differences, ddof=1))
         half = _critical_value(level, max(1, n - 1)) * sd * np.sqrt(steps)
     return mean - half, mean + half
 
 
-def _naive_forecast(series: pd.Series, method: str, horizon: int, period: int | None):
-    values = series.to_numpy(dtype=float)
+def _naive_forecast(series: pl.Series | np.ndarray, method: str, horizon: int, period: int | None):
+    values = _values_array(series)
     if method == "mean":
         forecast = np.repeat(values.mean(), horizon)
     elif method == "drift":
@@ -430,7 +408,7 @@ def _naive_forecast(series: pd.Series, method: str, horizon: int, period: int | 
 
 
 def _stl_forecast_values(
-    series: pd.Series,
+    series: pl.Series | np.ndarray,
     horizon: int,
     period: int | None,
     stl_window: int | None = None,
@@ -442,20 +420,22 @@ def _stl_forecast_values(
         stl_window = int(stl_window)
         if stl_window < 3 or stl_window % 2 == 0:
             raise ValueError("STL seasonal window must be an odd integer of at least 3.")
-    period_value = period or max(2, len(series) // 4)
-    outcome = STL(series, period=period_value, seasonal=stl_window, robust=robust).fit()
-    trend = outcome.trend
-    seasonal = outcome.seasonal
-    slope = (trend.iloc[-1] - trend.iloc[0]) / max(1, len(trend) - 1)
+    values_array = _values_array(series)
+    period_value = period or max(2, len(values_array) // 4)
+    seasonal_window = stl_window if stl_window is not None else 7
+    outcome = STL(values_array, period=period_value, seasonal=seasonal_window, robust=robust).fit()
+    trend = np.asarray(outcome.trend, dtype=float)
+    seasonal = np.asarray(outcome.seasonal, dtype=float)
+    slope = (trend[-1] - trend[0]) / max(1, len(trend) - 1)
     values = [
-        trend.iloc[-1] + slope * (i + 1) + seasonal.iloc[-(period_value - (i % period_value))]
+        trend[-1] + slope * (i + 1) + seasonal[-(period_value - (i % period_value))]
         for i in range(horizon)
     ]
     return np.asarray(values, dtype=float), outcome
 
 
 def forecast(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     method: str = "auto",
     period: int | None = None,
@@ -473,6 +453,7 @@ def forecast(
     from statsmodels.tsa.statespace.sarimax import SARIMAX
 
     series = _series(df, column)
+    values = series.to_numpy()
     if len(series) < 8:
         raise ValueError("At least eight observations are recommended for forecasting.")
     if horizon < 1:
@@ -508,12 +489,12 @@ def forecast(
     arima_aic = None
     if method in {"auto", "ets"}:
         try:
-            model = ExponentialSmoothing(series, trend="add", seasonal="add" if period and len(series) >= 2 * period else None, seasonal_periods=period if period else None, initialization_method="estimated")
+            model = ExponentialSmoothing(values, trend="add", seasonal="add" if period and len(series) >= 2 * period else None, seasonal_periods=period if period else None, initialization_method="estimated")
             fit = model.fit()
-            forecast_values = np.asarray(fit.forecast(horizon))
+            forecast_values = np.asarray(fit.forecast(horizon), dtype=float)
             residuals = np.asarray(fit.resid, dtype=float)
             residual_sd = float(np.std(residuals, ddof=1))
-            mean = pd.Series(forecast_values, index=_future_index(series, horizon))
+            mean = forecast_values
             critical = _critical_value(level, max(1, len(residuals) - 1))
             half = critical * residual_sd * np.sqrt(np.arange(1, horizon + 1, dtype=float))
             lower = mean - half
@@ -533,13 +514,13 @@ def forecast(
             method = "arima"
     if method in {"arima", "manual", "auto"}:
         try:
-            model = SARIMAX(series, order=order, seasonal_order=seasonal_order or (0, 0, 0, 0), exog=exog, trend=manual_term if manual_term in {"c", "t", "ct"} else "n")
+            model = SARIMAX(values, order=order, seasonal_order=seasonal_order or (0, 0, 0, 0), exog=exog, trend=manual_term if manual_term in {"c", "t", "ct"} else "n")
             fit = model.fit(disp=False)
             prediction = fit.get_forecast(steps=horizon, exog=exog_future)
-            mean = prediction.predicted_mean
-            conf = prediction.conf_int(alpha=1 - (level or 95) / 100)
-            lower = conf.iloc[:, 0]
-            upper = conf.iloc[:, 1]
+            mean = np.asarray(prediction.predicted_mean, dtype=float)
+            conf = np.asarray(prediction.conf_int(alpha=1 - (level or 95) / 100), dtype=float)
+            lower = conf[:, 0]
+            upper = conf[:, 1]
             model_info.append(("Model", f"ARIMA{order}" + (f" x {seasonal_order}" if seasonal_order else "")))
             model_info.append(("AIC", float(fit.aic)))
             model_info.append(("BIC", float(fit.bic)))
@@ -558,7 +539,7 @@ def forecast(
                     fit.__dict__["_intervention_rows"] = coefficient_rows
         except Exception as exc:
             errors.append(str(exc))
-            mean = pd.Series(_naive_forecast(series, "naive", horizon, period), index=_future_index(series, horizon))
+            mean = _naive_forecast(series, "naive", horizon, period)
             lower, upper = _forecast_intervals(series, "naive", horizon, period, mean, level)
             model_info.append(("Model", "Naive fallback"))
             label = "Naive"
@@ -567,16 +548,15 @@ def forecast(
     elif method == "ets":
         pass
     elif method in {"mean", "drift", "naive", "snaive"}:
-        mean = pd.Series(_naive_forecast(series, method, horizon, period), index=_future_index(series, horizon))
+        mean = _naive_forecast(series, method, horizon, period)
         lower, upper = _forecast_intervals(series, method, horizon, period, mean, level)
         model_info.append(("Model", method.title()))
         model_info.append(("Interval", f"Approximate normal residual intervals ({level or 95:g}%)"))
         label = method.title()
     elif method == "stl":
         try:
-            future_index = _future_index(series, horizon)
             mean_values, outcome = _stl_forecast_values(series, horizon, period, stl_window, robust)
-            mean = pd.Series(mean_values, index=future_index)
+            mean = np.asarray(mean_values, dtype=float)
             residuals = np.asarray(outcome.resid, dtype=float)
             residual_sd = float(np.std(residuals, ddof=1))
             critical = _critical_value(level, max(1, len(residuals) - 1))
@@ -592,24 +572,24 @@ def forecast(
         raise ValueError(f"Unknown forecast method: {method}")
 
     future_index = _future_index(series, horizon)
-    mean = pd.Series(np.asarray(mean, dtype=float), index=future_index)
-    lower = pd.Series(np.asarray(lower, dtype=float), index=future_index)
-    upper = pd.Series(np.asarray(upper, dtype=float), index=future_index)
-    forecast_table = pd.DataFrame(
+    mean = np.asarray(mean, dtype=float)
+    lower = np.asarray(lower, dtype=float)
+    upper = np.asarray(upper, dtype=float)
+    forecast_table = pl.DataFrame(
         {
-            "Index": [str(v) if isinstance(v, pd.Timestamp) else v for v in future_index],
-            "Forecast": mean.to_numpy(),
-            "Lower": lower.to_numpy(),
-            "Upper": upper.to_numpy(),
+            "Index": future_index,
+            "Forecast": mean,
+            "Lower": lower,
+            "Upper": upper,
         }
     )
-    actual_frame = pd.DataFrame({"Index": _x_values(series), "Actual": series.to_numpy()})
-    plot_frame = pd.concat(
+    actual_frame = pl.DataFrame({"Index": _x_values(series), "Actual": values})
+    plot_frame = pl.concat(
         [
             actual_frame,
-            pd.DataFrame({"Index": [str(v) if isinstance(v, pd.Timestamp) else v for v in future_index], "Forecast": mean.to_numpy(), "Lower": lower.to_numpy(), "Upper": upper.to_numpy()}),
+            pl.DataFrame({"Index": future_index, "Forecast": mean, "Lower": lower, "Upper": upper}),
         ],
-        ignore_index=True,
+        how="diagonal_relaxed",
     )
     result = AnalysisResult(
         title=f"Forecast: {column}",
@@ -631,15 +611,15 @@ def forecast(
         },
     )
     result.add_table("Forecast", forecast_table)
-    result.add_table("Model", pd.DataFrame(model_info, columns=["Metric", "Value"]))
+    result.add_table("Model", _metric_frame(model_info))
     result.add_plot("forecast", {"x": "Index", "actual": "Actual", "forecast": "Forecast", "lower": "Lower", "upper": "Upper"}, title=f"Forecast: {column}", data=plot_frame)
     summary = f"{label} forecast for {horizon} periods."
     if backtest and backtest > 0:
         try:
             error_rows = _backtest(series, requested_method, horizon, period, order, seasonal_order, int(backtest), pulse, step, manual_term, stl_window, robust)
             if error_rows:
-                result.add_table("Backtest", pd.DataFrame(error_rows))
-                summary += f" Rolling backtest over {len(error_rows)} windows; RMSE = {pd.DataFrame(error_rows)['RMSE'].mean():.4g}."
+                result.add_table("Backtest", pl.DataFrame(error_rows))
+                summary += f" Rolling backtest over {len(error_rows)} windows; RMSE = {np.mean([row['RMSE'] for row in error_rows]):.4g}."
         except Exception:
             pass
     if errors and label in {"Naive", "Naive fallback"}:
@@ -649,7 +629,7 @@ def forecast(
 
 
 def _backtest(
-    series: pd.Series,
+    series: pl.Series,
     method: str,
     horizon: int,
     period: int | None,
@@ -666,6 +646,7 @@ def _backtest(
 
     rows = []
     total = len(series)
+    values = series.to_numpy()
     step_size = max(1, int(horizon))
     exog = None
     interventions = list(pulse or []) + list(step or [])
@@ -686,8 +667,8 @@ def _backtest(
         cutoff = total - (windows - index) * step_size
         if cutoff < 6 or cutoff + step_size > total:
             continue
-        train = series.iloc[:cutoff]
-        test = series.iloc[cutoff:cutoff + step_size]
+        train = values[:cutoff]
+        test = values[cutoff:cutoff + step_size]
         if len(test) == 0:
             continue
         try:
@@ -740,7 +721,7 @@ def _backtest(
                 predicted = np.asarray(model.forecast(len(test), exog=test_exog))
         except Exception:
             continue
-        actual = test.to_numpy(dtype=float)
+        actual = np.asarray(test, dtype=float)
         predicted = np.asarray(predicted, dtype=float)[: len(actual)]
         if len(predicted) != len(actual):
             continue

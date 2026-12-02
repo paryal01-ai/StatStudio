@@ -3,21 +3,70 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
-from statstudio.plots.common import color, frame, new_figure, numeric, style_axes
+from statstudio.core import dtypes
+from statstudio.plots.common import color, frame, new_figure, style_axes
 from statstudio.stats.results import PlotSpec
+
+
+def _numeric(data: pl.DataFrame, name: str) -> np.ndarray:
+    if name not in data.columns:
+        raise KeyError(name)
+    return dtypes.numeric_values(data[name])
+
+
+def _mean(values: np.ndarray) -> float:
+    array = np.asarray(values, dtype=float)
+    valid = array[~np.isnan(array)]
+    return float(valid.mean()) if valid.size else float("nan")
+
+
+def _unique(data: pl.DataFrame, name: str) -> list:
+    return data[name].unique(maintain_order=True).to_list()
+
+
+def _group_items(data: pl.DataFrame, name: str) -> list[tuple[object, pl.DataFrame]]:
+    groups = data.group_by(name, maintain_order=True)
+    items = []
+    for key, chunk in groups:
+        label = key[0] if isinstance(key, tuple) and len(key) == 1 else key
+        items.append((label, chunk))
+    return items
+
+
+def _grid(data: pl.DataFrame, x_name: str, y_name: str, z_name: str):
+    x = _numeric(data, x_name)
+    y = _numeric(data, y_name)
+    z = _numeric(data, z_name)
+    mask = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
+    x = x[mask]
+    y = y[mask]
+    z = z[mask]
+    if x.size == 0 or np.unique(x).size < 2 or np.unique(y).size < 2:
+        raise ValueError("Response contour and surface plots need at least two numeric levels on each axis.")
+    x_levels = np.unique(x)
+    y_levels = np.unique(y)
+    x_index = np.searchsorted(x_levels, x)
+    y_index = np.searchsorted(y_levels, y)
+    totals = np.zeros((y_levels.size, x_levels.size), dtype=float)
+    counts = np.zeros((y_levels.size, x_levels.size), dtype=float)
+    np.add.at(totals, (y_index, x_index), z)
+    np.add.at(counts, (y_index, x_index), 1.0)
+    grid = np.divide(totals, counts, out=np.full_like(totals, np.nan), where=counts > 0)
+    return x_levels, y_levels, grid
 
 
 def doe_pareto(spec: PlotSpec):
     data = frame(spec)
-    if data.empty or "Abs t" not in data.columns or "Term" not in data.columns:
+    if data.is_empty() or "Abs t" not in data.columns or "Term" not in data.columns:
         return new_figure()
-    data = data.sort_values("Abs t", ascending=True)
-    figure = new_figure(7, max(3.5, 0.38 * len(data) + 1.4))
+    data = data.sort("Abs t", descending=False, nulls_last=False)
+    figure = new_figure(7, max(3.5, 0.38 * data.height + 1.4))
     ax = figure.add_subplot(111)
-    colors = [color(1) if value >= 2 else color(0) for value in data["Abs t"]]
-    ax.barh(data["Term"].astype(str), data["Abs t"], color=colors)
+    abs_t = data["Abs t"].cast(pl.Float64, strict=False).fill_null(float("nan")).to_numpy()
+    colors = [color(1) if np.isfinite(value) and value >= 2 else color(0) for value in abs_t]
+    ax.barh(data["Term"].cast(pl.Utf8, strict=False).to_list(), abs_t, color=colors)
     ax.axvline(2, color="#666666", linestyle="--", linewidth=1, label="|t| = 2")
     ax.legend(frameon=False, fontsize=8)
     style_axes(ax, spec.title or "Pareto of Standardized Effects", "Absolute t value", "Term")
@@ -29,9 +78,9 @@ def main_effects(spec: PlotSpec):
     factor_name = spec.params.get("factor", "Factor")
     level_name = spec.params.get("level", "Level")
     response_name = spec.params.get("response", "Predicted")
-    if data.empty or factor_name not in data.columns:
+    if data.is_empty() or factor_name not in data.columns:
         return new_figure()
-    factors = list(pd.unique(data[factor_name]))
+    factors = _unique(data, factor_name)
     columns = min(3, len(factors))
     if not factors or columns == 0:
         return new_figure()
@@ -40,13 +89,19 @@ def main_effects(spec: PlotSpec):
     order = ["Low", "High"]
     for index, factor in enumerate(factors):
         ax = figure.add_subplot(rows, columns, index + 1)
-        chunk = data[data[factor_name] == factor]
-        means = numeric(chunk, response_name).groupby(chunk[level_name]).mean()
-        mapping = means.to_dict()
+        chunk = data.filter(pl.col(factor_name).eq_missing(factor))
+        work = chunk.select(pl.col(level_name)).with_columns(
+            pl.Series("__response__", _numeric(chunk, response_name)).fill_nan(None)
+        )
+        means = work.group_by(level_name, maintain_order=True).agg(pl.col("__response__").mean())
+        mapping = {
+            row[level_name]: row["__response__"]
+            for row in means.iter_rows(named=True)
+        }
         xs = [level for level in order if level in mapping] or list(mapping.keys())
         ys = [mapping[level] for level in xs]
         ax.plot(range(len(xs)), ys, marker="o", color=color(0), linewidth=2)
-        ax.axhline(float(data[response_name].mean()), color="#888888", linestyle="--", linewidth=1)
+        ax.axhline(_mean(_numeric(data, response_name)), color="#888888", linestyle="--", linewidth=1)
         ax.set_xticks(range(len(xs)), [str(x) for x in xs])
         style_axes(ax, str(factor), "", str(response_name))
     figure.suptitle(spec.title or "Main Effects", fontsize=12)
@@ -60,36 +115,31 @@ def interaction(spec: PlotSpec):
     f2 = spec.params.get("factor2", "Factor 2")
     l2 = spec.params.get("level2", "Level 2")
     response_name = spec.params.get("response", "Predicted")
-    pairs = list(data[[f1, f2]].drop_duplicates().itertuples(index=False, name=None))
+    pairs = list(data.select([f1, f2]).unique(maintain_order=True).iter_rows())
     columns = min(2, max(1, len(pairs)))
     rows = math.ceil(len(pairs) / columns)
     figure = new_figure(max(7, columns * 4), max(3, rows * 3.2))
     for index, (first, second) in enumerate(pairs):
         ax = figure.add_subplot(rows, columns, index + 1)
-        chunk = data[(data[f1] == first) & (data[f2] == second)]
-        for line_index, (level2, line_chunk) in enumerate(chunk.groupby(l2, sort=False)):
-            line_chunk = line_chunk.copy()
-            line_chunk["__order__"] = line_chunk[l1].map({"Low": 0, "High": 1}).fillna(2)
-            line_chunk = line_chunk.sort_values("__order__")
-            ax.plot(line_chunk[l1].astype(str), numeric(line_chunk, response_name), marker="o", linewidth=2, color=color(line_index), label=str(level2))
+        chunk = data.filter(
+            pl.col(f1).eq_missing(first) & pl.col(f2).eq_missing(second)
+        )
+        for line_index, (level2, line_chunk) in enumerate(_group_items(chunk, l2)):
+            labels = line_chunk[l1].cast(pl.Utf8, strict=False).to_list()
+            order = [{"Low": 0, "High": 1}.get(label, 2) for label in labels]
+            ordered = line_chunk[np.argsort(order, kind="stable")]
+            ax.plot(
+                ordered[l1].cast(pl.Utf8, strict=False).to_list(),
+                _numeric(ordered, response_name),
+                marker="o",
+                linewidth=2,
+                color=color(line_index),
+                label=str(level2),
+            )
         ax.legend(title=str(second), frameon=False, fontsize=7)
         style_axes(ax, f"{first} x {second}", str(first), str(response_name))
     figure.suptitle(spec.title or "Interaction Plots", fontsize=12)
     return figure
-
-
-def _grid(data: pd.DataFrame, x_name: str, y_name: str, z_name: str):
-    work = pd.DataFrame(
-        {
-            "x": pd.to_numeric(data[x_name], errors="coerce"),
-            "y": pd.to_numeric(data[y_name], errors="coerce"),
-            "z": pd.to_numeric(data[z_name], errors="coerce"),
-        }
-    ).dropna()
-    if work.empty or work["x"].nunique() < 2 or work["y"].nunique() < 2:
-        raise ValueError("Response contour and surface plots need at least two numeric levels on each axis.")
-    pivot = work.pivot_table(index="y", columns="x", values="z", aggfunc="mean")
-    return pivot.columns.to_numpy(dtype=float), pivot.index.to_numpy(dtype=float), pivot.to_numpy(dtype=float)
 
 
 def doe_contour(spec: PlotSpec):
@@ -125,19 +175,12 @@ def doe_surface(spec: PlotSpec):
     return figure
 
 
-def _scatter_xyz(data: pd.DataFrame, x_name: str, y_name: str, z_name: str):
-    frame_xyz = pd.DataFrame(
-        {
-            "x": pd.to_numeric(data[x_name], errors="coerce"),
-            "y": pd.to_numeric(data[y_name], errors="coerce"),
-            "z": pd.to_numeric(data[z_name], errors="coerce"),
-        }
-    ).dropna()
-    return (
-        frame_xyz["x"].to_numpy(dtype=float),
-        frame_xyz["y"].to_numpy(dtype=float),
-        frame_xyz["z"].to_numpy(dtype=float),
-    )
+def _scatter_xyz(data: pl.DataFrame, x_name: str, y_name: str, z_name: str):
+    x = _numeric(data, x_name)
+    y = _numeric(data, y_name)
+    z = _numeric(data, z_name)
+    mask = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
+    return x[mask], y[mask], z[mask]
 
 
 def contour_generic(spec: PlotSpec):
@@ -206,29 +249,29 @@ def profiler(spec: PlotSpec):
     categorical_name = spec.params.get("categorical")
     response_name = spec.params.get("predicted", "Predicted")
     y_label = spec.params.get("y_label", str(response_name))
-    if data.empty or factor_name not in data.columns:
+    if data.is_empty() or factor_name not in data.columns:
         return new_figure()
-    factors = list(pd.unique(data[factor_name]))
+    factors = _unique(data, factor_name)
     columns = min(3, max(1, len(factors)))
     rows = math.ceil(len(factors) / columns)
     figure = new_figure(max(7, columns * 3.2), max(3, rows * 2.8))
     for index, factor in enumerate(factors):
         ax = figure.add_subplot(rows, columns, index + 1)
-        chunk = data[data[factor_name] == factor]
-        order = chunk.sort_values(level_name)
+        chunk = data.filter(pl.col(factor_name).eq_missing(factor))
+        order = chunk.sort(level_name, nulls_last=True)
         categorical = False
-        if categorical_name in order.columns and not order.empty:
-            categorical = bool(order[categorical_name].iloc[0])
-        predicted = numeric(order, response_name)
+        if categorical_name in order.columns and not order.is_empty():
+            categorical = bool(order[categorical_name][0])
+        predicted = _numeric(order, response_name)
         if categorical and label_name in order.columns:
             positions = np.arange(len(order))
-            labels = order[label_name].astype(str).tolist()
+            labels = order[label_name].cast(pl.Utf8, strict=False).to_list()
             ax.plot(positions, predicted, marker="o", color=color(0), linewidth=2)
             ax.set_xticks(positions)
             ax.set_xticklabels(labels, rotation=30 if any(len(label) > 5 for label in labels) else 0)
             ax.tick_params(axis="x", labelsize=8)
         else:
-            ax.plot(numeric(order, level_name), predicted, marker="o", color=color(0), linewidth=2)
+            ax.plot(_numeric(order, level_name), predicted, marker="o", color=color(0), linewidth=2)
         style_axes(ax, str(factor), spec.params.get("x_label", str(level_name)), y_label)
     figure.suptitle(spec.title or "Prediction Profiler", fontsize=12)
     return figure

@@ -6,7 +6,7 @@ from itertools import product
 from typing import Any, Callable
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy.optimize import differential_evolution
 
 
@@ -347,7 +347,7 @@ class ProfilerSession:
             "current": float(factor.level_index()),
         }
 
-    def snapshot_frame(self, points: int | None = None) -> pd.DataFrame:
+    def snapshot_frame(self, points: int | None = None) -> pl.DataFrame:
         rows: list[dict[str, Any]] = []
         for factor in self.factors:
             profile = self.profile(factor.name, points)
@@ -373,7 +373,11 @@ class ProfilerSession:
                             "Predicted": predicted,
                         }
                     )
-        return pd.DataFrame(
-            rows,
-            columns=["Factor", "Level", "Level Label", "Categorical", "Predicted"],
-        )
+        schema = {
+            "Factor": pl.Utf8,
+            "Level": pl.Float64,
+            "Level Label": pl.Utf8,
+            "Categorical": pl.Boolean,
+            "Predicted": pl.Float64,
+        }
+        return pl.DataFrame(rows, schema=schema, orient="row")

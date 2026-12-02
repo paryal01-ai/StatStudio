@@ -1,48 +1,49 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from matplotlib.colors import to_rgba
 
-from statstudio.plots.common import color, frame, new_figure, numeric, rotate_labels, style_axes
+from statstudio.core import dtypes
+from statstudio.plots.common import color, frame, group_frames, new_figure, numeric, rotate_labels, style_axes
 from statstudio.stats.results import PlotSpec
 
 
 def importance(spec: PlotSpec):
     data = frame(spec)
-    if data.empty:
+    if data.is_empty():
         return new_figure()
     variable_name = spec.params.get("variable", "Variable")
     importance_name = spec.params.get("importance", "Importance")
     if variable_name not in data.columns or importance_name not in data.columns:
         return new_figure()
-    data = data.sort_values(importance_name, ascending=True)
+    data = data.sort(importance_name, descending=False, nulls_last=True, maintain_order=True)
     figure = new_figure(7, max(3.2, 0.36 * len(data) + 1.4))
     ax = figure.add_subplot(111)
-    ax.barh(data[variable_name].astype(str), numeric(data, importance_name), color=color(0))
+    ax.barh(data[variable_name].cast(pl.String, strict=False).to_list(), numeric(data, importance_name).to_numpy(), color=color(0))
     style_axes(ax, spec.title or "Variable Importance", importance_name, variable_name)
     return figure
 
 
 def shap_importance(spec: PlotSpec):
     data = frame(spec)
-    if data.empty:
+    if data.is_empty():
         return new_figure()
     feature_name = spec.params.get("feature", "Feature")
     importance_name = spec.params.get("importance", "Mean |SHAP|")
     if feature_name not in data.columns or importance_name not in data.columns:
         return new_figure()
-    data = data.sort_values(importance_name, ascending=True)
+    data = data.sort(importance_name, descending=False, nulls_last=True, maintain_order=True)
     figure = new_figure(7, max(3.2, 0.36 * len(data) + 1.4))
     ax = figure.add_subplot(111)
-    ax.barh(data[feature_name].astype(str), numeric(data, importance_name), color=color(0))
+    ax.barh(data[feature_name].cast(pl.String, strict=False).to_list(), numeric(data, importance_name).to_numpy(), color=color(0))
     style_axes(ax, spec.title or "SHAP Importance", str(importance_name), str(feature_name))
     return figure
 
 
 def shap_summary(spec: PlotSpec):
     data = frame(spec)
-    if data.empty:
+    if data.is_empty():
         return new_figure()
     feature_name = spec.params.get("feature", "Feature")
     level_name = spec.params.get("level", "Level")
@@ -50,25 +51,26 @@ def shap_summary(spec: PlotSpec):
     missing = [name for name in (feature_name, level_name, value_name) if name not in data.columns]
     if missing:
         return new_figure()
-    data = data.copy()
-    data[value_name] = pd.to_numeric(data[value_name], errors="coerce")
-    data = data.dropna(subset=[value_name])
-    if data.empty:
+    working = data.with_columns(pl.col(value_name).cast(pl.Float64, strict=False))
+    working = working.filter(pl.col(value_name).is_not_null())
+    if working.is_empty():
         return new_figure()
     magnitude = (
-        data.groupby([feature_name, level_name])[value_name]
-        .apply(lambda values: float(np.mean(np.abs(values))))
-        .reset_index(name="_magnitude")
+        working.group_by([feature_name, level_name], maintain_order=True)
+        .agg(pl.col(value_name).abs().mean().alias("_magnitude"))
     )
     feature_order = (
-        magnitude.groupby(feature_name)["_magnitude"].sum().sort_values(ascending=True).index.tolist()
+        magnitude.group_by(feature_name, maintain_order=True)
+        .agg(pl.col("_magnitude").sum())
+        .sort("_magnitude", descending=False, maintain_order=True)[feature_name]
+        .to_list()
     )
     positions: list[tuple[float, object, object]] = []
     labels: list[str] = []
     position = 0.0
     for feature in feature_order:
-        subset = magnitude[magnitude[feature_name] == feature].sort_values("_magnitude", ascending=False)
-        for _, row in subset.iterrows():
+        subset = magnitude.filter(pl.col(feature_name) == feature).sort("_magnitude", descending=True, maintain_order=True)
+        for row in subset.iter_rows(named=True):
             positions.append((position, row[feature_name], row[level_name]))
             labels.append(str(row[level_name]))
             position += 1.0
@@ -78,7 +80,7 @@ def shap_summary(spec: PlotSpec):
     rng = np.random.default_rng(0)
     color_index = {feature: index for index, feature in enumerate(feature_order)}
     for y, feature, level in positions:
-        values = data[(data[feature_name] == feature) & (data[level_name] == level)][value_name].to_numpy(dtype=float)
+        values = working.filter((pl.col(feature_name) == feature) & (pl.col(level_name) == level))[value_name].to_numpy()
         if not len(values):
             continue
         jitter = rng.uniform(-0.18, 0.18, size=len(values))
@@ -105,30 +107,29 @@ def _shap_value_label(value: float) -> str:
 
 def shap_waterfall(spec: PlotSpec):
     data = frame(spec)
-    if data.empty:
+    if data.is_empty():
         return new_figure()
     feature_name = spec.params.get("feature", "Feature")
     shap_name = spec.params.get("shap", "SHAP")
     value_name = spec.params.get("value", "Value")
     if any(name not in data.columns for name in (feature_name, shap_name, value_name)):
         return new_figure()
-    data = data.copy()
-    data[shap_name] = pd.to_numeric(data[shap_name], errors="coerce")
-    data = data.dropna(subset=[shap_name])
-    if data.empty:
+    working = data.with_columns(pl.col(shap_name).cast(pl.Float64, strict=False))
+    working = working.filter(pl.col(shap_name).is_not_null())
+    if working.is_empty():
         return new_figure()
-    data["_magnitude"] = data[shap_name].abs()
-    data = data.sort_values("_magnitude", ascending=True).reset_index(drop=True)
+    working = working.with_columns(pl.col(shap_name).abs().alias("_magnitude"))
+    working = working.sort("_magnitude", descending=False, maintain_order=True)
     base = float(spec.params.get("base_value", 0.0) or 0.0)
     try:
         prediction = float(spec.params.get("prediction"))
     except (TypeError, ValueError):
         prediction = float("nan")
-    figure = new_figure(7.5, max(3.2, 0.38 * len(data) + 1.6))
+    figure = new_figure(7.5, max(3.2, 0.38 * len(working) + 1.6))
     ax = figure.add_subplot(111)
     cumulative = base
     labels: list[str] = []
-    for position, row in data.iterrows():
+    for position, row in enumerate(working.iter_rows(named=True)):
         contribution = float(row[shap_name])
         ax.barh(
             position,
@@ -141,7 +142,7 @@ def shap_waterfall(spec: PlotSpec):
         )
         labels.append(f"{row[feature_name]} = {_shap_value_label(row[value_name])}")
         cumulative += contribution
-    ax.set_yticks(range(len(data)), labels, fontsize=8)
+    ax.set_yticks(range(len(working)), labels, fontsize=8)
     if np.isfinite(base):
         ax.axvline(base, color="#888888", linestyle="--", linewidth=1)
     if np.isfinite(prediction):
@@ -175,10 +176,19 @@ def model_comparison(spec: PlotSpec):
     score_name = spec.params.get("score", "Score")
     figure = new_figure()
     ax = figure.add_subplot(111)
-    ax.bar(data[model_name].astype(str), numeric(data, score_name), color=[color(i) for i in range(len(data))])
+    ax.bar(data[model_name].cast(pl.String, strict=False).to_list(), numeric(data, score_name).to_numpy(), color=[color(i) for i in range(len(data))])
     rotate_labels(ax)
     style_axes(ax, spec.title or "Model Comparison", str(model_name), str(score_name))
     return figure
+
+
+def _group_means(data: pl.DataFrame, x_name: str, y_name: str) -> pl.DataFrame:
+    working = data.filter(pl.col(x_name).is_not_null()).with_columns(numeric(data.filter(pl.col(x_name).is_not_null()), y_name).alias("__mean__"))
+    means = working.group_by(x_name).agg(pl.col("__mean__").mean())
+    try:
+        return means.sort(x_name, nulls_last=True)
+    except Exception:
+        return means.sort(pl.col(x_name).cast(pl.String, strict=False), nulls_last=True)
 
 
 def interaction_grouped(spec: PlotSpec):
@@ -189,13 +199,13 @@ def interaction_grouped(spec: PlotSpec):
     figure = new_figure()
     ax = figure.add_subplot(111)
     if group_name and group_name in data.columns:
-        for index, (label, chunk) in enumerate(data.groupby(group_name, dropna=False, sort=True)):
-            means = numeric(chunk, y_name).groupby(chunk[x_name]).mean()
-            ax.plot([str(v) for v in means.index], means.to_numpy(), marker="o", linewidth=2, color=color(index), label="Missing" if pd.isna(label) else str(label))
+        for index, (label, chunk) in enumerate(group_frames(data, group_name)):
+            means = _group_means(chunk, x_name, y_name)
+            ax.plot([str(v) for v in means[x_name].to_list()], means["__mean__"].to_numpy(), marker="o", linewidth=2, color=color(index), label=label)
         ax.legend(title=str(group_name), frameon=False, fontsize=8)
     else:
-        means = numeric(data, y_name).groupby(data[x_name]).mean()
-        ax.plot([str(v) for v in means.index], means.to_numpy(), marker="o", linewidth=2, color=color(0))
+        means = _group_means(data, x_name, y_name)
+        ax.plot([str(v) for v in means[x_name].to_list()], means["__mean__"].to_numpy(), marker="o", linewidth=2, color=color(0))
     rotate_labels(ax)
     style_axes(ax, spec.title or f"{y_name} by {x_name}", str(x_name), f"Mean {y_name}")
     return figure
@@ -203,9 +213,9 @@ def interaction_grouped(spec: PlotSpec):
 
 def tree_plot(spec: PlotSpec):
     data = frame(spec)
-    if data.empty:
+    if data.is_empty():
         return new_figure()
-    records = data.to_dict("records")
+    records = data.to_dicts()
     lookup = {record.get("Id"): record for record in records}
     leaves = max(1, sum(1 for record in records if int(record.get("Leaf", 0))))
     depth = max((abs(float(record.get("Y", 0))) for record in records), default=0.0)
@@ -214,7 +224,7 @@ def tree_plot(spec: PlotSpec):
     ax.axis("off")
     for record in records:
         parent = record.get("Parent")
-        if parent is None or not (parent == parent):
+        if parent is None or dtypes.is_missing(parent):
             continue
         parent_record = lookup.get(parent)
         if parent_record is None:
@@ -257,7 +267,7 @@ def learning_curve(spec: PlotSpec):
     data = frame(spec)
     figure = new_figure()
     ax = figure.add_subplot(111)
-    if not data.empty:
+    if not data.is_empty():
         sizes = numeric(data, "Training Size").to_numpy()
         train = numeric(data, "Train").to_numpy()
         validation = numeric(data, "Validation").to_numpy()
@@ -277,7 +287,7 @@ def partial_dependence(spec: PlotSpec):
     data = frame(spec)
     figure = new_figure()
     ax = figure.add_subplot(111)
-    if not data.empty:
+    if not data.is_empty():
         values = numeric(data, "Value").to_numpy()
         averages = numeric(data, "Average").to_numpy()
         ax.plot(values, averages, marker="o", markersize=3, color=color(0), linewidth=1.8)

@@ -3,13 +3,44 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import statsmodels.formula.api as _smf
 from scipy import stats as _scipy_stats
 
+from statstudio.core import dtypes
 from statstudio.stats.results import AnalysisResult
+
+
+def _nullify_float(series: pl.Series) -> pl.Series:
+    return series.fill_nan(None) if dtypes.is_float(series.dtype) else series
+
+
+def _drop_frame_missing(frame: pl.DataFrame, subset: Sequence[str] | None = None) -> pl.DataFrame:
+    names = list(subset) if subset is not None else list(frame.columns)
+    expressions = [
+        pl.col(name).fill_nan(None).alias(name)
+        for name in names
+        if dtypes.is_float(frame.schema[name])
+    ]
+    if expressions:
+        frame = frame.with_columns(expressions)
+    return frame.drop_nulls(subset=subset)
+
+
+def _missing_label(series: pl.Series) -> pl.Series:
+    return _nullify_float(series).cast(pl.Utf8).fill_null("Missing")
+
+
+def _metric_frame(rows: list[tuple[Any, Any]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "Metric": [str(metric) for metric, _ in rows],
+            "Value": pl.Series([value for _, value in rows], dtype=pl.Object),
+        }
+    )
 
 _A2 = {
     2: 1.880, 3: 1.023, 4: 0.729, 5: 0.577, 6: 0.483, 7: 0.419, 8: 0.373, 9: 0.337,
@@ -37,7 +68,7 @@ _D2 = {
 
 
 def control_chart(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     subgroup: str | None = None,
     chart: str = "individuals",
@@ -88,7 +119,7 @@ def control_chart(
 
 
 def process_capability(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     lsl: float | None = None,
     usl: float | None = None,
@@ -96,14 +127,15 @@ def process_capability(
 ) -> AnalysisResult:
     if column not in df.columns:
         raise KeyError(column)
-    raw_values = pd.to_numeric(df[column], errors="coerce")
-    values = raw_values.dropna()
+    raw_values = _nullify_float(df[column].cast(pl.Float64, strict=False))
+    values = raw_values.drop_nulls()
     if len(values) < 2:
         raise ValueError("At least two observations are required.")
-    mean = float(values.mean())
-    std_overall = float(values.std(ddof=1))
-    moving_range = raw_values.diff().abs().reindex(values.index).dropna()
-    std_within = float(moving_range.mean() / _D2[2]) if len(moving_range) else std_overall
+    value_array = values.to_numpy()
+    mean = float(np.mean(value_array))
+    std_overall = float(np.std(value_array, ddof=1))
+    moving_range = raw_values.diff().abs().filter(raw_values.is_not_null()).drop_nulls().to_numpy()
+    std_within = float(np.mean(moving_range) / _D2[2]) if len(moving_range) else std_overall
     cp = (usl - lsl) / (6 * std_within) if lsl is not None and usl is not None and std_within else np.nan
     cpu = (usl - mean) / (3 * std_within) if usl is not None and std_within else np.nan
     cpl = (mean - lsl) / (3 * std_within) if lsl is not None and std_within else np.nan
@@ -113,10 +145,10 @@ def process_capability(
     ppl = (mean - lsl) / (3 * std_overall) if lsl is not None and std_overall else np.nan
     ppk = min(ppu, ppl) if np.isfinite(ppu) and np.isfinite(ppl) else (ppu if np.isfinite(ppu) else (ppl if np.isfinite(ppl) else np.nan))
     if lsl is not None and usl is not None:
-        observed = float(((values >= lsl) & (values <= usl)).mean())
+        observed = float(np.mean((value_array >= lsl) & (value_array <= usl)))
     else:
         observed = np.nan
-    table = pd.DataFrame(
+    table = pl.DataFrame(
         [
             {
                 "N": len(values),
@@ -141,19 +173,26 @@ def process_capability(
     return result
 
 
-def pareto_chart(df: pd.DataFrame, column: str, max_categories: int = 30) -> AnalysisResult:
+def pareto_chart(df: pl.DataFrame, column: str, max_categories: int = 30) -> AnalysisResult:
     if column not in df.columns:
         raise KeyError(column)
-    all_counts = df[column].fillna("(missing)").astype(str).value_counts()
-    total = float(all_counts.sum())
-    counts = all_counts.head(max_categories)
-    table = counts.rename_axis("Category").reset_index(name="Count")
-    table["Percent"] = table["Count"] / total * 100 if total else np.nan
-    table["Cumulative Percent"] = table["Percent"].cumsum()
+    counts = (
+        df.select(_nullify_float(df[column]).fill_null("(missing)").cast(pl.Utf8).alias("Category"))
+        .group_by("Category")
+        .len(name="Count")
+        .sort("Count", descending=True)
+    )
+    total = float(counts["Count"].sum())
+    table = counts.head(max_categories)
+    if total:
+        table = table.with_columns((pl.col("Count") / total * 100).alias("Percent"))
+    else:
+        table = table.with_columns(pl.lit(np.nan).alias("Percent"))
+    table = table.with_columns(pl.col("Percent").cum_sum().alias("Cumulative Percent"))
     result = AnalysisResult(title=f"Pareto Chart: {column}", analysis_type="pareto", params={"column": column, "max_categories": max_categories})
     result.add_table("Pareto Data", table)
     result.add_plot("pareto", {"category": "Category", "count": "Count", "cumulative": "Cumulative Percent"}, title=f"Pareto: {column}", data=table)
-    result.summary = f"{len(table)} categories; the top category accounts for {table['Percent'].iloc[0]:.1f}%."
+    result.summary = f"{len(table)} categories; the top category accounts for {float(table['Percent'][0]):.1f}%."
     return result
 
 
@@ -294,7 +333,7 @@ def _run_rules_arrays(
 
 
 def spc_chart(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     chart: str = "imr",
     subgroup: str | None = None,
@@ -349,10 +388,11 @@ def spc_chart(
     if lsl is not None and usl is not None and float(lsl) >= float(usl):
         raise ValueError("LSL must be less than USL.")
     columns = list(dict.fromkeys([column, *[c for c in (subgroup, phase, sample_size_column) if c], *x_columns]))
-    raw = df.loc[:, columns].copy()
-    raw[column] = pd.to_numeric(raw[column], errors="coerce")
+    raw = df.select(columns)
+    raw = raw.with_columns(pl.col(column).cast(pl.Float64, strict=False))
+    raw = raw.with_columns(_nullify_float(raw[column]).alias(column))
     raw_series = raw[column]
-    frame = raw.dropna(subset=[column])
+    frame = raw.drop_nulls(subset=[column])
     if len(frame) < 2:
         raise ValueError("At least two observations are required.")
     result = AnalysisResult(
@@ -375,18 +415,18 @@ def spc_chart(
     plot_x_columns = list(x_columns)
     x_title = " / ".join(x_columns) if x_columns else "Observation"
 
-    def attach_x_columns(table: pd.DataFrame) -> pd.DataFrame:
+    def attach_x_columns(table: pl.DataFrame) -> pl.DataFrame:
         plotted = []
         for name in x_columns:
             target = name
             while target in table.columns:
                 target = f"X: {target}"
-            table[target] = frame[name].reset_index(drop=True).to_numpy()
+            table = table.with_columns(pl.Series(target, frame[name].to_numpy()))
             plotted.append(target)
         plot_x_columns[:] = plotted
         return table
 
-    def add_control_plot(title: str, data: pd.DataFrame, params: dict, *, spec_limits: bool = True) -> None:
+    def add_control_plot(title: str, data: pl.DataFrame, params: dict, *, spec_limits: bool = True) -> None:
         plot_params = dict(params)
         plot_params["x_title"] = x_title
         if plot_x_columns:
@@ -396,11 +436,11 @@ def spc_chart(
             plot_params["usl"] = usl
         result.add_plot("control_chart", plot_params, title=title, data=data)
     if chart in {"cusum", "ewma"}:
-        values = frame[column].reset_index(drop=True).astype(float)
-        center = float(process_target if process_target is not None else values.mean())
-        moving_range = values.diff().abs().dropna()
-        sigma = float(moving_range.mean() / _D2[2]) if len(moving_range) else float(values.std(ddof=1))
-        sigma = sigma or float(values.std(ddof=1)) or 1.0
+        values = frame[column].to_numpy()
+        center = float(process_target if process_target is not None else np.mean(values))
+        moving_range = np.abs(np.diff(values))
+        sigma = float(np.mean(moving_range) / _D2[2]) if len(moving_range) else float(np.std(values, ddof=1))
+        sigma = sigma or float(np.std(values, ddof=1)) or 1.0
         if chart == "cusum":
             k = max(0.0, float(cusum_k)) * sigma
             h = max(0.1, float(cusum_h)) * sigma
@@ -411,14 +451,14 @@ def spc_chart(
                 previous_minus = cminus[index - 1] if index else 0.0
                 cplus[index] = max(0.0, previous_plus + value - center - k)
                 cminus[index] = max(0.0, previous_minus + center - k - value)
-            table = pd.DataFrame({
+            table = pl.DataFrame({
                 "Observation": np.arange(1, len(values) + 1),
-                "Value": values.to_numpy(),
+                "Value": values,
                 "C+": cplus,
                 "C-": cminus,
-                "Center": 0.0,
-                "UCL": h,
-                "LCL": -h,
+                "Center": np.zeros(len(values)),
+                "UCL": np.full(len(values), h),
+                "LCL": np.full(len(values), -h),
             })
             result.add_table("CUSUM Data", attach_x_columns(table), include_in_report=False)
             add_control_plot("CUSUM C+", table, {"x": "Observation", "value": "C+", "center": "Center", "ucl": "UCL", "lcl": "LCL"}, spec_limits=False)
@@ -436,134 +476,149 @@ def spc_chart(
             scale = sigma * math.sqrt(lam / (2 - lam) * (1 - (1 - lam) ** (2 * (index + 1))))
             ucl.append(center + 3 * scale)
             lcl.append(center - 3 * scale)
-        table = pd.DataFrame({
+        table = pl.DataFrame({
             "Observation": np.arange(1, len(values) + 1),
-            "Value": values.to_numpy(),
+            "Value": values,
             "EWMA": z_values,
-            "Center": center,
-            "UCL": ucl,
-            "LCL": lcl,
+            "Center": np.full(len(values), center),
+            "UCL": np.asarray(ucl, dtype=float),
+            "LCL": np.asarray(lcl, dtype=float),
         })
-        table["Status"] = _run_rules_arrays(table["EWMA"].to_numpy(dtype=float), table["Center"].to_numpy(dtype=float), table["UCL"].to_numpy(dtype=float), table["LCL"].to_numpy(dtype=float), rules=rules)
+        status = _run_rules_arrays(table["EWMA"].to_numpy(), table["Center"].to_numpy(), table["UCL"].to_numpy(), table["LCL"].to_numpy(), rules=rules)
+        table = table.with_columns(pl.Series("Status", status))
         result.add_table("EWMA Data", attach_x_columns(table), include_in_report=False)
         add_control_plot("EWMA Chart", table, {"x": "Observation", "value": "EWMA", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
         result.summary = f"EWMA target {center:.4g}, lambda = {lam:.2f}, sigma = {sigma:.4g}."
         return result
     if chart in {"laney_p", "laney_u"}:
-        counts = frame[column].reset_index(drop=True).astype(float)
+        counts = frame[column].to_numpy()
         sizes = None
         if sample_size_column and sample_size_column in frame.columns:
-            sizes = pd.to_numeric(frame[sample_size_column].reset_index(drop=True), errors="coerce")
+            sizes = frame[sample_size_column].cast(pl.Float64, strict=False).to_numpy()
         if sizes is None:
             if sample_size is None:
                 raise ValueError("Laney charts require a sample size or sample-size column.")
-            sizes = pd.Series(float(sample_size), index=counts.index)
-        sizes = pd.to_numeric(sizes.reset_index(drop=True), errors="coerce")
-        if sizes.isna().any() or (sizes <= 0).any():
+            sizes = np.full(len(counts), float(sample_size))
+        sizes = np.asarray(sizes, dtype=float)
+        if np.isnan(sizes).any() or (sizes <= 0).any():
             raise ValueError("Sample-size values must be positive and non-missing.")
-        if not np.isfinite(counts.to_numpy(dtype=float)).all() or (counts < 0).any():
+        if not np.isfinite(counts).all() or (counts < 0).any():
             raise ValueError("Defect counts must be non-negative finite numbers.")
         if chart == "laney_p" and (counts > sizes).any():
             raise ValueError("Defect counts cannot exceed the sample size for a Laney P' chart.")
         rates = counts / sizes
-        center = float(counts.sum() / sizes.sum()) if sizes.sum() else float("nan")
+        center = float(np.sum(counts) / np.sum(sizes)) if np.sum(sizes) else float("nan")
         if chart == "laney_p":
-            base_sigma = np.sqrt(np.maximum(center * (1 - center), 0.0) / sizes.to_numpy(dtype=float))
+            base_sigma = np.sqrt(np.maximum(center * (1 - center), 0.0) / sizes)
             label = "Proportion"
         else:
-            base_sigma = np.sqrt(np.maximum(center, 0.0) / sizes.to_numpy(dtype=float))
+            base_sigma = np.sqrt(np.maximum(center, 0.0) / sizes)
             label = "Defects per Unit"
-        z_values = pd.Series((rates.to_numpy(dtype=float) - center) / base_sigma, dtype=float)
-        finite_z = z_values.replace([np.inf, -np.inf], np.nan).dropna()
-        moving_z = finite_z.diff().abs().dropna()
-        sigma_z = float(moving_z.mean() / _D2[2]) if len(moving_z) else 1.0
+        z_values = (rates - center) / base_sigma
+        finite_z = z_values[np.isfinite(z_values)]
+        moving_z = np.abs(np.diff(finite_z))
+        sigma_z = float(np.mean(moving_z) / _D2[2]) if len(moving_z) else 1.0
         sigma_z = sigma_z if np.isfinite(sigma_z) and sigma_z > 0 else 1.0
         ucl = center + 3 * base_sigma * sigma_z
         lcl = np.maximum(0.0, center - 3 * base_sigma * sigma_z)
-        table = pd.DataFrame({
+        table = pl.DataFrame({
             "Observation": np.arange(1, len(rates) + 1),
-            "N": sizes.to_numpy(dtype=float),
-            label: rates.to_numpy(),
-            "Center": center,
+            "N": sizes,
+            label: rates,
+            "Center": np.full(len(rates), center),
             "UCL": ucl,
             "LCL": lcl,
         })
-        table["Status"] = _run_rules_arrays(table[label].to_numpy(dtype=float), table["Center"].to_numpy(dtype=float), table["UCL"].to_numpy(dtype=float), table["LCL"].to_numpy(dtype=float), rules=rules)
+        status = _run_rules_arrays(table[label].to_numpy(), table["Center"].to_numpy(), table["UCL"].to_numpy(), table["LCL"].to_numpy(), rules=rules)
+        table = table.with_columns(pl.Series("Status", status))
         result.add_table("Control Chart Data", attach_x_columns(table), include_in_report=False)
         laney_label = "P'" if chart == "laney_p" else "U'"
         add_control_plot(f"Laney {laney_label} Chart", table, {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
         result.summary = f"Laney chart center {center:.4g}; sigma inflation {sigma_z:.3f}."
         return result
     if chart in {"xbar_r", "xbar_s"} and subgroup and subgroup in frame.columns:
-        def phase_statistics(subset: pd.DataFrame) -> pd.DataFrame:
-            groups = subset.groupby(subgroup, sort=False)[column]
-            means = groups.mean()
-            sizes = groups.count().astype(int)
+        def phase_statistics(subset: pl.DataFrame) -> tuple[pl.DataFrame, float]:
+            subset = _drop_frame_missing(subset, [subgroup])
+            groups = subset.group_by(subgroup, maintain_order=True).agg(
+                pl.col(column).mean().alias("__mean__"),
+                pl.col(column).count().alias("__count__"),
+                pl.col(column).max().alias("__max__"),
+                pl.col(column).min().alias("__min__"),
+                pl.col(column).std(ddof=1).alias("__std__"),
+            )
+            means = groups["__mean__"].to_numpy()
+            sizes = groups["__count__"].cast(pl.Int64).to_numpy()
             if (sizes < 2).any() or (sizes > 25).any():
                 raise ValueError("X-bar charts require subgroup sizes between 2 and 25.")
-            total = float(sizes.sum())
-            center = float((means * sizes).sum() / total) if total else float(means.mean())
+            total = float(np.sum(sizes))
+            center = float(np.sum(means * sizes) / total) if total else float(np.mean(means))
             if chart == "xbar_r":
-                spread = groups.max() - groups.min()
-                spread_center = float(spread.dropna().mean())
-                sigma = float((spread / sizes.map(_D2)).dropna().mean())
-                x_ucl = center + 3 * sigma / np.sqrt(sizes.to_numpy(dtype=float))
-                x_lcl = center - 3 * sigma / np.sqrt(sizes.to_numpy(dtype=float))
+                spread = (groups["__max__"] - groups["__min__"]).to_numpy()
+                spread_center = float(np.nanmean(spread)) if np.isfinite(spread).any() else float("nan")
+                d2 = np.array([_D2[int(size)] for size in sizes], dtype=float)
+                sigma = float(np.nanmean(spread / d2))
+                x_ucl = center + 3 * sigma / np.sqrt(sizes)
+                x_lcl = center - 3 * sigma / np.sqrt(sizes)
                 second = {
-                    "Range": spread.to_numpy(),
-                    "R Center": spread_center,
-                    "R UCL": (sizes.map(_D4) * spread_center).to_numpy(),
-                    "R LCL": (sizes.map(_D3) * spread_center).to_numpy(),
+                    "Range": spread,
+                    "R Center": np.full(len(means), spread_center),
+                    "R UCL": np.array([_D4[int(size)] for size in sizes], dtype=float) * spread_center,
+                    "R LCL": np.array([_D3[int(size)] for size in sizes], dtype=float) * spread_center,
                 }
             else:
-                spread = groups.std(ddof=1)
-                spread_center = float(spread.dropna().mean())
-                sigma = float((spread / sizes.map(_C4)).dropna().mean())
-                x_ucl = center + 3 * sigma / np.sqrt(sizes.to_numpy(dtype=float))
-                x_lcl = center - 3 * sigma / np.sqrt(sizes.to_numpy(dtype=float))
+                spread = groups["__std__"].to_numpy()
+                spread_center = float(np.nanmean(spread)) if np.isfinite(spread).any() else float("nan")
+                c4 = np.array([_C4[int(size)] for size in sizes], dtype=float)
+                sigma = float(np.nanmean(spread / c4))
+                x_ucl = center + 3 * sigma / np.sqrt(sizes)
+                x_lcl = center - 3 * sigma / np.sqrt(sizes)
                 second = {
-                    "Std Dev": spread.to_numpy(),
-                    "S Center": spread_center,
-                    "S UCL": (sizes.map(_B4) * spread_center).to_numpy(),
-                    "S LCL": (sizes.map(_B3) * spread_center).to_numpy(),
+                    "Std Dev": spread,
+                    "S Center": np.full(len(means), spread_center),
+                    "S UCL": np.array([_B4[int(size)] for size in sizes], dtype=float) * spread_center,
+                    "S LCL": np.array([_B3[int(size)] for size in sizes], dtype=float) * spread_center,
                 }
-            table = pd.DataFrame({
-                "Subgroup": means.index.astype(str),
-                "Mean": means.to_numpy(),
-                "N": sizes.to_numpy(),
-                "Center": center,
+            table = pl.DataFrame({
+                "Subgroup": [str(value) for value in groups[subgroup].to_list()],
+                "Mean": means,
+                "N": sizes,
+                "Center": np.full(len(means), center),
                 "UCL": x_ucl,
                 "LCL": x_lcl,
             })
             for key, value in second.items():
-                table[key] = value
-            table.attrs["sigma"] = sigma
-            return table
+                table = table.with_columns(pl.Series(key, value))
+            return table, sigma
 
         pieces = []
+        sigma_values = []
         if phase and phase in frame.columns:
-            for phase_value in pd.unique(frame[phase]):
-                subset = frame[frame[phase] == phase_value]
-                piece = phase_statistics(subset)
-                piece.insert(1, "Phase", str(phase_value))
+            for phase_value in frame[phase].unique(maintain_order=True).to_list():
+                subset = frame.filter(pl.col(phase) == phase_value)
+                piece, sigma_value = phase_statistics(subset)
+                piece = piece.with_columns(pl.lit(str(phase_value)).alias("Phase"))
+                piece = piece.select(["Subgroup", "Phase"] + [name for name in piece.columns if name not in {"Subgroup", "Phase"}])
                 pieces.append(piece)
+                sigma_values.append(sigma_value)
         else:
-            pieces.append(phase_statistics(frame))
-        table = pd.concat(pieces, ignore_index=True)
-        sigma_values = [piece.attrs.get("sigma", np.nan) for piece in pieces]
-        values = table["Mean"].to_numpy(dtype=float)
-        table["Status"] = _run_rules_arrays(
+            piece, sigma_value = phase_statistics(frame)
+            pieces.append(piece)
+            sigma_values.append(sigma_value)
+        table = pl.concat(pieces, how="diagonal_relaxed")
+        values = table["Mean"].to_numpy()
+        status = _run_rules_arrays(
             values,
-            table["Center"].to_numpy(dtype=float),
-            table["UCL"].to_numpy(dtype=float),
-            table["LCL"].to_numpy(dtype=float),
+            table["Center"].to_numpy(),
+            table["UCL"].to_numpy(),
+            table["LCL"].to_numpy(),
             rules=rules,
         )
-        center = float(table["Center"].iloc[0])
-        ucl = float(table["UCL"].iloc[0])
-        lcl = float(table["LCL"].iloc[0])
+        table = table.with_columns(pl.Series("Status", status))
+        center = float(table["Center"][0])
+        ucl = float(table["UCL"][0])
+        lcl = float(table["LCL"][0])
         sigma = float(np.nanmean(sigma_values)) if sigma_values else np.nan
-        sizes = table["N"].astype(int)
+        sizes = table["N"].cast(pl.Int64).to_numpy()
         plot_x_columns = []
         x_title = str(subgroup)
         result.add_table("Control Chart Data", table, include_in_report=False)
@@ -573,95 +628,101 @@ def spc_chart(
         ucl_col = "R UCL" if chart == "xbar_r" else "S UCL"
         lcl_col = "R LCL" if chart == "xbar_r" else "S LCL"
         add_control_plot(f"{second_col} Chart", table, {"x": "Subgroup", "value": second_col, "center": center_col, "ucl": ucl_col, "lcl": lcl_col}, spec_limits=False)
-        size_label = str(int(sizes.iloc[0])) if sizes.nunique() == 1 else f"{int(sizes.min())}-{int(sizes.max())}"
+        unique_sizes = set(int(size) for size in sizes)
+        size_label = str(int(sizes[0])) if len(unique_sizes) == 1 else f"{int(np.min(sizes))}-{int(np.max(sizes))}"
         result.summary = f"Subgroup size {size_label}; center {center:.4g}, sigma {sigma:.4g}, UCL {ucl:.4g}, LCL {lcl:.4g}."
         return result
 
-    values_series = frame[column].reset_index(drop=True)
+    values_series = frame[column]
     sizes = None
     if sample_size_column and sample_size_column in frame.columns:
-        sizes = pd.to_numeric(frame[sample_size_column].reset_index(drop=True), errors="coerce")
-        if sizes.isna().any() or (sizes <= 0).any():
+        sizes = frame[sample_size_column].cast(pl.Float64, strict=False)
+        size_values = sizes.to_numpy()
+        if np.isnan(size_values).any() or (size_values <= 0).any():
             raise ValueError("Sample-size values must be positive and non-missing.")
     if chart in {"p", "np"}:
         defectives = values_series
         if sizes is None:
             if sample_size is None:
                 raise ValueError("Attribute charts require a sample size or sample-size column.")
-            sizes = pd.Series(float(sample_size), index=defectives.index)
-        defect_values = defectives.to_numpy(dtype=float)
-        size_values = sizes.to_numpy(dtype=float)
+            sizes = pl.Series("__size__", np.full(len(defectives), float(sample_size)))
+        defect_values = defectives.to_numpy()
+        size_values = sizes.to_numpy()
         if not np.isfinite(defect_values).all() or not np.isfinite(size_values).all():
             raise ValueError("Defect counts and sample sizes must be finite numbers.")
         if (defect_values < 0).any() or (defect_values > size_values).any():
             raise ValueError("Defect counts must be non-negative and cannot exceed the sample size.")
         if not np.allclose(defect_values, np.round(defect_values)):
             raise ValueError("Defect counts must be whole numbers.")
-        pbar = float(defectives.sum() / sizes.sum())
-        fractions = defectives / sizes
+        pbar = float(np.sum(defect_values) / np.sum(size_values))
+        fractions = defect_values / size_values
         if chart == "p":
             center = pbar
             centers = np.full(len(fractions), pbar)
-            sigmas = np.sqrt(pbar * (1 - pbar) / sizes.to_numpy(dtype=float))
+            sigmas = np.sqrt(pbar * (1 - pbar) / size_values)
         else:
-            centers = pbar * sizes.to_numpy(dtype=float)
-            sigmas = np.sqrt(sizes.to_numpy(dtype=float) * pbar * (1 - pbar))
+            centers = pbar * size_values
+            sigmas = np.sqrt(size_values * pbar * (1 - pbar))
         ucls, lcls = centers + 3 * sigmas, np.maximum(0.0, centers - 3 * sigmas)
         label = "Proportion" if chart == "p" else "Defectives"
-        values = fractions.to_numpy() if chart == "p" else defectives.to_numpy()
-        table = pd.DataFrame({
+        values = fractions if chart == "p" else defect_values
+        table = pl.DataFrame({
             "Observation": np.arange(1, len(fractions) + 1),
-            "N": sizes.to_numpy(dtype=float),
+            "N": size_values,
             label: values,
             "Center": centers,
             "UCL": ucls,
             "LCL": lcls,
         })
-        table["Status"] = _run_rules_arrays(values.astype(float), centers, ucls, lcls, rules=rules)
+        status = _run_rules_arrays(values.astype(float), centers, ucls, lcls, rules=rules)
+        table = table.with_columns(pl.Series("Status", status))
         result.add_table("Control Chart Data", attach_x_columns(table), include_in_report=False)
         add_control_plot(f"{chart.upper()} Chart", table, {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
         result.summary = f"{chart.upper()} chart with p-bar {pbar:.4g} over {len(fractions)} samples."
         return result
     if chart in {"c", "u"}:
         counts = values_series
-        count_values = pd.to_numeric(counts, errors="coerce").to_numpy(dtype=float)
+        count_values = counts.to_numpy()
         if not np.isfinite(count_values).all() or (count_values < 0).any():
             raise ValueError("Defect counts must be non-negative finite numbers.")
         if not np.allclose(count_values, np.round(count_values)):
             raise ValueError("Defect counts must be whole numbers.")
-        counts = pd.Series(count_values, index=counts.index)
         if chart == "c":
-            center = float(counts.mean())
-            centers = np.full(len(counts), center)
+            center = float(np.mean(count_values))
+            centers = np.full(len(count_values), center)
             ucls, lcls = centers + 3 * np.sqrt(center), np.maximum(0.0, centers - 3 * np.sqrt(center))
             label = "Defects"
+            display_counts = count_values
+            size_column = sizes.to_numpy() if sizes is not None else np.full(len(count_values), np.nan)
         else:
             if sizes is None:
                 if sample_size is None:
                     raise ValueError("u charts require a sample size or sample-size column.")
-                sizes = pd.Series(float(sample_size), index=counts.index)
-            sizes = pd.to_numeric(sizes.reset_index(drop=True), errors="coerce")
-            if sizes.isna().any() or (sizes <= 0).any():
+                sizes = pl.Series("__size__", np.full(len(count_values), float(sample_size)))
+            size_values = sizes.to_numpy()
+            if np.isnan(size_values).any() or (size_values <= 0).any():
                 raise ValueError("Sample-size values must be positive and non-missing.")
-            rates = counts.reset_index(drop=True) / sizes
-            center = float(counts.sum() / sizes.sum())
+            rates = count_values / size_values
+            center = float(np.sum(count_values) / np.sum(size_values))
             centers = np.full(len(rates), center)
-            sigmas = np.sqrt(center / sizes.to_numpy(dtype=float))
+            sigmas = np.sqrt(center / size_values)
             ucls, lcls = centers + 3 * sigmas, np.maximum(0.0, centers - 3 * sigmas)
             label = "Defects per Unit"
-            counts = rates
-        table = pd.DataFrame({
-            "Observation": np.arange(1, len(counts) + 1),
-            "N": sizes.to_numpy(dtype=float) if sizes is not None else np.nan,
-            label: counts.to_numpy(),
+            display_counts = rates
+            size_column = size_values
+        table = pl.DataFrame({
+            "Observation": np.arange(1, len(display_counts) + 1),
+            "N": size_column,
+            label: display_counts,
             "Center": centers,
             "UCL": ucls,
             "LCL": lcls,
         })
-        table["Status"] = _run_rules_arrays(table[label].to_numpy(dtype=float), centers, ucls, lcls, rules=rules)
+        status = _run_rules_arrays(table[label].to_numpy(), centers, ucls, lcls, rules=rules)
+        table = table.with_columns(pl.Series("Status", status))
         result.add_table("Control Chart Data", attach_x_columns(table), include_in_report=False)
         add_control_plot(f"{chart.upper()} Chart", table, {"x": "Observation", "value": label, "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
-        result.summary = f"{chart.upper()} chart center {center:.4g} over {len(counts)} samples."
+        result.summary = f"{chart.upper()} chart center {center:.4g} over {len(display_counts)} samples."
         return result
 
     if chart != "imr":
@@ -669,18 +730,25 @@ def spc_chart(
 
     # Individuals / moving range (optionally with per-phase limits)
     values_series = frame[column]
-    moving_range = raw_series.diff().abs().reindex(values_series.index)
+    values = values_series.to_numpy()
+    moving_range = raw_series.diff().abs().filter(raw_series.is_not_null()).to_numpy()
     if phase and phase in frame.columns:
-        phase_series = frame[phase].astype("string").fillna("Missing").astype(str)
-        moving_range = moving_range.where(phase_series.shift() == phase_series)
+        phase_series = _missing_label(frame[phase])
+        phase_values = phase_series.to_numpy()
+        same_phase = np.zeros(len(phase_values), dtype=bool)
+        if len(phase_values) > 1:
+            same_phase[1:] = phase_values[1:] == phase_values[:-1]
+        moving_range = np.where(same_phase, moving_range, np.nan)
         centers, ucls, lcls, mr_centers, mr_ucls, mr_lcls = [], [], [], [], [], []
-        for phase_value in pd.unique(phase_series):
-            mask = (phase_series == phase_value).to_numpy()
-            subset = values_series[mask]
-            subset_mr = moving_range[mask].dropna()
-            phase_center = float(subset.mean())
-            phase_mrbar = float(subset_mr.mean()) if len(subset_mr) else 0.0
-            phase_sigma = phase_mrbar / _D2[2] if phase_mrbar else float(subset.std(ddof=1) or 0.0)
+        for phase_value in phase_series.unique(maintain_order=True).to_list():
+            mask = phase_values == phase_value
+            subset = values[mask]
+            subset_mr = moving_range[mask]
+            subset_mr = subset_mr[~np.isnan(subset_mr)]
+            phase_center = float(np.mean(subset))
+            phase_mrbar = float(np.mean(subset_mr)) if len(subset_mr) else 0.0
+            phase_std = float(np.std(subset, ddof=1)) if len(subset) > 1 else float("nan")
+            phase_sigma = phase_mrbar / _D2[2] if phase_mrbar else phase_std
             count = int(mask.sum())
             centers.extend([phase_center] * count)
             ucls.extend([phase_center + 3 * phase_sigma] * count)
@@ -691,32 +759,35 @@ def spc_chart(
         center_array = np.array(centers)
         ucl_array = np.array(ucls)
         lcl_array = np.array(lcls)
-        table = pd.DataFrame({
+        table = pl.DataFrame({
             "Observation": np.arange(1, len(values_series) + 1),
-            "Phase": phase_series.astype(str).to_numpy(),
-            "Value": values_series.to_numpy(),
-            "Moving Range": moving_range.to_numpy(),
+            "Phase": phase_values.astype(str),
+            "Value": values,
+            "Moving Range": moving_range,
             "Center": center_array, "UCL": ucl_array, "LCL": lcl_array,
             "MR Center": np.array(mr_centers), "MR UCL": np.array(mr_ucls), "MR LCL": np.array(mr_lcls),
         })
-        table["Status"] = _run_rules_arrays(table["Value"].to_numpy(dtype=float), center_array, ucl_array, lcl_array, rules=rules)
+        status = _run_rules_arrays(table["Value"].to_numpy(), center_array, ucl_array, lcl_array, rules=rules)
+        table = table.with_columns(pl.Series("Status", status))
         center = float(center_array[0])
         ucl = float(ucl_array[0])
         lcl = float(lcl_array[0])
         sigma = (ucl - center) / 3
     else:
-        mrbar = float(moving_range.dropna().mean())
-        center = float(values_series.mean())
-        sigma = mrbar / _D2[2] if mrbar else float(values_series.std(ddof=1))
+        finite_mr = moving_range[~np.isnan(moving_range)]
+        mrbar = float(np.mean(finite_mr)) if len(finite_mr) else float("nan")
+        center = float(np.mean(values))
+        sigma = mrbar / _D2[2] if mrbar else float(np.std(values, ddof=1))
         ucl, lcl = center + 3 * sigma, center - 3 * sigma
-        table = pd.DataFrame({
+        table = pl.DataFrame({
             "Observation": np.arange(1, len(values_series) + 1),
-            "Value": values_series.to_numpy(),
-            "Moving Range": moving_range.to_numpy(),
-            "Center": center, "UCL": ucl, "LCL": lcl,
-            "MR Center": mrbar, "MR UCL": _D4[2] * mrbar, "MR LCL": 0.0,
+            "Value": values,
+            "Moving Range": moving_range,
+            "Center": np.full(len(values), center), "UCL": np.full(len(values), ucl), "LCL": np.full(len(values), lcl),
+            "MR Center": np.full(len(values), mrbar), "MR UCL": np.full(len(values), _D4[2] * mrbar), "MR LCL": np.zeros(len(values)),
         })
-        table["Status"] = _run_rules(table["Value"].to_numpy(dtype=float), center, ucl, lcl, rules=rules)
+        status = _run_rules(table["Value"].to_numpy(), center, ucl, lcl, rules=rules)
+        table = table.with_columns(pl.Series("Status", status))
     result.add_table("Control Chart Data", attach_x_columns(table), include_in_report=False)
     add_control_plot("Individuals Chart", table, {"x": "Observation", "value": "Value", "center": "Center", "ucl": "UCL", "lcl": "LCL", "status": "Status"})
     add_control_plot("Moving Range Chart", table, {"x": "Observation", "value": "Moving Range", "center": "MR Center", "ucl": "MR UCL", "lcl": "MR LCL"}, spec_limits=False)
@@ -725,7 +796,7 @@ def spc_chart(
 
 
 def capability(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     lsl: float | None = None,
     usl: float | None = None,
@@ -746,8 +817,8 @@ def capability(
             raise KeyError(subgroup)
     if subgroup and subgroup not in df.columns:
         raise KeyError(subgroup)
-    raw_values = pd.to_numeric(df[column], errors="coerce")
-    values = raw_values.dropna()
+    raw_values = _nullify_float(df[column].cast(pl.Float64, strict=False))
+    values = raw_values.drop_nulls()
     if len(values) < 2:
         raise ValueError("At least two observations are required.")
     if lsl is None and usl is None:
@@ -765,14 +836,15 @@ def capability(
     distribution_name = capability_aliases.get(distribution_name, distribution_name)
     if distribution_name not in {"normal", "boxcox", "box-cox", "weibull_min", "lognorm", "gamma", "expon", "loglogistic", "logistic"}:
         raise ValueError(f"Unsupported capability distribution: {nonnormal}")
+    values_array = values.to_numpy()
     transformed_lambda = None
-    work_values = values.astype(float)
+    work_values = values_array.astype(float)
     work_lsl, work_usl, work_target = lsl, usl, target
     if nonnormal and str(nonnormal).lower() in {"boxcox", "box-cox"}:
         if (work_values <= 0).any():
             raise ValueError("Box-Cox capability requires positive response values.")
-        transformed, transformed_lambda = _scipy_stats.boxcox(work_values.to_numpy(dtype=float))
-        work_values = pd.Series(transformed, index=values.index)
+        transformed, transformed_lambda = _scipy_stats.boxcox(work_values)
+        work_values = transformed
 
         def transform_limit(value: float | None) -> float | None:
             if value is None:
@@ -786,15 +858,19 @@ def capability(
         work_lsl = transform_limit(work_lsl)
         work_usl = transform_limit(work_usl)
         work_target = transform_limit(work_target)
-    mean = float(work_values.mean())
-    std_overall = float(work_values.std(ddof=1))
+    mean = float(np.mean(work_values))
+    std_overall = float(np.std(work_values, ddof=1))
     std_within = std_overall
-    analysis_frame = pd.DataFrame({column: work_values})
     if subgroup:
-        subgroup_values = df[subgroup].reindex(work_values.index)
-        if subgroup_values.isna().any():
+        aligned = df.select([column, subgroup]).with_columns(pl.col(column).cast(pl.Float64, strict=False))
+        aligned = aligned.with_columns(_nullify_float(aligned[column]).alias(column))
+        aligned = aligned.filter(pl.col(column).is_not_null())
+        aligned = aligned.with_columns(_nullify_float(aligned[subgroup]).alias(subgroup))
+        if aligned[subgroup].null_count():
             raise ValueError("Subgroup values must be non-missing for capability analysis.")
-        analysis_frame[subgroup] = subgroup_values
+        analysis_frame = pl.DataFrame({column: work_values, subgroup: aligned[subgroup].to_list()})
+    else:
+        analysis_frame = pl.DataFrame({column: work_values})
     if historical_sigma is not None:
         if transformed_lambda is not None:
             raise ValueError("Historical sigma is not supported with Box-Cox capability.")
@@ -803,27 +879,36 @@ def capability(
             raise ValueError("Historical sigma must be a positive finite value.")
         std_within = historical_sigma
     elif method in {"rbar", "range", "sbar", "pooled"}:
-        groups = analysis_frame.groupby(subgroup, sort=False)[column]
-        sizes = groups.count()
+        groups = analysis_frame.group_by(subgroup, maintain_order=True).agg(
+            pl.col(column).count().alias("__count__"),
+            pl.col(column).var(ddof=1).alias("__var__"),
+            pl.col(column).std(ddof=1).alias("__std__"),
+            pl.col(column).max().alias("__max__"),
+            pl.col(column).min().alias("__min__"),
+        )
+        sizes = groups["__count__"].cast(pl.Int64).to_numpy()
         if (sizes < 2).any() or (sizes > 25).any():
             raise ValueError("Capability subgroups require sizes between 2 and 25.")
         if method == "pooled":
-            variances = groups.var(ddof=1)
-            weights = (sizes - 1).clip(lower=0)
-            pooled_var = float((variances * weights).sum() / weights.sum()) if weights.sum() else std_overall**2
+            variances = groups["__var__"].to_numpy()
+            weights = np.clip(sizes - 1, 0, None)
+            total_weight = float(np.sum(weights))
+            pooled_var = float(np.nansum(variances * weights) / total_weight) if total_weight else std_overall**2
             std_within = math.sqrt(max(pooled_var, 0.0))
         elif method == "sbar":
-            spread = groups.std(ddof=1)
-            std_within = float((spread / sizes.map(_C4)).dropna().mean()) if len(spread) else std_overall
+            spread = groups["__std__"].to_numpy()
+            c4 = np.array([_C4[int(size)] for size in sizes], dtype=float)
+            std_within = float(np.nanmean(spread / c4)) if len(spread) else std_overall
         else:
-            spread = groups.max() - groups.min()
-            std_within = float((spread / sizes.map(_D2)).dropna().mean()) if len(spread) else std_overall
+            spread = (groups["__max__"] - groups["__min__"]).to_numpy()
+            d2 = np.array([_D2[int(size)] for size in sizes], dtype=float)
+            std_within = float(np.nanmean(spread / d2)) if len(spread) else std_overall
     elif method in {"median_mr", "median_moving_range"}:
-        moving = work_values.diff().abs().dropna()
-        std_within = float(moving.median() / 0.954) if len(moving) else std_overall
+        moving = np.abs(np.diff(work_values))
+        std_within = float(np.median(moving) / 0.954) if len(moving) else std_overall
     elif method != "overall":
-        moving = work_values.diff().abs().dropna()
-        std_within = float(moving.mean() / _D2[2]) if len(moving) else std_overall
+        moving = np.abs(np.diff(work_values))
+        std_within = float(np.mean(moving) / _D2[2]) if len(moving) else std_overall
 
     def ratio(numerator, denominator):
         return numerator / denominator if denominator else np.nan
@@ -845,12 +930,12 @@ def capability(
     if distribution_name not in {"normal", "boxcox", "box-cox"}:
         from statstudio.stats.distributions import DISTRIBUTIONS, POSITIVE, SCIPY_ALIASES, SCIPY_NAMES
 
-        if distribution_name in POSITIVE and (values <= 0).any():
+        if distribution_name in POSITIVE and (values_array <= 0).any():
             raise ValueError(f"{DISTRIBUTIONS[distribution_name]} requires positive values.")
         scipy_name = SCIPY_NAMES.get(distribution_name, SCIPY_ALIASES.get(distribution_name, distribution_name))
         capability_scipy_name = scipy_name
         fitted_distribution = getattr(_scipy_stats, scipy_name)
-        fitted_parameters = fitted_distribution.fit(values.to_numpy(dtype=float))
+        fitted_parameters = fitted_distribution.fit(values_array)
         ppm_below = float(fitted_distribution.cdf(work_lsl, *fitted_parameters) * 1e6) if work_lsl is not None else np.nan
         ppm_above = float((1 - fitted_distribution.cdf(work_usl, *fitted_parameters)) * 1e6) if work_usl is not None else np.nan
     else:
@@ -866,11 +951,12 @@ def capability(
     if historical_sigma is not None:
         df_value = max(1, len(values) - 1)
     elif method in {"rbar", "range", "sbar", "pooled"} and subgroup and subgroup in df.columns:
-        sizes = analysis_frame.groupby(subgroup, sort=False)[column].count()
+        count_groups = analysis_frame.group_by(subgroup, maintain_order=True).agg(pl.col(column).count().alias("__count__"))
+        count_sizes = count_groups["__count__"].cast(pl.Int64).to_numpy()
         if method == "pooled":
-            df_value = max(1, int((sizes - 1).clip(lower=0).sum()))
+            df_value = max(1, int(np.sum(np.clip(count_sizes - 1, 0, None))))
         else:
-            df_value = max(1, len(sizes))
+            df_value = max(1, len(count_sizes))
     elif method != "overall":
         df_value = max(1, len(work_values) - 2)
     else:
@@ -887,7 +973,7 @@ def capability(
         se_ppk = math.sqrt(1 / (9 * len(values)) + ppk**2 / (2 * max(1, len(values) - 1)))
         z_value = _scipy_stats.norm.ppf(1 - alpha / 2)
         ppk_low, ppk_high = ppk - z_value * se_ppk, ppk + z_value * se_ppk
-    table = pd.DataFrame([{
+    table = pl.DataFrame([{
         "N": len(values), "Mean": mean, "Std Dev (Within)": std_within, "Std Dev (Overall)": std_overall,
         "LSL": lsl, "Target": target, "USL": usl, "Cp": cp, "Cpl": cpl, "Cpu": cpu, "Cpk": cpk,
         "Cp Lower": cp_low, "Cp Upper": cp_high, "Cpk Lower": cpk_low, "Cpk Upper": cpk_high,
@@ -950,8 +1036,34 @@ def capability(
     return result
 
 
+def _factorize_within(frame: pl.DataFrame, group: str, value: str) -> pl.Series:
+    indexed = frame.with_row_index("__factor_row__")
+    first = (
+        indexed.group_by([group, value], maintain_order=True)
+        .agg(pl.col("__factor_row__").min().alias("__first__"))
+        .with_columns(pl.col("__first__").rank("ordinal").over(group).cast(pl.Int64).alias("__code__"))
+    )
+    mapping = first.select([group, value, "__code__"])
+    joined = indexed.join(mapping, on=[group, value], how="left").sort("__factor_row__")
+    return joined["__code__"]
+
+
+def _anova_lookup(frame: pl.DataFrame) -> dict[str, dict[str, Any]]:
+    return {str(row["Source"]): row for row in frame.to_dicts()}
+
+
+def _anova_value(lookup: dict[str, dict[str, Any]], source: str, column: str) -> float:
+    row = lookup.get(source)
+    if row is None:
+        return float("nan")
+    value = row.get(column)
+    if value is None:
+        return float("nan")
+    return float(value)
+
+
 def gage_rr(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     measurement: str,
     part: str,
     operator: str,
@@ -964,39 +1076,39 @@ def gage_rr(
         if column not in df.columns:
             raise KeyError(column)
     columns = list(dict.fromkeys([measurement, part, operator] + ([batch] if batch and batch in df.columns else [])))
-    frame = df[columns].copy()
-    frame[measurement] = pd.to_numeric(frame[measurement], errors="coerce")
-    frame = frame.dropna()
-    if frame[part].nunique() < 2 or frame[operator].nunique() < 2:
+    frame = df.select(columns)
+    frame = frame.with_columns(pl.col(measurement).cast(pl.Float64, strict=False))
+    frame = _drop_frame_missing(frame)
+    if frame[part].n_unique() < 2 or frame[operator].n_unique() < 2:
         raise ValueError("Gage R&R requires at least two parts and two operators.")
     if design == "nested":
         return _gage_nested(frame, measurement, part, operator, tolerance=tolerance)
-    if design == "expanded" and batch and batch in frame.columns and frame[batch].nunique() > 1:
+    if design == "expanded" and batch and batch in frame.columns and frame[batch].n_unique() > 1:
         return _gage_expanded(frame, measurement, part, operator, batch, tolerance=tolerance)
-    cell_counts = frame.groupby([part, operator], dropna=False).size()
-    if cell_counts.nunique() != 1:
+    cell_counts = frame.group_by([part, operator]).len(name="__count__")
+    if cell_counts["__count__"].n_unique() != 1:
         raise ValueError(
             "Crossed Gage R&R requires the same number of replicates for every part/operator combination."
         )
-    if interaction and int(cell_counts.iloc[0]) < 2:
+    if interaction and int(cell_counts["__count__"][0]) < 2:
         raise ValueError("Crossed Gage R&R with interaction requires at least two replicates per cell.")
     formula = f'Q("{measurement}") ~ C(Q("{part}")) * C(Q("{operator}"))' if interaction else f'Q("{measurement}") ~ C(Q("{part}")) + C(Q("{operator}"))'
     try:
-        model = _smf.ols(formula, data=frame).fit()
+        model = _smf.ols(formula, data=frame.to_pandas()).fit()
         anova = _scipy_stats_anova(model)
     except Exception as exc:
         raise ValueError(f"Gage R&R model failed: {exc}") from exc
     mse = float(model.mse_resid)
     components = {}
     try:
-        ms = anova.set_index("Source")["mean_sq"]
-        n_operators = frame[operator].nunique()
-        n_parts = frame[part].nunique()
+        lookup = _anova_lookup(anova)
+        n_operators = frame[operator].n_unique()
+        n_parts = frame[part].n_unique()
         n_reps = len(frame) / (n_parts * n_operators)
-        ms_part = float(ms.get(f'C(Q("{part}"))', np.nan))
-        ms_oper = float(ms.get(f'C(Q("{operator}"))', np.nan))
+        ms_part = _anova_value(lookup, f'C(Q("{part}"))', "mean_sq")
+        ms_oper = _anova_value(lookup, f'C(Q("{operator}"))', "mean_sq")
         interaction_name = f'C(Q("{part}")):C(Q("{operator}"))'
-        ms_inter = float(ms.get(interaction_name, np.nan))
+        ms_inter = _anova_value(lookup, interaction_name, "mean_sq")
         components["Repeatability"] = mse
         if interaction and not np.isnan(ms_inter):
             components["Interaction"] = max(0.0, (ms_inter - mse) / n_reps)
@@ -1005,15 +1117,16 @@ def gage_rr(
         components["Operator"] = max(0.0, (ms_oper - (ms_inter if interaction else mse)) / (n_parts * n_reps))
         components["Part"] = max(0.0, (ms_part - (ms_inter if interaction else mse)) / (n_operators * n_reps))
     except Exception:
-        components = {"Repeatability": mse, "Interaction": 0.0, "Operator": 0.0, "Part": max(0.0, float(frame.groupby(part)[measurement].mean().var()))}
+        part_means = frame.group_by(part, maintain_order=True).agg(pl.col(measurement).mean())
+        components = {"Repeatability": mse, "Interaction": 0.0, "Operator": 0.0, "Part": max(0.0, float(part_means[measurement].var()))}
     grr = components.get("Repeatability", 0.0) + components.get("Interaction", 0.0) + components.get("Operator", 0.0)
     total = grr + components.get("Part", 0.0)
     rows = []
     for name, variance in [("Repeatability", components.get("Repeatability", 0.0)), ("Operator", components.get("Operator", 0.0)), ("Interaction", components.get("Interaction", 0.0)), ("Part", components.get("Part", 0.0)), ("Total", total)]:
         rows.append({"Component": name, "Variance": variance, "Contribution %": (variance / total * 100) if total else np.nan, "Std Dev": math.sqrt(max(variance, 0.0)), "Study Var (6SD)": 6 * math.sqrt(max(variance, 0.0)), "%Study Var": (6 * math.sqrt(max(variance, 0.0)) / (6 * math.sqrt(total)) * 100) if total else np.nan})
-    components_table = pd.DataFrame(rows)
+    components_table = pl.DataFrame(rows)
     ndc = int(1.41 * math.sqrt(components.get("Part", 0.0)) / math.sqrt(grr)) if grr > 0 else np.nan
-    summary = pd.DataFrame([{
+    summary = pl.DataFrame([{
         "Gage R&R %Contribution": grr / total * 100 if total else np.nan,
         "Gage R&R %Study Var": (6 * math.sqrt(grr)) / (6 * math.sqrt(total)) * 100 if total else np.nan,
         "%Tolerance": (6 * math.sqrt(grr) / tolerance * 100) if tolerance and tolerance > 0 else np.nan,
@@ -1024,7 +1137,7 @@ def gage_rr(
     result.add_table("Variance Components", components_table)
     result.add_table("Gage R&R Summary", summary)
     result.add_plot("box", {"column": measurement, "group": part}, title=f"{measurement} by Part", data=frame)
-    result.summary = f"%GRR (study var) = {summary['Gage R&R %Study Var'].iloc[0]:.2f}%, ndc = {ndc}."
+    result.summary = f"%GRR (study var) = {float(summary['Gage R&R %Study Var'][0]):.2f}%, ndc = {ndc}."
     return result
 
 
@@ -1032,51 +1145,49 @@ def _scipy_stats_anova(model):
     from statsmodels.stats.anova import anova_lm
 
     frame = anova_lm(model, typ=2).reset_index()
-    frame = frame.rename(columns={frame.columns[0]: "Source"})
-    if "mean_sq" not in frame.columns and "sum_sq" in frame.columns and "df" in frame.columns:
-        frame["mean_sq"] = frame["sum_sq"] / frame["df"]
-    return frame
+    result = pl.from_pandas(frame)
+    result = result.rename({result.columns[0]: "Source"})
+    if "mean_sq" not in result.columns and "sum_sq" in result.columns and "df" in result.columns:
+        result = result.with_columns((pl.col("sum_sq") / pl.col("df")).alias("mean_sq"))
+    return result
 
 
-
-def _gage_nested(frame: pd.DataFrame, measurement: str, part: str, operator: str, tolerance: float | None = None) -> AnalysisResult:
-    if (frame.groupby(part, observed=True)[operator].nunique() > 1).any():
+def _gage_nested(frame: pl.DataFrame, measurement: str, part: str, operator: str, tolerance: float | None = None) -> AnalysisResult:
+    parts_per_operator_check = frame.group_by(part).agg(pl.col(operator).n_unique().alias("__n__"))
+    if bool((parts_per_operator_check["__n__"] > 1).any()):
         raise ValueError("Nested Gage R&R requires each part to be measured by exactly one operator.")
-    counts = frame.groupby([operator, part], observed=True)[measurement].size()
-    if counts.empty or int(counts.min()) < 2:
+    counts = frame.group_by([operator, part], maintain_order=True).len(name="__count__")
+    if counts.height == 0 or int(counts["__count__"].min()) < 2:
         raise ValueError("Nested Gage R&R requires at least two replicates per part.")
-    if counts.nunique() != 1:
+    if counts["__count__"].n_unique() != 1:
         raise ValueError("Nested Gage R&R requires equal replicates for every part.")
-    parts_per_operator = frame.groupby(operator, observed=True)[part].nunique()
-    if parts_per_operator.nunique() != 1 or int(parts_per_operator.min()) < 2:
+    parts_per_operator = frame.group_by(operator, maintain_order=True).agg(pl.col(part).n_unique().alias("__n__"))
+    if parts_per_operator["__n__"].n_unique() != 1 or int(parts_per_operator["__n__"].min()) < 2:
         raise ValueError("Nested Gage R&R requires the same number of parts for every operator.")
-    replicates = int(counts.iloc[0])
-    parts = int(parts_per_operator.iloc[0])
+    replicates = int(counts["__count__"][0])
+    parts = int(parts_per_operator["__n__"][0])
 
-    working = frame.copy()
-    working["_gage_part_index"] = working.groupby(operator, observed=True)[part].transform(
-        lambda values: pd.factorize(values)[0] + 1
-    )
+    working = frame.with_columns(_factorize_within(frame, operator, part).alias("_gage_part_index"))
     model = _smf.ols(
         f'Q("{measurement}") ~ C(Q("{operator}")) * C(Q("_gage_part_index"))',
-        data=working,
+        data=working.to_pandas(),
     ).fit()
-    anova = _scipy_stats_anova(model).set_index("Source")
+    lookup = _anova_lookup(_scipy_stats_anova(model))
     operator_name = f'C(Q("{operator}"))'
     part_name = 'C(Q("_gage_part_index"))'
     interaction_name = f'C(Q("{operator}")):C(Q("_gage_part_index"))'
 
     def mean_square(source: str) -> float:
-        if source not in anova.index:
+        if source not in lookup:
             return float("nan")
-        return float(anova.loc[source, "sum_sq"]) / float(anova.loc[source, "df"])
+        return _anova_value(lookup, source, "sum_sq") / _anova_value(lookup, source, "df")
 
     ms_operator = mean_square(operator_name)
-    ss_part = float(anova.loc[part_name, "sum_sq"]) + float(anova.loc[interaction_name, "sum_sq"])
-    df_part = float(anova.loc[part_name, "df"]) + float(anova.loc[interaction_name, "df"])
+    ss_part = _anova_value(lookup, part_name, "sum_sq") + _anova_value(lookup, interaction_name, "sum_sq")
+    df_part = _anova_value(lookup, part_name, "df") + _anova_value(lookup, interaction_name, "df")
     ms_part = ss_part / df_part
-    ss_residual = float(anova.loc["Residual", "sum_sq"])
-    df_residual = float(anova.loc["Residual", "df"])
+    ss_residual = _anova_value(lookup, "Residual", "sum_sq")
+    df_residual = _anova_value(lookup, "Residual", "df")
     mse = ss_residual / df_residual
 
     repeatability = mse
@@ -1088,11 +1199,11 @@ def _gage_nested(frame: pd.DataFrame, measurement: str, part: str, operator: str
     anova_rows = [
         {
             "Source": operator,
-            "sum_sq": float(anova.loc[operator_name, "sum_sq"]),
-            "df": float(anova.loc[operator_name, "df"]),
+            "sum_sq": _anova_value(lookup, operator_name, "sum_sq"),
+            "df": _anova_value(lookup, operator_name, "df"),
             "mean_sq": ms_operator,
             "F": ms_operator / ms_part if ms_part else np.nan,
-            "p-value": float(_scipy_stats.f.sf(ms_operator / ms_part, float(anova.loc[operator_name, "df"]), df_part)) if ms_part else np.nan,
+            "p-value": float(_scipy_stats.f.sf(ms_operator / ms_part, _anova_value(lookup, operator_name, "df"), df_part)) if ms_part else np.nan,
         },
         {
             "Source": f"Part ({operator})",
@@ -1123,46 +1234,44 @@ def _gage_nested(frame: pd.DataFrame, measurement: str, part: str, operator: str
             "%Study Var": (math.sqrt(max(variance, 0.0)) / math.sqrt(total) * 100) if total else np.nan,
         })
     ndc = int(1.41 * math.sqrt(part_operator) / math.sqrt(grr)) if grr > 0 else np.nan
-    summary = pd.DataFrame([{
+    summary = pl.DataFrame([{
         "Gage R&R %Contribution": grr / total * 100 if total else np.nan,
         "Gage R&R %Study Var": math.sqrt(grr / total) * 100 if total else np.nan,
         "%Tolerance": (6 * math.sqrt(grr) / tolerance * 100) if tolerance and tolerance > 0 else np.nan,
         "ndc": ndc,
     }])
     result = AnalysisResult(title=f"Gage R&R (Nested): {measurement}", analysis_type="gage_rr", params={"measurement": measurement, "part": part, "operator": operator, "design": "nested", "tolerance": tolerance})
-    result.add_table("ANOVA", pd.DataFrame(anova_rows))
-    result.add_table("Variance Components", pd.DataFrame(rows))
+    result.add_table("ANOVA", pl.DataFrame(anova_rows))
+    result.add_table("Variance Components", pl.DataFrame(rows))
     result.add_table("Gage R&R Summary", summary)
     result.add_plot("box", {"column": measurement, "group": part}, title=f"{measurement} by Part", data=frame)
-    result.summary = f"Nested %GRR (study var) = {summary['Gage R&R %Study Var'].iloc[0]:.2f}%, ndc = {ndc}."
+    result.summary = f"Nested %GRR (study var) = {float(summary['Gage R&R %Study Var'][0]):.2f}%, ndc = {ndc}."
     return result
 
 
-def _gage_expanded(frame: pd.DataFrame, measurement: str, part: str, operator: str, batch: str, tolerance: float | None = None) -> AnalysisResult:
-    if (frame.groupby(part, observed=True)[batch].nunique() > 1).any():
+def _gage_expanded(frame: pl.DataFrame, measurement: str, part: str, operator: str, batch: str, tolerance: float | None = None) -> AnalysisResult:
+    part_batch_check = frame.group_by(part).agg(pl.col(batch).n_unique().alias("__n__"))
+    if bool((part_batch_check["__n__"] > 1).any()):
         raise ValueError("Expanded Gage R&R requires each part to belong to exactly one batch.")
-    parts_per_batch = frame.groupby(batch, observed=True)[part].nunique()
-    if parts_per_batch.nunique() != 1 or int(parts_per_batch.min()) < 2:
+    parts_per_batch = frame.group_by(batch, maintain_order=True).agg(pl.col(part).n_unique().alias("__n__"))
+    if parts_per_batch["__n__"].n_unique() != 1 or int(parts_per_batch["__n__"].min()) < 2:
         raise ValueError("Expanded Gage R&R requires the same number of parts in every batch.")
-    counts = frame.groupby([part, operator], observed=True)[measurement].size()
-    if counts.empty or int(counts.min()) < 2:
+    counts = frame.group_by([part, operator], maintain_order=True).len(name="__count__")
+    if counts.height == 0 or int(counts["__count__"].min()) < 2:
         raise ValueError("Expanded Gage R&R requires at least two replicates per part and operator.")
-    if counts.nunique() != 1:
+    if counts["__count__"].n_unique() != 1:
         raise ValueError("Expanded Gage R&R requires equal replicates for every part and operator.")
-    replicates = int(counts.iloc[0])
-    parts = int(parts_per_batch.iloc[0])
-    operators = int(frame[operator].nunique())
-    batches = int(frame[batch].nunique())
+    replicates = int(counts["__count__"][0])
+    parts = int(parts_per_batch["__n__"][0])
+    operators = int(frame[operator].n_unique())
+    batches = int(frame[batch].n_unique())
 
-    working = frame.copy()
-    working["_gage_part_index"] = working.groupby(batch, observed=True)[part].transform(
-        lambda values: pd.factorize(values)[0] + 1
-    )
+    working = frame.with_columns(_factorize_within(frame, batch, part).alias("_gage_part_index"))
     model = _smf.ols(
         f'Q("{measurement}") ~ C(Q("{operator}")) * C(Q("{batch}")) * C(Q("_gage_part_index"))',
-        data=working,
+        data=working.to_pandas(),
     ).fit()
-    anova = _scipy_stats_anova(model).set_index("Source")
+    lookup = _anova_lookup(_scipy_stats_anova(model))
     operator_name = f'C(Q("{operator}"))'
     batch_name = f'C(Q("{batch}"))'
     operator_batch_name = f'C(Q("{operator}")):C(Q("{batch}"))'
@@ -1172,14 +1281,14 @@ def _gage_expanded(frame: pd.DataFrame, measurement: str, part: str, operator: s
     operator_batch_index_name = f'C(Q("{operator}")):C(Q("{batch}")):C(Q("_gage_part_index"))'
 
     def mean_square(source: str) -> float:
-        if source not in anova.index:
+        if source not in lookup:
             return float("nan")
-        return float(anova.loc[source, "sum_sq"]) / float(anova.loc[source, "df"])
+        return _anova_value(lookup, source, "sum_sq") / _anova_value(lookup, source, "df")
 
     def pooled(names: list[str]) -> tuple[float, float, float]:
-        sources = [name for name in names if name in anova.index]
-        ss = float(sum(anova.loc[name, "sum_sq"] for name in sources))
-        df = float(sum(anova.loc[name, "df"] for name in sources))
+        sources = [name for name in names if name in lookup]
+        ss = float(sum(_anova_value(lookup, name, "sum_sq") for name in sources))
+        df = float(sum(_anova_value(lookup, name, "df") for name in sources))
         return ss, df, ss / df if df else float("nan")
 
     ms_operator = mean_square(operator_name)
@@ -1187,8 +1296,8 @@ def _gage_expanded(frame: pd.DataFrame, measurement: str, part: str, operator: s
     ms_operator_batch = mean_square(operator_batch_name)
     ss_part, df_part, ms_part = pooled([index_name, batch_index_name])
     ss_operator_part, df_operator_part, ms_operator_part = pooled([operator_index_name, operator_batch_index_name])
-    ss_residual = float(anova.loc["Residual", "sum_sq"])
-    df_residual = float(anova.loc["Residual", "df"])
+    ss_residual = _anova_value(lookup, "Residual", "sum_sq")
+    df_residual = _anova_value(lookup, "Residual", "df")
     mse = ss_residual / df_residual
 
     repeatability = mse
@@ -1201,9 +1310,9 @@ def _gage_expanded(frame: pd.DataFrame, measurement: str, part: str, operator: s
     total = grr + part_component + batch_component
 
     anova_rows = [
-        {"Source": operator, "sum_sq": float(anova.loc[operator_name, "sum_sq"]), "df": float(anova.loc[operator_name, "df"]), "mean_sq": ms_operator, "F": ms_operator / ms_operator_batch if ms_operator_batch else np.nan, "p-value": float(_scipy_stats.f.sf(ms_operator / ms_operator_batch, float(anova.loc[operator_name, "df"]), float(anova.loc[operator_batch_name, "df"]))) if ms_operator_batch else np.nan},
-        {"Source": batch, "sum_sq": float(anova.loc[batch_name, "sum_sq"]), "df": float(anova.loc[batch_name, "df"]), "mean_sq": ms_batch, "F": ms_batch / ms_part if ms_part else np.nan, "p-value": float(_scipy_stats.f.sf(ms_batch / ms_part, float(anova.loc[batch_name, "df"]), df_part)) if ms_part else np.nan},
-        {"Source": f"{operator} x {batch}", "sum_sq": float(anova.loc[operator_batch_name, "sum_sq"]), "df": float(anova.loc[operator_batch_name, "df"]), "mean_sq": ms_operator_batch, "F": ms_operator_batch / ms_operator_part if ms_operator_part else np.nan, "p-value": float(_scipy_stats.f.sf(ms_operator_batch / ms_operator_part, float(anova.loc[operator_batch_name, "df"]), df_operator_part)) if ms_operator_part else np.nan},
+        {"Source": operator, "sum_sq": _anova_value(lookup, operator_name, "sum_sq"), "df": _anova_value(lookup, operator_name, "df"), "mean_sq": ms_operator, "F": ms_operator / ms_operator_batch if ms_operator_batch else np.nan, "p-value": float(_scipy_stats.f.sf(ms_operator / ms_operator_batch, _anova_value(lookup, operator_name, "df"), _anova_value(lookup, operator_batch_name, "df"))) if ms_operator_batch else np.nan},
+        {"Source": batch, "sum_sq": _anova_value(lookup, batch_name, "sum_sq"), "df": _anova_value(lookup, batch_name, "df"), "mean_sq": ms_batch, "F": ms_batch / ms_part if ms_part else np.nan, "p-value": float(_scipy_stats.f.sf(ms_batch / ms_part, _anova_value(lookup, batch_name, "df"), df_part)) if ms_part else np.nan},
+        {"Source": f"{operator} x {batch}", "sum_sq": _anova_value(lookup, operator_batch_name, "sum_sq"), "df": _anova_value(lookup, operator_batch_name, "df"), "mean_sq": ms_operator_batch, "F": ms_operator_batch / ms_operator_part if ms_operator_part else np.nan, "p-value": float(_scipy_stats.f.sf(ms_operator_batch / ms_operator_part, _anova_value(lookup, operator_batch_name, "df"), df_operator_part)) if ms_operator_part else np.nan},
         {"Source": f"Part ({batch})", "sum_sq": ss_part, "df": df_part, "mean_sq": ms_part, "F": ms_part / ms_operator_part if ms_operator_part else np.nan, "p-value": float(_scipy_stats.f.sf(ms_part / ms_operator_part, df_part, df_operator_part)) if ms_operator_part else np.nan},
         {"Source": f"{operator} x Part ({batch})", "sum_sq": ss_operator_part, "df": df_operator_part, "mean_sq": ms_operator_part, "F": ms_operator_part / mse if mse else np.nan, "p-value": float(_scipy_stats.f.sf(ms_operator_part / mse, df_operator_part, df_residual)) if mse else np.nan},
         {"Source": "Residual", "sum_sq": ss_residual, "df": df_residual, "mean_sq": mse, "F": np.nan, "p-value": np.nan},
@@ -1228,23 +1337,23 @@ def _gage_expanded(frame: pd.DataFrame, measurement: str, part: str, operator: s
             "%Study Var": (math.sqrt(max(variance, 0.0)) / math.sqrt(total) * 100) if total else np.nan,
         })
     ndc = int(1.41 * math.sqrt(part_component) / math.sqrt(grr)) if grr > 0 else np.nan
-    summary = pd.DataFrame([{
+    summary = pl.DataFrame([{
         "Gage R&R %Contribution": grr / total * 100 if total else np.nan,
         "Gage R&R %Study Var": math.sqrt(grr / total) * 100 if total else np.nan,
         "%Tolerance": (6 * math.sqrt(grr) / tolerance * 100) if tolerance and tolerance > 0 else np.nan,
         "ndc": ndc,
     }])
     result = AnalysisResult(title=f"Gage R&R (Expanded): {measurement}", analysis_type="gage_rr", params={"measurement": measurement, "part": part, "operator": operator, "batch": batch, "design": "expanded", "tolerance": tolerance})
-    result.add_table("ANOVA", pd.DataFrame(anova_rows))
-    result.add_table("Variance Components", pd.DataFrame(rows))
+    result.add_table("ANOVA", pl.DataFrame(anova_rows))
+    result.add_table("Variance Components", pl.DataFrame(rows))
     result.add_table("Gage R&R Summary", summary)
     result.add_plot("box", {"column": measurement, "group": part}, title=f"{measurement} by Part", data=frame)
-    result.summary = f"Expanded %GRR (study var) = {summary['Gage R&R %Study Var'].iloc[0]:.2f}%, ndc = {ndc}."
+    result.summary = f"Expanded %GRR (study var) = {float(summary['Gage R&R %Study Var'][0]):.2f}%, ndc = {ndc}."
     return result
 
 
 def process_screening(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     columns: list[str] | None = None,
     lsl: float | None = None,
     usl: float | None = None,
@@ -1253,23 +1362,27 @@ def process_screening(
     columns = [column for column in (columns or df.columns) if column in df.columns]
     rows = []
     for column in columns:
-        values = pd.to_numeric(df[column], errors="coerce").dropna()
+        values = _nullify_float(df[column].cast(pl.Float64, strict=False)).drop_nulls()
         if len(values) < 5:
             continue
-        mean = float(values.mean())
-        std = float(values.std(ddof=1))
-        moving = values.diff().abs().dropna()
-        within = float(moving.mean() / _D2[2]) if len(moving) else std
+        value_array = values.to_numpy()
+        mean = float(np.mean(value_array))
+        std = float(np.std(value_array, ddof=1))
+        moving = np.abs(np.diff(value_array))
+        within = float(np.mean(moving) / _D2[2]) if len(moving) else std
         if subgroup and subgroup in df.columns:
-            grouped = df.loc[:, [column, subgroup]].copy()
-            grouped[column] = pd.to_numeric(grouped[column], errors="coerce")
-            grouped = grouped.dropna()
-            groups = grouped.groupby(subgroup, sort=False)[column]
-            sizes = groups.count()
-            variances = groups.var(ddof=1)
-            weights = (sizes - 1).clip(lower=0)
-            if weights.sum():
-                within = float(math.sqrt(max(float((variances * weights).sum() / weights.sum()), 0.0)))
+            grouped = df.select([column, subgroup]).with_columns(pl.col(column).cast(pl.Float64, strict=False))
+            grouped = _drop_frame_missing(grouped)
+            groups = grouped.group_by(subgroup, maintain_order=True).agg(
+                pl.col(column).count().alias("__count__"),
+                pl.col(column).var(ddof=1).alias("__var__"),
+            )
+            sizes = groups["__count__"].cast(pl.Int64).to_numpy()
+            variances = groups["__var__"].to_numpy()
+            weights = np.clip(sizes - 1, 0, None)
+            total_weight = float(np.sum(weights))
+            if total_weight:
+                within = math.sqrt(max(float(np.nansum(variances * weights) / total_weight), 0.0))
         cpk = np.nan
         if lsl is not None and usl is not None and within:
             cpk = min((usl - mean) / (3 * within), (mean - lsl) / (3 * within))
@@ -1284,11 +1397,11 @@ def process_screening(
             "Std Dev": std,
             "Within Sigma": within,
             "Cpk": cpk,
-            "Stable": bool(not any(status != "ok" for status in _run_rules(values.to_numpy(dtype=float), mean, mean + 3 * within, mean - 3 * within))),
+            "Stable": bool(not any(status != "ok" for status in _run_rules(value_array, mean, mean + 3 * within, mean - 3 * within))),
         })
     if not rows:
         raise ValueError("No numeric columns with at least five observations.")
-    table = pd.DataFrame(rows).sort_values("Cpk", ascending=False, na_position="last").reset_index(drop=True)
+    table = pl.DataFrame(rows).sort(pl.col("Cpk").fill_nan(None), descending=True, nulls_last=True)
     result = AnalysisResult(
         title="Process Screening",
         analysis_type="process_screening",
@@ -1296,12 +1409,23 @@ def process_screening(
     )
     result.add_table("Process Screening", table)
     result.add_plot("bar", {"x": "Column", "y": "Cpk"}, title="Capability by Process", data=table)
-    result.summary = f"Screened {len(table)} processes; {int((table['Cpk'] >= 1.33).sum())} meet Cpk >= 1.33."
+    stable_count = int(table.select((pl.col("Cpk").is_finite() & (pl.col("Cpk") >= 1.33)).sum()).item())
+    result.summary = f"Screened {len(table)} processes; {stable_count} meet Cpk >= 1.33."
     return result
 
 
+def _shares(series: pl.Series) -> dict[str, float]:
+    labels = series.cast(pl.Utf8)
+    total = len(labels)
+    if total == 0:
+        return {}
+    counts = labels.value_counts()
+    value_column = counts.columns[0]
+    return {str(row[value_column]): row["count"] / total for row in counts.iter_rows(named=True)}
+
+
 def attribute_agreement(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     part: str,
     appraiser: str,
     rating: str,
@@ -1309,49 +1433,50 @@ def attribute_agreement(
     for column in (part, appraiser, rating):
         if column not in df.columns:
             raise KeyError(column)
-    frame = df.loc[:, [part, appraiser, rating]].dropna().reset_index(drop=True)
-    appraisers = list(dict.fromkeys(frame[appraiser].astype(str)))
-    parts = list(dict.fromkeys(frame[part]))
+    frame = _drop_frame_missing(df.select([part, appraiser, rating]))
+    appraisers = list(dict.fromkeys(frame[appraiser].cast(pl.Utf8).to_list()))
+    parts = list(dict.fromkeys(frame[part].to_list()))
     if len(appraisers) < 2 or len(parts) < 2:
         raise ValueError("Attribute agreement requires at least two parts and two appraisers.")
-    present = frame.groupby(part)[appraiser].nunique()
-    complete_parts = [value for value in parts if int(present.get(value, 0)) == len(appraisers)]
+    present = frame.group_by(part).agg(pl.col(appraiser).n_unique().alias("__n__"))
+    present_map = {row[part]: row["__n__"] for row in present.iter_rows(named=True)}
+    complete_parts = [value for value in parts if int(present_map.get(value, 0)) == len(appraisers)]
     if not complete_parts:
         raise ValueError("No parts were rated by every appraiser.")
-    complete = frame[frame[part].isin(complete_parts)].copy()
+    complete = frame.filter(pl.col(part).is_in(complete_parts))
 
-    def agreement(values) -> float:
-        labels = pd.Series(list(values)).astype(str)
+    def agreement(values: Any) -> float:
+        labels = values.cast(pl.Utf8) if isinstance(values, pl.Series) else pl.Series(list(values)).cast(pl.Utf8)
         count = len(labels)
         if count < 2:
             return np.nan
-        frequencies = labels.value_counts()
-        matches = float((frequencies * (frequencies - 1)).sum())
+        frequencies = labels.value_counts()["count"].to_numpy()
+        matches = float(np.sum(frequencies * (frequencies - 1)))
         return matches / (count * (count - 1))
 
-    part_agreements = [agreement(chunk[rating]) for _, chunk in complete.groupby(part, sort=False)]
+    part_agreements = [agreement(chunk[rating]) for chunk in complete.partition_by(part, maintain_order=True)]
     observed = float(np.nanmean(part_agreements)) if part_agreements else np.nan
-    marginal = complete[rating].astype(str).value_counts(normalize=True)
-    expected = float((marginal**2).sum())
+    marginal = _shares(complete[rating])
+    expected = float(sum(share**2 for share in marginal.values()))
     kappa = (observed - expected) / (1 - expected) if expected < 1 else np.nan
 
     pair_rows = []
     for first, second in itertools.combinations(appraisers, 2):
         pair_parts = []
         for part_value in complete_parts:
-            first_values = complete[(complete[part] == part_value) & (complete[appraiser].astype(str) == first)][rating]
-            second_values = complete[(complete[part] == part_value) & (complete[appraiser].astype(str) == second)][rating]
-            if first_values.empty or second_values.empty:
+            first_values = complete.filter((pl.col(part) == part_value) & (pl.col(appraiser).cast(pl.Utf8) == first))[rating]
+            second_values = complete.filter((pl.col(part) == part_value) & (pl.col(appraiser).cast(pl.Utf8) == second))[rating]
+            if first_values.len() == 0 or second_values.len() == 0:
                 continue
             pair_parts.append(float(np.mean(first_values.to_numpy()[:, None] == second_values.to_numpy()[None, :])))
         if not pair_parts:
             continue
         pair_observed = float(np.mean(pair_parts))
-        first_all = complete[complete[appraiser].astype(str) == first][rating].astype(str)
-        second_all = complete[complete[appraiser].astype(str) == second][rating].astype(str)
-        first_share = first_all.value_counts(normalize=True)
-        second_share = second_all.value_counts(normalize=True)
-        pair_expected = float(sum(first_share.get(label, 0.0) * second_share.get(label, 0.0) for label in set(first_share.index) | set(second_share.index)))
+        first_all = complete.filter(pl.col(appraiser).cast(pl.Utf8) == first)[rating]
+        second_all = complete.filter(pl.col(appraiser).cast(pl.Utf8) == second)[rating]
+        first_share = _shares(first_all)
+        second_share = _shares(second_all)
+        pair_expected = float(sum(first_share.get(label, 0.0) * second_share.get(label, 0.0) for label in set(first_share) | set(second_share)))
         pair_kappa = (pair_observed - pair_expected) / (1 - pair_expected) if pair_expected < 1 else np.nan
         pair_rows.append({
             "Appraiser 1": first,
@@ -1365,8 +1490,8 @@ def attribute_agreement(
     for appraiser_name in appraisers:
         values = []
         for part_value in complete_parts:
-            ratings = complete[(complete[part] == part_value) & (complete[appraiser].astype(str) == appraiser_name)][rating]
-            if len(ratings) >= 2:
+            ratings = complete.filter((pl.col(part) == part_value) & (pl.col(appraiser).cast(pl.Utf8) == appraiser_name))[rating]
+            if ratings.len() >= 2:
                 values.append(agreement(ratings))
         if values:
             within_rows.append({
@@ -1375,15 +1500,14 @@ def attribute_agreement(
                 "Parts": len(values),
             })
 
-    matrix = complete.copy()
-    matrix["Trial"] = matrix.groupby([part, appraiser], sort=False).cumcount() + 1
-    matrix = matrix[[part, appraiser, "Trial", rating]].rename(columns={part: "Part", appraiser: "Appraiser", rating: "Rating"})
+    matrix = complete.with_columns((pl.int_range(pl.len()).over([part, appraiser]) + 1).alias("Trial"))
+    matrix = matrix.select([part, appraiser, "Trial", rating]).rename({part: "Part", appraiser: "Appraiser", rating: "Rating"})
     result = AnalysisResult(
         title="Attribute Agreement Analysis",
         analysis_type="attribute_agreement",
         params={"part": part, "appraiser": appraiser, "rating": rating},
     )
-    result.add_table("Agreement Summary", pd.DataFrame([{
+    result.add_table("Agreement Summary", pl.DataFrame([{
         "Parts": len(complete_parts),
         "Appraisers": len(appraisers),
         "Overall Agreement": observed,
@@ -1391,9 +1515,9 @@ def attribute_agreement(
         "Fleiss Kappa (approx.)": kappa,
         "Ratings": len(complete),
     }]))
-    result.add_table("Pairwise Agreement", pd.DataFrame(pair_rows))
+    result.add_table("Pairwise Agreement", pl.DataFrame(pair_rows))
     if within_rows:
-        result.add_table("Within-Appraiser Agreement", pd.DataFrame(within_rows))
+        result.add_table("Within-Appraiser Agreement", pl.DataFrame(within_rows))
     result.add_table("Rating Matrix", matrix)
     result.summary = f"Overall agreement {observed:.1%}; kappa {kappa:.3f} across {len(complete_parts)} parts, {len(appraisers)} appraisers, and {len(complete)} ratings."
     return result

@@ -6,12 +6,13 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from scipy import stats as _scipy_stats
 from statsmodels.stats.anova import anova_lm
 
+from statstudio.core import dtypes
 from statstudio.core.table import DataTable
 from statstudio.stats.common import display_formula, p_stars
 from statstudio.stats.profiler import ProfilerFactor, ProfilerGoal, ProfilerSession
@@ -21,6 +22,29 @@ CRITERIA = ("D", "A", "I")
 MAX_CANDIDATES = 12000
 CONTINUOUS_LEVELS = (-1.0, -2.0 / 3.0, -1.0 / 3.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0)
 MOMENT_LEVELS = tuple(float(value) for value in np.linspace(-1.0, 1.0, 11))
+
+
+def _metric_frame(rows: Sequence[tuple[Any, Any]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "Metric": [str(metric) for metric, _ in rows],
+            "Value": pl.Series([value for _, value in rows], dtype=pl.Object),
+        }
+    )
+
+
+def _abs_correlation(values: np.ndarray) -> np.ndarray:
+    values = np.asarray(values, dtype=float)
+    if values.shape[1] == 0 or values.shape[0] == 0:
+        return np.zeros((values.shape[1], values.shape[1]))
+    centered = values - values.mean(axis=0)
+    scale = values.std(axis=0)
+    denominator = np.outer(scale, scale) * values.shape[0]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        correlation = (centered.T @ centered) / denominator
+    correlation = np.abs(correlation)
+    correlation[~np.isfinite(correlation)] = 0.0
+    return correlation
 
 
 @dataclass
@@ -636,8 +660,7 @@ def _evaluate_rows(
         condition = float("inf")
     model_columns = full_matrix[:, 1:] if full_matrix.shape[1] > 1 else full_matrix
     if model_columns.shape[1] > 1 and n > 1:
-        correlation = np.corrcoef(model_columns, rowvar=False)
-        correlation = np.nan_to_num(np.abs(correlation), nan=0.0)
+        correlation = _abs_correlation(model_columns)
         np.fill_diagonal(correlation, 0.0)
         max_correlation = float(correlation.max()) if correlation.size else float("nan")
     else:
@@ -951,7 +974,7 @@ def build_custom_design(spec: CustomDesignSpec) -> DataTable:
         columns.append(block_name)
     columns.extend(factor.name for factor in factors if factor.role != "blocking")
     columns.extend(response_names)
-    frame = pd.DataFrame(rows).loc[:, columns]
+    frame = pl.DataFrame(rows).select(columns)
     evaluation = _evaluate_rows(
         design,
         factors,
@@ -1026,14 +1049,14 @@ def _table_rows(table: DataTable, spec: CustomDesignSpec) -> tuple[list[dict[str
     frame = table.data
     rows: list[dict[str, Any]] = []
     indices: list[int] = []
-    for index, record in enumerate(frame.to_dict("records")):
+    for index, record in enumerate(frame.to_dicts()):
         row: dict[str, Any] = {}
         valid = True
         for factor in spec.factors:
             if factor.role == "blocking":
                 continue
             value = record.get(factor.name)
-            if pd.isna(value):
+            if dtypes.is_missing(value):
                 valid = False
                 break
             row[factor.name] = float(value) if factor.role == "continuous" else str(value)
@@ -1051,7 +1074,10 @@ def _table_block_values(table: DataTable, spec: CustomDesignSpec) -> tuple[str |
     if not block_name or block_name not in table.columns:
         return None, [], []
     levels = list(info.get("block_levels") or [])
-    values = [str(value) for value in table.data[block_name].fillna("").tolist()]
+    values = [
+        "" if dtypes.is_missing(value) else str(value)
+        for value in table.data[block_name].to_list()
+    ]
     if not levels:
         levels = list(dict.fromkeys(values))
     return str(block_name), levels, values
@@ -1080,8 +1106,8 @@ def evaluate_custom_design(table: DataTable) -> dict[str, Any]:
     )
 
 
-def _evaluation_frame(evaluation: dict[str, Any]) -> pd.DataFrame:
-    return pd.DataFrame(
+def _evaluation_frame(evaluation: dict[str, Any]) -> pl.DataFrame:
+    return _metric_frame(
         [
             ("Design", "Custom"),
             ("Criterion", evaluation["criterion"]),
@@ -1094,8 +1120,7 @@ def _evaluation_frame(evaluation: dict[str, Any]) -> pd.DataFrame:
             ("I-criterion (avg prediction variance)", evaluation["i_criterion"]),
             ("Max |correlation|", evaluation["max_correlation"]),
             ("Condition number", evaluation["condition_number"]),
-        ],
-        columns=["Metric", "Value"],
+        ]
     )
 
 
@@ -1125,13 +1150,34 @@ def design_diagnostics(table: DataTable) -> AnalysisResult:
         source_table=table.name,
     )
     result.add_table("Design Summary", _evaluation_frame(evaluation))
-    coefficient_matrix = pd.DataFrame(matrix, columns=labels)
-    correlation = coefficient_matrix.corr().abs().fillna(0.0)
-    np.fill_diagonal(correlation.values, 0.0)
-    result.add_table("Term Correlation", correlation.reset_index().rename(columns={"index": "Term"}))
+    coefficient_matrix = pl.DataFrame(
+        {label: matrix[:, index] for index, label in enumerate(labels)}
+    )
+    if matrix.shape[1] >= 2:
+        correlation = _abs_correlation(matrix)
+    else:
+        correlation = np.ones((matrix.shape[1], matrix.shape[1]))
+    np.fill_diagonal(correlation, 0.0)
+    correlation_frame = pl.DataFrame(
+        {
+            "Term": labels,
+            **{
+                label: correlation[:, index]
+                for index, label in enumerate(labels)
+            },
+        }
+    )
+    matrix_dict = {
+        labels[row_index]: {
+            labels[column_index]: float(correlation[row_index, column_index])
+            for column_index in range(len(labels))
+        }
+        for row_index in range(len(labels))
+    }
+    result.add_table("Term Correlation", correlation_frame)
     result.add_plot(
         "correlation_heatmap",
-        {"columns": labels, "matrix": correlation.to_dict()},
+        {"columns": labels, "matrix": matrix_dict},
         title="Term Correlation",
         data=coefficient_matrix,
     )
@@ -1143,23 +1189,26 @@ def design_diagnostics(table: DataTable) -> AnalysisResult:
 
 
 def _lack_of_fit(
-    data: pd.DataFrame,
+    data: pl.DataFrame,
     factors: Sequence[CustomFactor],
     response: str,
     model,
     block_name: str | None,
-) -> pd.DataFrame | None:
+) -> pl.DataFrame | None:
     columns = [factor.name for factor in factors if factor.role != "blocking" and factor.name in data.columns]
     if block_name and block_name in data.columns:
         columns.append(block_name)
     if not columns:
         return None
-    groups = data.groupby(columns, dropna=False)[response]
-    sizes = groups.size()
-    pure_df = int((sizes - 1).clip(lower=0).sum())
+    groups = data.group_by(columns).agg(
+        pl.col(response).count().alias("__n__"),
+        ((pl.col(response) - pl.col(response).mean()) ** 2).sum().alias("__sse__"),
+    )
+    sizes = groups["__n__"].to_list()
+    pure_df = int(sum(max(0, int(size) - 1) for size in sizes))
     if pure_df <= 0:
         return None
-    pure_sse = float(sum(((chunk - chunk.mean()) ** 2).sum() for _, chunk in groups))
+    pure_sse = float(groups["__sse__"].sum())
     lack_df = int(model.df_resid - pure_df)
     if lack_df <= 0:
         return None
@@ -1168,7 +1217,7 @@ def _lack_of_fit(
     ms_pure = pure_sse / pure_df
     f_value = ms_lack / ms_pure if ms_pure else np.nan
     p_value = float(_scipy_stats.f.sf(f_value, lack_df, pure_df)) if np.isfinite(f_value) else np.nan
-    return pd.DataFrame(
+    return pl.DataFrame(
         [
             {"Source": "Lack of Fit", "SS": lack_sse, "DF": lack_df, "MS": ms_lack, "F": f_value, "p-value": p_value},
             {"Source": "Pure Error", "SS": pure_sse, "DF": pure_df, "MS": ms_pure, "F": np.nan, "p-value": np.nan},
@@ -1176,21 +1225,30 @@ def _lack_of_fit(
     )
 
 
-def _custom_anova(data: pd.DataFrame, response: str, matrix: np.ndarray, labels: Sequence[str]) -> pd.DataFrame | None:
+def _custom_anova(data: pl.DataFrame, response: str, matrix: np.ndarray, labels: Sequence[str]) -> pl.DataFrame | None:
     if matrix.shape[1] <= 1:
         return None
     safe = [f"x{index}" for index in range(1, matrix.shape[1])]
-    frame = pd.DataFrame(matrix[:, 1:], columns=safe, index=data.index)
-    frame["__response__"] = pd.to_numeric(data[response], errors="coerce")
+    frame = pl.DataFrame({name: matrix[:, index] for index, name in enumerate(safe, start=1)})
+    frame = frame.with_columns(
+        pl.Series("__response__", data[response].cast(pl.Float64, strict=False).to_numpy())
+    )
     formula = "__response__ ~ " + " + ".join(safe)
     try:
-        model = smf.ols(formula, data=frame).fit()
+        model = smf.ols(formula, data=frame.to_pandas()).fit()
         table = anova_lm(model, typ=2).reset_index().rename(columns={"index": "Source"})
     except Exception:
         return None
     mapping = dict(zip(safe, labels[1:]))
-    table["Source"] = table["Source"].map(lambda value: display_formula(mapping.get(str(value), str(value))))
-    return table
+    result = pl.from_pandas(table)
+    return result.with_columns(
+        pl.col("Source")
+        .map_elements(
+            lambda value: display_formula(mapping.get(str(value), str(value))),
+            return_dtype=pl.Utf8,
+        )
+        .alias("Source")
+    )
 
 
 def _profiler_goal(response_spec: ResponseSpec | None) -> ProfilerGoal | None:
@@ -1283,7 +1341,7 @@ def _profiler_frame(
     block_name: str | None,
     block_levels: Sequence[str],
     points: int = 9,
-) -> pd.DataFrame:
+) -> pl.DataFrame:
     def base_row() -> dict[str, Any]:
         row: dict[str, Any] = {}
         for item in factors:
@@ -1336,7 +1394,7 @@ def _profiler_frame(
                         "Predicted": predict(row),
                     }
                 )
-    return pd.DataFrame(rows)
+    return pl.DataFrame(rows)
 
 
 def _fit_custom_model(
@@ -1349,22 +1407,26 @@ def _fit_custom_model(
     frame = table.analysis_df()
     if response not in frame.columns:
         raise KeyError(response)
+    block_name, block_levels, _ = _table_block_values(table, spec)
     required = [factor.name for factor in spec.factors if factor.role != "blocking"] + [response]
-    data = frame.loc[:, required].copy()
+    if block_name and block_name in frame.columns:
+        required.append(block_name)
+    missing = [name for name in required if name not in frame.columns]
+    if missing:
+        raise KeyError(f"Missing columns: {', '.join(missing)}")
+    data = frame.select(list(dict.fromkeys(required)))
+    casts = []
     for factor in spec.factors:
         if factor.role == "continuous" and factor.name in data.columns:
-            data[factor.name] = pd.to_numeric(data[factor.name], errors="coerce")
+            casts.append(pl.col(factor.name).cast(pl.Float64, strict=False))
         elif factor.role == "categorical" and factor.name in data.columns:
-            data[factor.name] = data[factor.name].astype(str)
-    data[response] = pd.to_numeric(data[response], errors="coerce")
-    data = data.dropna()
-    if len(data) < 2:
+            casts.append(pl.col(factor.name).cast(pl.Utf8))
+    casts.append(pl.col(response).cast(pl.Float64, strict=False))
+    data = data.with_columns(casts).drop_nulls()
+    if data.height < 2:
         raise ValueError("Enter at least two response values before fitting the design model.")
-    rows = data.to_dict("records")
-    block_name, block_levels, block_values = _table_block_values(table, spec)
-    if block_name:
-        block_lookup = dict(zip(table.data.index, block_values))
-        block_values = [block_lookup[index] for index in data.index]
+    rows = data.to_dicts()
+    block_values = data[block_name].cast(pl.Utf8).to_list() if block_name else None
     matrix, labels = _model_matrix(
         rows,
         spec.factors,
@@ -1375,8 +1437,7 @@ def _fit_custom_model(
     )
     if matrix.shape[0] <= matrix.shape[1]:
         raise ValueError("Not enough response rows to fit the custom design model.")
-    exog = pd.DataFrame(matrix, columns=labels, index=data.index)
-    model = sm.OLS(data[response], exog).fit()
+    model = sm.OLS(data[response].to_numpy(), matrix).fit()
     return spec, model_terms, data, matrix, labels, model, block_name, block_levels, block_values
 
 
@@ -1391,19 +1452,22 @@ def analyze_custom_design(
         terms,
     )
     y = data[response]
-    coefficients = pd.DataFrame(
+    pvalues = np.asarray(model.pvalues)
+    coefficients = pl.DataFrame(
         {
-            "Term": [display_formula(name) for name in model.params.index],
-            "Estimate": model.params.to_numpy(),
-            "Std Error": model.bse.to_numpy(),
-            "t": model.tvalues.to_numpy(),
-            "p-value": model.pvalues.to_numpy(),
-            "Significance": [p_stars(value) for value in model.pvalues.to_numpy()],
+            "Term": [display_formula(name) for name in labels],
+            "Estimate": np.asarray(model.params),
+            "Std Error": np.asarray(model.bse),
+            "t": np.asarray(model.tvalues),
+            "p-value": pvalues,
+            "Significance": [p_stars(value) for value in pvalues],
         }
     )
-    effects = coefficients.loc[coefficients["Term"] != "Intercept"].copy()
-    effects["Abs t"] = effects["t"].abs()
-    effects = effects.sort_values("Abs t", ascending=False).reset_index(drop=True)
+    effects = (
+        coefficients.filter(pl.col("Term") != "Intercept")
+        .with_columns(pl.col("t").abs().alias("Abs t"))
+        .sort("Abs t", descending=True)
+    )
     evaluation = evaluate_custom_design(table)
     result = AnalysisResult(
         title=f"Custom DOE Analysis: {response}",
@@ -1415,12 +1479,12 @@ def analyze_custom_design(
     result.add_table("Effects (sorted by |t|)", effects)
     result.add_table(
         "Model Metrics",
-        pd.DataFrame(
+        _metric_frame(
             [
                 ("Design", "Custom"),
                 ("Criterion", spec.criterion),
                 ("Response", response),
-                ("Runs used", len(data)),
+                ("Runs used", data.height),
                 ("Model terms", len(model_terms)),
                 ("R-squared", model.rsquared),
                 ("Adjusted R-squared", model.rsquared_adj),
@@ -1429,8 +1493,7 @@ def analyze_custom_design(
                 ("RMSE", float(np.sqrt(model.mse_resid))),
                 ("AIC", model.aic),
                 ("BIC", model.bic),
-            ],
-            columns=["Metric", "Value"],
+            ]
         ),
     )
     result.add_table("Design Evaluation", _evaluation_frame(evaluation))
@@ -1440,9 +1503,11 @@ def analyze_custom_design(
     lack_of_fit = _lack_of_fit(data, spec.factors, response, model, block_name)
     if lack_of_fit is not None:
         result.add_table("Lack of Fit", lack_of_fit)
-    fittedvalues = model.fittedvalues.to_numpy()
-    residuals = model.resid.to_numpy()
-    prediction = pd.DataFrame({"Actual": y, "Predicted": fittedvalues, "Residual": residuals}, index=data.index)
+    fittedvalues = np.asarray(model.fittedvalues)
+    residuals = np.asarray(model.resid)
+    prediction = pl.DataFrame(
+        {"Actual": y.to_numpy(), "Predicted": fittedvalues, "Residual": residuals}
+    )
     result.add_plot("doe_pareto", {}, title="Pareto Plot of Standardized Effects", data=effects)
     result.add_plot(
         "actual_predicted",
@@ -1463,7 +1528,7 @@ def analyze_custom_design(
         block_name=block_name,
         block_levels=block_levels,
     )
-    if not profiler.empty:
+    if not profiler.is_empty():
         result.add_table("Prediction Profiler", profiler)
         result.add_plot(
             "profiler",
@@ -1495,7 +1560,7 @@ def analyze_custom_design(
         result.profiler_session = None
     result.summary = (
         f"{model.rsquared:.4f} R-squared, adjusted R² = {model.rsquared_adj:.4f}, "
-        f"model p = {model.f_pvalue:.4g}, N = {len(data)}. "
+        f"model p = {model.f_pvalue:.4g}, N = {data.height}. "
         f"Design D-efficiency {evaluation['d_efficiency']:.2f}%."
     )
     return result
@@ -1625,15 +1690,19 @@ def simulate_response(
     else:
         noise = rng.normal(0.0, sd, simulations) if sd > 0 else np.zeros(simulations)
     simulated = systematic + noise
-    frame = pd.DataFrame(settings)
+    frame = pl.DataFrame(settings)
     if block_name:
-        frame[block_name] = simulated_blocks
-    frame["Systematic"] = systematic
-    frame["Noise"] = noise
-    frame["Simulated"] = simulated
+        frame = frame.with_columns(pl.Series(block_name, simulated_blocks))
+    frame = frame.with_columns(
+        pl.Series("Systematic", systematic),
+        pl.Series("Noise", noise),
+        pl.Series("Simulated", simulated),
+    )
     if lsl is not None and usl is not None:
-        frame["Within Spec"] = (frame["Simulated"] >= lsl) & (frame["Simulated"] <= usl)
-        yield_rate = float(frame["Within Spec"].mean())
+        frame = frame.with_columns(
+            ((pl.col("Simulated") >= lsl) & (pl.col("Simulated") <= usl)).alias("Within Spec")
+        )
+        yield_rate = float(frame["Within Spec"].cast(pl.Float64).mean())
     else:
         yield_rate = np.nan
     result = AnalysisResult(
@@ -1652,7 +1721,7 @@ def simulate_response(
     )
     result.add_table(
         "Simulation Summary",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Simulations": simulations,

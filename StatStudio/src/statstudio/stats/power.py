@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from statsmodels.stats.power import FTestAnovaPower, NormalIndPower, TTestIndPower
 from statsmodels.stats.proportion import proportion_effectsize
 
@@ -36,7 +36,7 @@ def sample_size_t_test(effect_size: float = 0.5, alpha: float = 0.05, power: flo
     result = AnalysisResult(title="Sample Size for Two-Sample t Test", analysis_type="power_t_sample_size", params={"effect_size": effect_size, "alpha": alpha, "power": power, "ratio": ratio})
     result.add_table(
         "Sample Size",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Effect Size (Cohen's d)": effect_size,
@@ -66,7 +66,7 @@ def power_t_test(effect_size: float, nobs1: int, alpha: float = 0.05, ratio: flo
     result = AnalysisResult(title="Power for Two-Sample t Test", analysis_type="power_t", params={"effect_size": effect_size, "nobs1": nobs1, "alpha": alpha, "ratio": ratio})
     result.add_table(
         "Power",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Effect Size": effect_size,
@@ -100,7 +100,7 @@ def sample_size_proportion(
     result = AnalysisResult(title="Sample Size for Two Proportions", analysis_type="power_proportion", params={"baseline": baseline, "alternative": alternative, "alpha": alpha, "power": power, "ratio": ratio})
     result.add_table(
         "Sample Size",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Baseline Proportion": baseline,
@@ -131,7 +131,7 @@ def sample_size_anova(effect_size: float = 0.25, groups: int = 3, alpha: float =
     result = AnalysisResult(title="Sample Size for One-Way ANOVA", analysis_type="power_anova", params={"effect_size": effect_size, "groups": groups, "alpha": alpha, "power": power})
     result.add_table(
         "Sample Size",
-        pd.DataFrame(
+        pl.DataFrame(
             [
                 {
                     "Effect Size (f)": effect_size,
@@ -156,7 +156,7 @@ def sample_size_paired_t(effect_size: float = 0.5, alpha: float = 0.05, power: f
 
     n = int(np.ceil(TTestPower().solve_power(effect_size=effect_size, alpha=alpha, power=power, alternative="two-sided")))
     result = AnalysisResult(title="Sample Size for Paired t Test", analysis_type="power_paired_t", params={"effect_size": effect_size, "alpha": alpha, "power": power})
-    result.add_table("Sample Size", pd.DataFrame([{"Effect Size (dz)": effect_size, "Alpha": alpha, "Power": power, "Pairs": n, "Total Observations": 2 * n}]))
+    result.add_table("Sample Size", pl.DataFrame([{"Effect Size (dz)": effect_size, "Alpha": alpha, "Power": power, "Pairs": n, "Total Observations": 2 * n}]))
     result.summary = f"Requires {n} pairs ({2 * n} observations)."
     return result
 
@@ -180,7 +180,7 @@ def sample_size_equivalence(
         raise ValueError("The equivalence margin must exceed the absolute difference.")
     n = int(np.ceil(2 * ((z_alpha + z_power) / effect) ** 2))
     result = AnalysisResult(title="Sample Size for Equivalence Test", analysis_type="power_equivalence", params={"difference": difference, "margin": margin, "standard_deviation": standard_deviation, "alpha": alpha, "power": power})
-    result.add_table("Sample Size", pd.DataFrame([{"Difference": difference, "Margin": margin, "Std Dev": standard_deviation, "Alpha": alpha, "Power": power, "N per Group": n, "Total N": 2 * n}]))
+    result.add_table("Sample Size", pl.DataFrame([{"Difference": difference, "Margin": margin, "Std Dev": standard_deviation, "Alpha": alpha, "Power": power, "N per Group": n, "Total N": 2 * n}]))
     result.summary = f"Requires {n} observations per group."
     return result
 
@@ -202,7 +202,7 @@ def sample_size_variance(
         chi_alpha = scipy_stats.chi2.ppf(1 - alpha, n - 1)
         target_power = float(scipy_stats.chi2.sf(chi_alpha / ratio, n - 1))
     result = AnalysisResult(title="Sample Size for One Variance", analysis_type="power_variance", params={"ratio": ratio, "alpha": alpha, "power": power})
-    result.add_table("Sample Size", pd.DataFrame([{"Variance Ratio": ratio, "Alpha": alpha, "Power": power, "N": n}]))
+    result.add_table("Sample Size", pl.DataFrame([{"Variance Ratio": ratio, "Alpha": alpha, "Power": power, "N": n}]))
     result.summary = f"Requires {n} observations to detect a variance ratio of {ratio:g}."
     return result
 
@@ -224,7 +224,7 @@ def power_curve(
     sample_sizes = np.arange(2, max(3, max_n + 1))
     solver = TTestIndPower()
     powers = [float(solver.power(effect_size=effect_size, nobs1=int(n), alpha=alpha, ratio=ratio, alternative="two-sided")) for n in sample_sizes]
-    table = pd.DataFrame({"N per Group": sample_sizes, "Power": powers})
+    table = pl.DataFrame({"N per Group": sample_sizes, "Power": powers})
     result = AnalysisResult(title="Power Curve: Two-Sample t Test", analysis_type="power_curve", params={"effect_size": effect_size, "alpha": alpha, "max_n": max_n, "ratio": ratio})
     result.add_table("Power Curve", table)
     result.add_plot("line", {"x": "N per Group", "y": "Power"}, title="Power Curve", data=table)

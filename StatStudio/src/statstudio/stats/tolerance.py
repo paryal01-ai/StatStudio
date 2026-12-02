@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy import stats
 
 from statstudio.stats.results import AnalysisResult
@@ -23,8 +23,13 @@ def _normal_factor(n: int, coverage: float, confidence: float, sided: str) -> fl
     return float(z_value * math.sqrt((n - 1) * (1 + 1 / n) / chi_value))
 
 
+def _values(series: pl.Series) -> np.ndarray:
+    raw = series.cast(pl.Float64, strict=False).to_numpy()
+    return raw[~np.isnan(raw)]
+
+
 def tolerance_interval(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     column: str,
     coverage: float = 0.95,
     confidence: float = 0.95,
@@ -38,7 +43,7 @@ def tolerance_interval(
     if sided not in {"two-sided", "lower", "upper"}:
         raise ValueError("sided must be two-sided, lower, or upper.")
     method = method.lower()
-    values = pd.to_numeric(df[column], errors="coerce").dropna().to_numpy(dtype=float)
+    values = _values(df[column])
     n = len(values)
     if n < 2:
         raise ValueError("At least two observations are required.")
@@ -85,7 +90,7 @@ def tolerance_interval(
         mean = float(np.mean(values))
         std = float(np.std(values, ddof=1))
         method_label = "Nonparametric tolerance interval"
-    table = pd.DataFrame([{
+    table = pl.DataFrame([{
         "Method": method_label,
         "N": n,
         "Mean": mean,
@@ -141,7 +146,7 @@ def sample_size_tolerance(
     )
     result.add_table(
         "Sample Size",
-        pd.DataFrame([{
+        pl.DataFrame([{
             "N": n,
             "Std Dev": standard_deviation,
             "Margin": margin,

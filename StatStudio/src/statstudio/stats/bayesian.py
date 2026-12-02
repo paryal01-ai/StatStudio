@@ -4,8 +4,9 @@ import math
 from typing import Any, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
+from statstudio.core import dtypes
 from statstudio.stats.results import AnalysisResult
 
 
@@ -21,20 +22,34 @@ def _backend():
     return pm, az
 
 
-def _clean_numeric(df: pd.DataFrame, columns: Sequence[str]) -> pd.DataFrame:
+def _complete_frame(frame: pl.DataFrame, columns: Sequence[str]) -> pl.DataFrame:
+    expressions = []
+    for column in columns:
+        dtype = frame.schema[column]
+        if dtypes.is_float(dtype):
+            expressions.append(pl.col(column).is_finite().fill_null(False))
+        else:
+            expressions.append(pl.col(column).is_not_null())
+    if not expressions:
+        return frame
+    return frame.filter(pl.all_horizontal(expressions))
+
+
+def _clean_numeric(df: pl.DataFrame, columns: Sequence[str]) -> pl.DataFrame:
     missing = [column for column in columns if column not in df.columns]
     if missing:
         raise KeyError(f"Missing columns: {', '.join(missing)}")
-    frame = df.loc[:, list(columns)].copy()
-    for column in columns:
-        frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    frame = frame.replace([np.inf, -np.inf], np.nan).dropna()
+    columns = list(columns)
+    frame = df.select(columns).with_columns(
+        [pl.col(column).cast(pl.Float64, strict=False) for column in columns]
+    )
+    frame = _complete_frame(frame, columns)
     if len(frame) < 8:
         raise ValueError("At least eight complete observations are required for a Bayesian model.")
     return frame
 
 
-def _clean_regression(frame: pd.DataFrame, response: str, predictors: Sequence[str]) -> tuple[pd.DataFrame, list[str]]:
+def _clean_regression(frame: pl.DataFrame, response: str, predictors: Sequence[str]) -> tuple[pl.DataFrame, list[str]]:
     predictors = [predictor for predictor in dict.fromkeys(predictors) if predictor != response]
     if not predictors:
         raise ValueError("Select at least one predictor.")
@@ -48,22 +63,23 @@ def _clean_regression(frame: pd.DataFrame, response: str, predictors: Sequence[s
 
 
 def _clean_binary(
-    frame: pd.DataFrame,
+    frame: pl.DataFrame,
     response: str,
     predictors: Sequence[str] = (),
     event_level: str | None = None,
-) -> tuple[pd.DataFrame, np.ndarray, list[str]]:
+) -> tuple[pl.DataFrame, np.ndarray, list[str]]:
     if response not in frame.columns:
         raise KeyError(response)
     columns = [response, *[str(predictor) for predictor in predictors if str(predictor) != response]]
     missing = [column for column in columns if column not in frame.columns]
     if missing:
         raise KeyError(f"Missing columns: {', '.join(missing)}")
-    work = frame.loc[:, list(dict.fromkeys(columns))].copy()
-    numeric = pd.to_numeric(work[response], errors="coerce")
-    values = numeric.dropna()
-    if len(values) and set(values.unique()).issubset({0.0, 1.0}):
-        if set(values.unique()) != {0.0, 1.0}:
+    work = frame.select(list(dict.fromkeys(columns)))
+    numeric = work[response].cast(pl.Float64, strict=False)
+    values = numeric.drop_nulls()
+    unique_values = set(values.unique().to_list())
+    if len(values) and unique_values.issubset({0.0, 1.0}):
+        if unique_values != {0.0, 1.0}:
             raise ValueError("Logistic regression requires both response classes 0 and 1.")
         levels = ["0", "1"]
         if event_level is not None:
@@ -75,14 +91,14 @@ def _clean_binary(
             if selected != "1":
                 levels = ["1", "0"]
         event_value = float(levels[1])
-        converted = (numeric == event_value).astype(float)
-        converted[numeric.isna()] = np.nan
-        work[response] = converted
+        converted = (numeric == event_value).cast(pl.Float64)
+        work = work.with_columns(converted.alias(response))
     else:
-        text = work[response].astype("string")
-        work = work.loc[text.notna()]
-        text = text.loc[text.notna()]
-        levels = sorted(pd.unique(text).tolist())
+        text = work[response].cast(pl.Utf8)
+        keep = text.is_not_null()
+        work = work.filter(keep)
+        text = text.filter(keep)
+        levels = sorted(set(text.to_list()))
         if len(levels) != 2:
             raise ValueError(f"Logistic regression requires exactly two response levels; found {len(levels)}.")
         if event_level is not None:
@@ -90,33 +106,35 @@ def _clean_binary(
             if selected not in levels:
                 raise ValueError(f"Event level {selected!r} is not present in {response!r}.")
             levels = [level for level in levels if level != selected] + [selected]
-        work[response] = (text == levels[1]).astype(int)
-    work = work.replace([np.inf, -np.inf], np.nan).dropna()
+        work = work.with_columns((text == levels[1]).cast(pl.Int64).alias(response))
+    work = _complete_frame(work, list(work.columns))
     if len(work) < 8:
         raise ValueError("At least eight complete observations are required for a Bayesian model.")
-    return work, work[response].to_numpy(dtype=int), [str(level) for level in levels]
+    return work, work[response].cast(pl.Int64).to_numpy(), [str(level) for level in levels]
 
 
-def _clean_group(frame: pd.DataFrame, response: str, group: str, minimum: int = 2) -> tuple[pd.DataFrame, np.ndarray, list[str]]:
+def _clean_group(frame: pl.DataFrame, response: str, group: str, minimum: int = 2) -> tuple[pl.DataFrame, np.ndarray, list[str]]:
     if response not in frame.columns:
         raise KeyError(response)
     if group not in frame.columns:
         raise KeyError(group)
     if group == response:
         raise ValueError("The grouping column must be different from the response.")
-    cleaned = frame.loc[:, [response, group]].copy()
-    cleaned[response] = pd.to_numeric(cleaned[response], errors="coerce")
-    cleaned = cleaned.replace([np.inf, -np.inf], np.nan).dropna()
-    levels = sorted(cleaned[group].astype(str).unique().tolist())
+    cleaned = frame.select(list(dict.fromkeys([response, group])))
+    cleaned = cleaned.with_columns(pl.col(response).cast(pl.Float64, strict=False))
+    cleaned = _complete_frame(cleaned, [response, group])
+    levels = sorted(cleaned[group].cast(pl.Utf8).unique().to_list())
     if len(levels) < minimum:
         raise ValueError(f"The grouping column needs at least {minimum} levels.")
-    labels = cleaned[group].astype(str)
-    cleaned["__group_index__"] = labels.map({level: index for index, level in enumerate(levels)}).astype(int)
+    mapping = {level: index for index, level in enumerate(levels)}
+    cleaned = cleaned.with_columns(
+        pl.col(group).cast(pl.Utf8).replace_strict(mapping, return_dtype=pl.Int64).alias("__group_index__")
+    )
     if len(cleaned) < 8:
         raise ValueError("At least eight complete observations are required for a Bayesian model.")
     if cleaned[response].std(ddof=0) == 0:
         raise ValueError("The response column must vary.")
-    return cleaned, cleaned["__group_index__"].to_numpy(dtype=int), levels
+    return cleaned, cleaned["__group_index__"].to_numpy(), levels
 
 
 def _check_sampling(draws: int, tune: int, chains: int, target_accept: float) -> None:
@@ -277,7 +295,7 @@ def _convergence(summary, variables: Sequence[str]) -> tuple[float, float, float
     )
 
 
-def _diagnostics_table(idata, summary, variables: Sequence[str]) -> pd.DataFrame:
+def _diagnostics_table(idata, summary, variables: Sequence[str]) -> pl.DataFrame:
     max_rhat, min_ess_bulk, min_ess_tail, max_mcse = _convergence(summary, variables)
     try:
         diverging = int(idata.sample_stats["diverging"].sum().item())
@@ -305,7 +323,12 @@ def _diagnostics_table(idata, summary, variables: Sequence[str]) -> pd.DataFrame
         ("Maximum MCSE", max_mcse),
         ("Convergence warning", "; ".join(warnings) if warnings else "None"),
     ]
-    return pd.DataFrame(rows, columns=["Diagnostic", "Value"])
+    return pl.DataFrame(
+        {
+            "Diagnostic": [row[0] for row in rows],
+            "Value": pl.Series([row[1] for row in rows], dtype=pl.Object),
+        }
+    )
 
 
 def _fit_table(
@@ -318,7 +341,7 @@ def _fit_table(
     hdi_prob: float,
     extra: Sequence[tuple[str, Any]] = (),
     term_label: str = "Predictors",
-) -> pd.DataFrame:
+) -> pl.DataFrame:
     rows: list[tuple[str, Any]] = [
         ("N", n_observations),
         (term_label, terms),
@@ -348,13 +371,18 @@ def _fit_table(
         )
     except Exception:
         pass
-    return pd.DataFrame(rows, columns=["Metric", "Value"])
+    return pl.DataFrame(
+        {
+            "Metric": [row[0] for row in rows],
+            "Value": pl.Series([row[1] for row in rows], dtype=pl.Object),
+        }
+    )
 
 
-def _specification_table(likelihood: str, priors: Sequence[str]) -> pd.DataFrame:
+def _specification_table(likelihood: str, priors: Sequence[str]) -> pl.DataFrame:
     rows = [("Likelihood", likelihood)]
     rows.extend((f"Prior {index + 1}", prior) for index, prior in enumerate(priors))
-    return pd.DataFrame(rows, columns=["Model Component", "Specification"])
+    return pl.DataFrame(rows, schema=["Model Component", "Specification"], orient="row")
 
 
 def _coefficient_row(
@@ -382,7 +410,7 @@ def _coefficient_row(
     return row
 
 
-def _posterior_long(idata, arrays: Sequence[tuple[str, np.ndarray]]) -> pd.DataFrame:
+def _posterior_long(idata, arrays: Sequence[tuple[str, np.ndarray]]) -> pl.DataFrame:
     chains = int(idata.posterior.sizes.get("chain", 1))
     draws = int(idata.posterior.sizes.get("draw", 0))
     chain_values = np.repeat(np.arange(chains), draws)
@@ -393,26 +421,30 @@ def _posterior_long(idata, arrays: Sequence[tuple[str, np.ndarray]]) -> pd.DataF
         columns = [values] if values.ndim == 1 else [values[:, index] for index in range(values.shape[1])]
         for column in columns:
             frames.append(
-                pd.DataFrame(
+                pl.DataFrame(
                     {
-                        "Parameter": label,
+                        "Parameter": [label] * len(chain_values),
                         "Chain": chain_values,
                         "Draw": draw_values,
                         "Value": column.reshape(-1),
                     }
                 )
             )
-    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["Parameter", "Chain", "Draw", "Value"])
+    if frames:
+        return pl.concat(frames)
+    return pl.DataFrame(
+        schema={"Parameter": pl.Utf8, "Chain": pl.Int64, "Draw": pl.Int64, "Value": pl.Float64}
+    )
 
 
-def _forest_frame(rows: Sequence[dict[str, Any]]) -> pd.DataFrame:
-    return pd.DataFrame(
+def _forest_frame(rows: Sequence[dict[str, Any]]) -> pl.DataFrame:
+    return pl.DataFrame(
         [{"Term": row["Term"], "Mean": row["Mean"], "HDI Low": row["HDI Low"], "HDI High": row["HDI High"]} for row in rows]
     )
 
 
-def _ppc_frame(observed: np.ndarray, predicted: np.ndarray, lower: np.ndarray, upper: np.ndarray) -> pd.DataFrame:
-    return pd.DataFrame(
+def _ppc_frame(observed: np.ndarray, predicted: np.ndarray, lower: np.ndarray, upper: np.ndarray) -> pl.DataFrame:
+    return pl.DataFrame(
         {
             "Index": np.arange(1, len(observed) + 1),
             "Observed": np.asarray(observed, dtype=float),
@@ -429,7 +461,7 @@ def _interval(values: np.ndarray, probability: float) -> tuple[np.ndarray, np.nd
 
 
 def bayesian_linear_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     *,
@@ -449,8 +481,8 @@ def bayesian_linear_regression(
     _check_sampling(draws, tune, chains, target_accept)
     frame, predictors = _clean_regression(df, response, predictors)
 
-    x = frame[predictors].to_numpy(dtype=float)
-    y = frame[response].to_numpy(dtype=float)
+    x = frame.select(predictors).to_numpy().astype(float)
+    y = frame[response].to_numpy().astype(float)
     x_mean = x.mean(axis=0)
     x_sd = x.std(axis=0, ddof=0)
     x_sd[x_sd == 0] = 1.0
@@ -483,9 +515,9 @@ def bayesian_linear_regression(
         _coefficient_row(predictor, beta_raw[:, index], summary, f"beta[{index}]", hdi_prob)
         for index, predictor in enumerate(predictors)
     )
-    coefficient_frame = pd.DataFrame(rows)
+    coefficient_frame = pl.DataFrame(rows)
     low_label, high_label = _interval_labels(hdi_prob)
-    coefficient_frame = coefficient_frame.rename(columns={"HDI Low": low_label, "HDI High": high_label})
+    coefficient_frame = coefficient_frame.rename({"HDI Low": low_label, "HDI High": high_label})
 
     y_hat = alpha_raw[:, None] + beta_raw @ x.T
     residual = y[None, :] - y_hat
@@ -561,7 +593,7 @@ def bayesian_linear_regression(
 
 
 def bayesian_logistic_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     *,
@@ -590,8 +622,8 @@ def bayesian_logistic_regression(
     constant = [column for column in predictors if frame[column].std(ddof=0) == 0]
     if constant:
         raise ValueError(f"Predictors must vary: {', '.join(constant)}")
-    y = frame[response].to_numpy(dtype=int)
-    x = frame[predictors].to_numpy(dtype=float)
+    y = frame[response].cast(pl.Int64).to_numpy()
+    x = frame.select(predictors).to_numpy().astype(float)
     x_mean = x.mean(axis=0)
     x_sd = x.std(axis=0, ddof=0)
     x_sd[x_sd == 0] = 1.0
@@ -616,9 +648,9 @@ def bayesian_logistic_regression(
         _coefficient_row(predictor, beta_raw[:, index], summary, f"beta[{index}]", hdi_prob, exponential=True)
         for index, predictor in enumerate(predictors)
     )
-    coefficient_frame = pd.DataFrame(rows)
+    coefficient_frame = pl.DataFrame(rows)
     low_label, high_label = _interval_labels(hdi_prob)
-    coefficient_frame = coefficient_frame.rename(columns={"HDI Low": low_label, "HDI High": high_label})
+    coefficient_frame = coefficient_frame.rename({"HDI Low": low_label, "HDI High": high_label})
 
     logits = alpha_raw[:, None] + beta_raw @ x.T
     probabilities = expit(logits)
@@ -676,7 +708,7 @@ def bayesian_logistic_regression(
     result.add_table("MCMC Diagnostics", diagnostics)
     result.add_table("Model Specification", specification)
     result.add_plot("bayes_trace", {"parameters": ["Intercept", *predictors]}, title="Posterior Trace", data=trace)
-    forest = pd.DataFrame(
+    forest = pl.DataFrame(
         [
             {
                 "Term": row["Term"],
@@ -704,7 +736,7 @@ def bayesian_logistic_regression(
 
 
 def bayesian_two_sample(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     group: str,
     *,
@@ -729,7 +761,7 @@ def bayesian_two_sample(
     frame, group_index, levels = _clean_group(df, response, group, minimum=2)
     if len(levels) != 2:
         raise ValueError("The Bayesian two-sample comparison requires exactly two groups.")
-    y = frame[response].to_numpy(dtype=float)
+    y = frame[response].to_numpy().astype(float)
     scale = float(y.std(ddof=0)) or 1.0
     center = float(y.mean())
 
@@ -848,7 +880,7 @@ def bayesian_two_sample(
             warning = "Baseline is zero or too close to zero for a relative comparison."
         elif baseline_low <= 0 <= baseline_high:
             warning = "Baseline interval includes zero; relative improvement is unstable."
-        improvement_frame = pd.DataFrame(
+        improvement_frame = pl.DataFrame(
             [
                 {
                     "Comparison": comparison_label,
@@ -887,8 +919,8 @@ def bayesian_two_sample(
             "improvement_direction": improvement_direction,
         },
     )
-    result.add_table("Group Means", pd.DataFrame(group_rows))
-    result.add_table("Difference", pd.DataFrame([difference_row]))
+    result.add_table("Group Means", pl.DataFrame(group_rows))
+    result.add_table("Difference", pl.DataFrame([difference_row]))
     if improvement_frame is not None:
         result.add_table("Probability of Improvement", improvement_frame)
     result.add_table("Model Fit", fit_frame)
@@ -923,7 +955,7 @@ def bayesian_two_sample(
 
 
 def bayesian_oneway_anova(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     factor: str,
     *,
@@ -942,7 +974,7 @@ def bayesian_oneway_anova(
     hdi_prob = _check_hdi(hdi_prob)
     _check_sampling(draws, tune, chains, target_accept)
     frame, group_index, levels = _clean_group(df, response, factor, minimum=2)
-    y = frame[response].to_numpy(dtype=float)
+    y = frame[response].to_numpy().astype(float)
     scale = float(y.std(ddof=0)) or 1.0
     center = float(y.mean())
 
@@ -1000,7 +1032,7 @@ def bayesian_oneway_anova(
 
     group_sd_low, group_sd_high = _hdi(between_sd, hdi_prob)
     icc_low, icc_high = _hdi(icc, hdi_prob)
-    variance_frame = pd.DataFrame(
+    variance_frame = pl.DataFrame(
         [
             {
                 "Component": "Between-group SD",
@@ -1092,8 +1124,8 @@ def bayesian_oneway_anova(
             "levels": levels,
         },
     )
-    result.add_table("Group Means", pd.DataFrame(group_rows))
-    result.add_table("Pairwise Differences", pd.DataFrame(pairwise_rows))
+    result.add_table("Group Means", pl.DataFrame(group_rows))
+    result.add_table("Pairwise Differences", pl.DataFrame(pairwise_rows))
     result.add_table("Variance Components", variance_frame)
     result.add_table("Model Fit", fit_frame)
     result.add_table("MCMC Diagnostics", diagnostics)
@@ -1117,7 +1149,7 @@ def bayesian_oneway_anova(
 
 
 def bayesian_hierarchical_regression(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     predictors: Sequence[str],
     group: str,
@@ -1150,30 +1182,33 @@ def bayesian_hierarchical_regression(
     if missing:
         raise KeyError(f"Missing columns: {', '.join(missing)}")
 
-    work = df.loc[:, columns].copy()
-    for column in [response, *predictors]:
-        work[column] = pd.to_numeric(work[column], errors="coerce")
-    work[group] = work[group].astype("string")
-    work = work.replace([np.inf, -np.inf], np.nan).dropna()
-    work[group] = work[group].astype(str)
+    work = df.select(columns)
+    work = work.with_columns(
+        [pl.col(column).cast(pl.Float64, strict=False) for column in [response, *predictors]]
+    )
+    work = work.with_columns(pl.col(group).cast(pl.Utf8).alias(group))
+    work = _complete_frame(work, columns)
     if len(work) < 8:
         raise ValueError("At least eight complete observations are required for a Bayesian model.")
-    levels = sorted(work[group].unique().tolist())
+    levels = sorted(work[group].unique().to_list())
     if len(levels) < 2:
         raise ValueError("The grouping column needs at least two levels.")
     counts = work[group].value_counts()
-    if int(counts.min()) < 2:
+    if int(counts["count"].min()) < 2:
         raise ValueError("Each group needs at least two complete observations.")
     if work[response].std(ddof=0) == 0:
         raise ValueError("The response column must vary.")
     constant = [column for column in predictors if work[column].std(ddof=0) == 0]
     if constant:
         raise ValueError(f"Predictors must vary: {', '.join(constant)}")
-    work["__group_index__"] = work[group].map({level: index for index, level in enumerate(levels)}).astype(int)
+    mapping = {level: index for index, level in enumerate(levels)}
+    work = work.with_columns(
+        work[group].replace_strict(mapping, return_dtype=pl.Int64).alias("__group_index__")
+    )
 
-    x = work[predictors].to_numpy(dtype=float)
-    y = work[response].to_numpy(dtype=float)
-    group_index = work["__group_index__"].to_numpy(dtype=int)
+    x = work.select(predictors).to_numpy().astype(float)
+    y = work[response].to_numpy().astype(float)
+    group_index = work["__group_index__"].to_numpy()
     x_mean = x.mean(axis=0)
     x_sd = x.std(axis=0, ddof=0)
     x_sd[x_sd == 0] = 1.0
@@ -1235,7 +1270,7 @@ def bayesian_hierarchical_regression(
         _coefficient_row(predictor, beta_raw[:, index], summary, f"beta[{index}]", hdi_prob)
         for index, predictor in enumerate(predictors)
     )
-    coefficient_frame = pd.DataFrame(rows).rename(columns={"HDI Low": low_label, "HDI High": high_label})
+    coefficient_frame = pl.DataFrame(rows).rename({"HDI Low": low_label, "HDI High": high_label})
 
     group_rows = []
     for index, level in enumerate(levels):
@@ -1251,7 +1286,7 @@ def bayesian_hierarchical_regression(
                 "ESS Bulk": _summary_stat(summary, f"u[{index}]", "ess_bulk"),
             }
         )
-    group_frame = pd.DataFrame(group_rows)
+    group_frame = pl.DataFrame(group_rows)
 
     pairwise_rows = []
     for first in range(n_groups):
@@ -1302,7 +1337,7 @@ def bayesian_hierarchical_regression(
                 high_label: _hdi(slope_sd_raw, hdi_prob)[1],
             }
         )
-    variance_frame = pd.DataFrame(variance_rows)
+    variance_frame = pl.DataFrame(variance_rows)
 
     fit_frame = _fit_table(
         az,
@@ -1354,7 +1389,7 @@ def bayesian_hierarchical_regression(
         trace_arrays.append(("Slope SD", slope_sd_raw))
     trace = _posterior_long(idata, trace_arrays)
     trace_parameters = [label for label, _values in trace_arrays]
-    caterpillar = group_frame.rename(columns={low_label: "HDI Low", high_label: "HDI High"})
+    caterpillar = group_frame.rename({low_label: "HDI Low", high_label: "HDI High"})
 
     result = AnalysisResult(
         title=f"Bayesian Hierarchical Regression: {response}",
@@ -1378,7 +1413,7 @@ def bayesian_hierarchical_regression(
     )
     result.add_table("Fixed Coefficients", coefficient_frame)
     result.add_table("Group Estimates", group_frame)
-    result.add_table("Pairwise Differences", pd.DataFrame(pairwise_rows))
+    result.add_table("Pairwise Differences", pl.DataFrame(pairwise_rows))
     result.add_table("Variance Components", variance_frame)
     result.add_table("Model Fit", fit_frame)
     result.add_table("MCMC Diagnostics", diagnostics)

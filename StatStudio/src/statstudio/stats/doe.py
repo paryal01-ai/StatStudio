@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import statsmodels.formula.api as smf
 from scipy import stats as _scipy_stats
 from scipy.optimize import minimize
@@ -16,6 +16,35 @@ from statstudio.core.table import DataTable
 from statstudio.stats.common import display_formula, p_stars
 from statstudio.stats.profiler import ProfilerFactor, ProfilerSession
 from statstudio.stats.results import AnalysisResult
+
+
+def _predict(model, frame: pl.DataFrame) -> np.ndarray:
+    """Predict from a formula model using a temporary pandas bridge."""
+    predicted = model.predict(frame.to_pandas())
+    return np.asarray(predicted, dtype=float).reshape(-1)
+
+
+def _metric_frame(rows: Sequence[tuple[Any, Any]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "Metric": [str(metric) for metric, _ in rows],
+            "Value": pl.Series([value for _, value in rows], dtype=pl.Object),
+        }
+    )
+
+
+def _abs_correlation(values: np.ndarray) -> np.ndarray:
+    values = np.asarray(values, dtype=float)
+    if values.shape[1] == 0 or values.shape[0] == 0:
+        return np.zeros((values.shape[1], values.shape[1]))
+    centered = values - values.mean(axis=0)
+    scale = values.std(axis=0)
+    denominator = np.outer(scale, scale) * values.shape[0]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        correlation = (centered.T @ centered) / denominator
+    correlation = np.abs(correlation)
+    correlation[~np.isfinite(correlation)] = 0.0
+    return correlation
 
 
 @dataclass
@@ -88,7 +117,7 @@ def _build_design_table(
     for run_index, row in enumerate(expanded, start=1):
         row["Run Order"] = run_index
     columns = ["Std Order", "Run Order", "Replicate", "Point Type"] + [f.name for f in factors]
-    frame = pd.DataFrame(expanded).loc[:, columns]
+    frame = pl.DataFrame(expanded).select(columns)
     table = DataTable(
         frame,
         name=f"{design_type} Design",
@@ -445,34 +474,41 @@ def design_factors(table: DataTable) -> list[Factor]:
     return [Factor(**{k: v for k, v in item.items() if k in {"name", "low", "high", "units"}}) for item in info.get("factors", [])]
 
 
-def _coded_frame(table: DataTable, factors: Sequence[Factor], response: str) -> pd.DataFrame:
+def _coded_frame(table: DataTable, factors: Sequence[Factor], response: str) -> pl.DataFrame:
     frame = table.analysis_df()
-    result = pd.DataFrame(index=frame.index)
+    expressions = []
     for factor in factors:
         if factor.name not in frame.columns:
             raise KeyError(f"Factor column missing: {factor.name}")
-        values = pd.to_numeric(frame[factor.name], errors="coerce")
-        result[factor.name] = (values - factor.center) / factor.half_range if factor.half_range else 0.0
+        if factor.half_range:
+            expressions.append(
+                (
+                    (pl.col(factor.name).cast(pl.Float64, strict=False) - factor.center)
+                    / factor.half_range
+                ).alias(factor.name)
+            )
+        else:
+            expressions.append(pl.lit(0.0).alias(factor.name))
     if response not in frame.columns:
         raise KeyError(f"Response column missing: {response}")
-    result[response] = pd.to_numeric(frame[response], errors="coerce")
+    expressions.append(pl.col(response).cast(pl.Float64, strict=False).alias(response))
     if "Block" in frame.columns:
-        result["Block"] = frame["Block"].astype(str)
-    return result.dropna()
+        expressions.append(pl.col("Block").cast(pl.Utf8).alias("Block"))
+    return frame.select(expressions).drop_nulls()
 
 
 def _model_terms(
     factors: Sequence[Factor],
     order: int,
     include_block: bool = False,
-    frame: pd.DataFrame | None = None,
+    frame: pl.DataFrame | None = None,
 ) -> list[str]:
     names = [f.name for f in factors]
     terms = [_q(name) for name in names]
     if order >= 2:
         terms.extend(f"{_q(first)}:{_q(second)}" for first, second in itertools.combinations(names, 2))
         quadratic = [
-            name for name in names if frame is None or frame[name].nunique(dropna=True) > 2
+            name for name in names if frame is None or frame[name].n_unique() > 2
         ]
         terms.extend(f'I({_q(name)}**2)' for name in quadratic)
     if order >= 3:
@@ -491,7 +527,7 @@ def fit_design_model(table: DataTable, response: str, order: int = 2):
         raise ValueError("This table has no DOE design metadata.")
     frame = _coded_frame(table, factors, response)
     formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order, frame=frame))
-    model = smf.ols(formula, data=frame).fit()
+    model = smf.ols(formula, data=frame.to_pandas()).fit()
     return model, factors, frame
 
 
@@ -515,26 +551,28 @@ def analyze_design(
     if order not in {1, 2, 3}:
         raise ValueError("Model order must be 1 (main), 2 (full quadratic), or 3 (quadratic plus three-way interactions, without cubic terms).")
     frame = _coded_frame(table, factors, response)
-    include_block = "Block" in frame.columns and frame["Block"].nunique(dropna=True) > 1
+    include_block = "Block" in frame.columns and frame["Block"].n_unique() > 1
     terms = _model_terms(factors, order, include_block=include_block, frame=frame)
-    if len(frame) <= len(terms) + 1:
+    if frame.height <= len(terms) + 1:
         raise ValueError("Not enough runs to fit the requested model with residual degrees of freedom.")
     formula = f"{_q(response)} ~ " + " + ".join(terms)
-    model = smf.ols(formula, data=frame).fit()
-    coefficients = pd.DataFrame(
+    model = smf.ols(formula, data=frame.to_pandas()).fit()
+    coefficients = pl.DataFrame(
         {
             "Term": [display_formula(name) for name in model.params.index],
-            "Estimate": model.params.values,
-            "Std Error": model.bse.values,
-            "t": model.tvalues.values,
-            "p-value": model.pvalues.values,
+            "Estimate": np.asarray(model.params),
+            "Std Error": np.asarray(model.bse),
+            "t": np.asarray(model.tvalues),
+            "p-value": np.asarray(model.pvalues),
             "Effect": [_effect_value(name, value) for name, value in model.params.items()],
-            "Significance": [p_stars(p) for p in model.pvalues.values],
+            "Significance": [p_stars(p) for p in np.asarray(model.pvalues)],
         }
     )
-    effects = coefficients.loc[coefficients["Term"] != "Intercept"].copy()
-    effects["Abs t"] = effects["t"].abs()
-    effects = effects.sort_values("Abs t", ascending=False)
+    effects = (
+        coefficients.filter(pl.col("Term") != "Intercept")
+        .with_columns(pl.col("t").abs().alias("Abs t"))
+        .sort("Abs t", descending=True)
+    )
     result = AnalysisResult(
         title=f"DOE Analysis: {response}",
         analysis_type="doe_analysis",
@@ -542,13 +580,13 @@ def analyze_design(
         source_table=table.name,
     )
     result.add_table("Model Coefficients", coefficients)
-    result.add_table("Effects (sorted by |t|)", effects.reset_index(drop=True))
+    result.add_table("Effects (sorted by |t|)", effects)
     result.add_table(
         "Model Metrics",
-        pd.DataFrame(
+        _metric_frame(
             [
                 ("Design", design_info(table).get("design_type", "DOE") if design_info(table) else "DOE"),
-                ("Runs", len(frame)),
+                ("Runs", frame.height),
                 ("Model terms", len(terms)),
                 ("R-squared", model.rsquared),
                 ("Adjusted R-squared", model.rsquared_adj),
@@ -557,18 +595,17 @@ def analyze_design(
                 ("RMSE", float(np.sqrt(model.mse_resid))),
                 ("AIC", model.aic),
                 ("BIC", model.bic),
-            ],
-            columns=["Metric", "Value"],
+            ]
         ),
     )
     try:
         anova = anova_lm(model, typ=2).reset_index().rename(columns={"index": "Source"})
         anova["Source"] = anova["Source"].map(display_formula)
-        result.add_table("ANOVA", anova)
+        result.add_table("ANOVA", pl.from_pandas(anova))
     except Exception:
         pass
     alias = _alias_table(model)
-    if not alias.empty:
+    if not alias.is_empty():
         result.add_table("Alias Structure", alias)
     lack_of_fit = _lack_of_fit_table(frame, factors, response, model)
     if lack_of_fit is not None:
@@ -578,7 +615,7 @@ def analyze_design(
     result.add_table("Main Effects", main_effects)
     result.add_plot("main_effects", {"factor": "Factor", "level": "Level", "response": "Predicted"}, title="Main Effects", data=main_effects)
     interactions = _interaction_frame(model, factors)
-    if not interactions.empty:
+    if not interactions.is_empty():
         result.add_table("Interaction Predictions", interactions)
         result.add_plot("interaction", {"factor1": "Factor 1", "level1": "Level 1", "factor2": "Factor 2", "level2": "Level 2", "response": "Predicted"}, title="Interaction Plots", data=interactions)
     if len(factors) >= 2:
@@ -606,10 +643,10 @@ def analyze_design(
         result.add_table("Optimized Settings", optimum)
         result.summary = (
             f"{model.rsquared:.4f} R-squared, model p = {model.f_pvalue:.4g}. "
-            f"Optimum predicted {response}: {optimum['Predicted Response'].iloc[0]:.6g}."
+            f"Optimum predicted {response}: {float(optimum['Predicted Response'][0]):.6g}."
         )
     else:
-        result.summary = f"{model.rsquared:.4f} R-squared, adjusted R² = {model.rsquared_adj:.4f}, model p = {model.f_pvalue:.4g}, N = {len(frame)}."
+        result.summary = f"{model.rsquared:.4f} R-squared, adjusted R² = {model.rsquared_adj:.4f}, model p = {model.f_pvalue:.4g}, N = {frame.height}."
     info = design_info(table) or {}
     notes = []
     if info.get("resolution"):
@@ -624,18 +661,18 @@ def analyze_design(
     return result
 
 
-def _alias_table(model) -> pd.DataFrame:
-    exog = pd.DataFrame(model.model.exog, columns=model.model.exog_names)
-    correlation = exog.corr().abs()
+def _alias_table(model) -> pl.DataFrame:
+    values = np.asarray(model.model.exog, dtype=float)
+    columns = list(model.model.exog_names)
     rows = []
-    columns = list(correlation.columns)
-    for first_index, first in enumerate(columns):
-        for second in columns[first_index + 1:]:
-            value = correlation.loc[first, second]
-            if pd.notna(value) and value >= 0.999:
-                rows.append({"Term 1": display_formula(first), "Term 2": display_formula(second), "Absolute correlation": float(value)})
+    if values.shape[1] >= 2:
+        correlation = _abs_correlation(values)
+        for first_index, first in enumerate(columns):
+            for second_index, second in enumerate(columns[first_index + 1:], start=first_index + 1):
+                value = correlation[first_index, second_index]
+                if np.isfinite(value) and value >= 0.999:
+                    rows.append({"Term 1": display_formula(first), "Term 2": display_formula(second), "Absolute correlation": float(value)})
     try:
-        values = exog.to_numpy(dtype=float)
         _, singular, vectors = np.linalg.svd(values, full_matrices=True)
         tolerance = max(values.shape) * np.finfo(float).eps * (singular[0] if singular.size else 1.0)
         for vector in vectors:
@@ -654,17 +691,28 @@ def _alias_table(model) -> pd.DataFrame:
             rows.append({"Term 1": expression, "Term 2": "Exact dependency", "Absolute correlation": 1.0})
     except Exception:
         pass
-    return pd.DataFrame(rows)
+    if not rows:
+        return pl.DataFrame(
+            schema={
+                "Term 1": pl.Utf8,
+                "Term 2": pl.Utf8,
+                "Absolute correlation": pl.Float64,
+            }
+        )
+    return pl.DataFrame(rows)
 
 
-def _lack_of_fit_table(frame: pd.DataFrame, factors: Sequence[Factor], response: str, model) -> pd.DataFrame | None:
+def _lack_of_fit_table(frame: pl.DataFrame, factors: Sequence[Factor], response: str, model) -> pl.DataFrame | None:
     factor_columns = [factor.name for factor in factors]
-    groups = frame.groupby(factor_columns, dropna=False)[response]
-    sizes = groups.size()
-    pure_df = int((sizes - 1).clip(lower=0).sum())
+    groups = frame.group_by(factor_columns).agg(
+        pl.col(response).count().alias("__n__"),
+        ((pl.col(response) - pl.col(response).mean()) ** 2).sum().alias("__sse__"),
+    )
+    sizes = groups["__n__"].to_list()
+    pure_df = int(sum(max(0, int(size) - 1) for size in sizes))
     if pure_df <= 0:
         return None
-    pure_sse = float(sum(((chunk - chunk.mean()) ** 2).sum() for _, chunk in groups))
+    pure_sse = float(groups["__sse__"].sum())
     lack_df = int(model.df_resid - pure_df)
     if lack_df <= 0:
         return None
@@ -673,7 +721,7 @@ def _lack_of_fit_table(frame: pd.DataFrame, factors: Sequence[Factor], response:
     ms_pure = pure_sse / pure_df
     f_value = ms_lack / ms_pure if ms_pure else np.nan
     p_value = float(_scipy_stats.f.sf(f_value, lack_df, pure_df)) if np.isfinite(f_value) else np.nan
-    return pd.DataFrame([
+    return pl.DataFrame([
         {"Source": "Lack of Fit", "SS": lack_sse, "DF": lack_df, "MS": ms_lack, "F": f_value, "p-value": p_value},
         {"Source": "Pure Error", "SS": pure_sse, "DF": pure_df, "MS": ms_pure, "F": np.nan, "p-value": np.nan},
     ])
@@ -698,8 +746,7 @@ def _profiler_session(model, factors: Sequence[Factor], response: str, points: i
             factor.name: factor.coded(float(settings.get(factor.name, factor.center)))
             for factor in factors
         }
-        predicted = model.predict(_settings_frame(factors, coded, model))
-        return float(np.asarray(predicted).reshape(-1)[0])
+        return float(_predict(model, _settings_frame(factors, coded, model))[0])
 
     return ProfilerSession(
         response=response,
@@ -710,15 +757,15 @@ def _profiler_session(model, factors: Sequence[Factor], response: str, points: i
     )
 
 
-def _profiler_frame(model, factors: Sequence[Factor], response: str, points: int = 9) -> pd.DataFrame:
+def _profiler_frame(model, factors: Sequence[Factor], response: str, points: int = 9) -> pl.DataFrame:
     rows = []
     for factor in factors:
         for value in np.linspace(-1.0, 1.0, max(3, points)):
             settings = {item.name: 0.0 for item in factors}
             settings[factor.name] = float(value)
-            predicted = float(model.predict(_settings_frame(factors, settings, model)).iloc[0])
+            predicted = float(_predict(model, _settings_frame(factors, settings, model))[0])
             rows.append({"Factor": factor.name, "Level": factor.actual(float(value)), "Coded": float(value), "Predicted": predicted})
-    return pd.DataFrame(rows)
+    return pl.DataFrame(rows)
 
 
 def prediction_profiler(
@@ -732,7 +779,7 @@ def prediction_profiler(
         raise ValueError("This table has no DOE design metadata.")
     frame = _coded_frame(table, factors, response)
     formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order, frame=frame))
-    model = smf.ols(formula, data=frame).fit()
+    model = smf.ols(formula, data=frame.to_pandas()).fit()
     profiler = _profiler_frame(model, factors, response, points)
     result = AnalysisResult(
         title=f"Prediction Profiler: {response}",
@@ -758,21 +805,23 @@ def prediction_profiler(
     return result
 
 
-def _settings_frame(factors: Sequence[Factor], values: dict[str, float], model=None) -> pd.DataFrame:
+def _settings_frame(factors: Sequence[Factor], values: dict[str, float], model=None) -> pl.DataFrame:
     row = {factor.name: values.get(factor.name, 0.0) for factor in factors}
     if model is not None and any("Block" in str(name) for name in getattr(model.model, "exog_names", [])):
         data = getattr(model.model, "data", None)
         frame = getattr(data, "frame", None)
-        if isinstance(frame, pd.DataFrame) and "Block" in frame.columns and frame["Block"].notna().any():
-            row["Block"] = sorted(frame["Block"].dropna().unique(), key=str)[0]
-    return pd.DataFrame([row])
+        if frame is not None and hasattr(frame, "columns") and "Block" in frame.columns:
+            blocks = [value for value in frame["Block"].dropna().unique().tolist()]
+            if blocks:
+                row["Block"] = sorted(blocks, key=str)[0]
+    return pl.DataFrame([row])
 
 
-def _main_effects_frame(model, factors: Sequence[Factor], response: str) -> pd.DataFrame:
+def _main_effects_frame(model, factors: Sequence[Factor], response: str) -> pl.DataFrame:
     rows = []
     for factor in factors:
         for level in (-1.0, 1.0):
-            predicted = float(model.predict(_settings_frame(factors, {factor.name: level}, model)).iloc[0])
+            predicted = float(_predict(model, _settings_frame(factors, {factor.name: level}, model))[0])
             rows.append(
                 {
                     "Factor": factor.name,
@@ -781,16 +830,16 @@ def _main_effects_frame(model, factors: Sequence[Factor], response: str) -> pd.D
                     "Predicted": predicted,
                 }
             )
-    return pd.DataFrame(rows)
+    return pl.DataFrame(rows)
 
 
-def _interaction_frame(model, factors: Sequence[Factor]) -> pd.DataFrame:
+def _interaction_frame(model, factors: Sequence[Factor]) -> pl.DataFrame:
     rows = []
     for first, second in itertools.combinations(factors, 2):
         for first_level in (-1.0, 1.0):
             for second_level in (-1.0, 1.0):
                 values = {first.name: first_level, second.name: second_level}
-                predicted = float(model.predict(_settings_frame(factors, values, model)).iloc[0])
+                predicted = float(_predict(model, _settings_frame(factors, values, model))[0])
                 rows.append(
                     {
                         "Factor 1": first.name,
@@ -800,10 +849,10 @@ def _interaction_frame(model, factors: Sequence[Factor]) -> pd.DataFrame:
                         "Predicted": predicted,
                     }
                 )
-    return pd.DataFrame(rows)
+    return pl.DataFrame(rows)
 
 
-def _contour_frame(model, factors: Sequence[Factor], points: int = 25) -> pd.DataFrame:
+def _contour_frame(model, factors: Sequence[Factor], points: int = 25) -> pl.DataFrame:
     first, second = factors[0], factors[1]
     x_values = np.linspace(-1, 1, points)
     y_values = np.linspace(-1, 1, points)
@@ -815,20 +864,18 @@ def _contour_frame(model, factors: Sequence[Factor], points: int = 25) -> pd.Dat
             settings = {factor.name: 0.0 for factor in factors}
             settings[first.name] = float(x)
             settings[second.name] = float(y)
-            row.append(float(model.predict(_settings_frame(factors, settings, model)).iloc[0]))
+            row.append(float(_predict(model, _settings_frame(factors, settings, model))[0]))
         grid.append(row)
     for i, x in enumerate(x_values):
         for j, y in enumerate(y_values):
             rows.append({"Factor 1": float(x), "Factor 2": float(y), "Predicted": grid[i][j]})
-    frame = pd.DataFrame(rows)
-    frame.attrs["grid"] = grid
-    return frame
+    return pl.DataFrame(rows)
 
 
-def _optimize(model, factors: Sequence[Factor], response: str, maximize: bool = True) -> pd.DataFrame:
+def _optimize(model, factors: Sequence[Factor], response: str, maximize: bool = True) -> pl.DataFrame:
     def objective(values: np.ndarray) -> float:
         settings = {factor.name: float(value) for factor, value in zip(factors, values)}
-        predicted = float(model.predict(_settings_frame(factors, settings, model)).iloc[0])
+        predicted = float(_predict(model, _settings_frame(factors, settings, model))[0])
         return -predicted if maximize else predicted
 
     starts = [np.zeros(len(factors))]
@@ -854,42 +901,45 @@ def _optimize(model, factors: Sequence[Factor], response: str, maximize: bool = 
     for factor in factors:
         row[f"{factor.name} (coded)"] = coded[factor.name]
         row[f"{factor.name} (actual)"] = actual[factor.name]
-    return pd.DataFrame([row])
+    return pl.DataFrame([row])
 
 
-def predict_response(table: DataTable, response: str, order: int, settings: dict[str, float]) -> tuple[float, pd.DataFrame]:
+def predict_response(table: DataTable, response: str, order: int, settings: dict[str, float]) -> tuple[float, pl.DataFrame]:
     factors = design_factors(table)
     if not factors:
         raise ValueError("No DOE design metadata.")
     frame = _coded_frame(table, factors, response)
     formula = f"{_q(response)} ~ " + " + ".join(_model_terms(factors, order, frame=frame))
-    model = smf.ols(formula, data=frame).fit()
+    model = smf.ols(formula, data=frame.to_pandas()).fit()
     coded = {factor.name: factor.coded(settings.get(factor.name, factor.center)) for factor in factors}
-    predicted = float(model.predict(_settings_frame(factors, coded, model)).iloc[0])
-    return predicted, pd.DataFrame([settings])
+    predicted = float(_predict(model, _settings_frame(factors, coded, model))[0])
+    return predicted, pl.DataFrame([settings])
 
 
 def assign_blocks(table: DataTable, n_blocks: int) -> DataTable:
     if n_blocks < 1:
         raise ValueError("Number of blocks must be at least one.")
-    frame = table.data.copy()
+    frame = table.data
     factors = design_factors(table)
     block: np.ndarray | None = None
     if factors:
-        coded = pd.DataFrame(
-            {
-                factor.name: (pd.to_numeric(frame[factor.name], errors="coerce") - factor.center) / factor.half_range
-                if factor.half_range
-                else pd.Series(0.0, index=frame.index)
-                for factor in factors
-            },
-            index=frame.index,
-        )
+        expressions = []
+        for factor in factors:
+            if factor.half_range:
+                expressions.append(
+                    (
+                        (pl.col(factor.name).cast(pl.Float64, strict=False) - factor.center)
+                        / factor.half_range
+                    ).alias(factor.name)
+                )
+            else:
+                expressions.append(pl.lit(0.0).alias(factor.name))
+        coded = frame.select(expressions)
         candidates: list[tuple[int, np.ndarray]] = []
         names = [factor.name for factor in factors]
         for size in range(2, len(names) + 1):
             for combination in itertools.combinations(names, size):
-                product = coded[list(combination)].prod(axis=1).to_numpy(dtype=float)
+                product = coded.select(list(combination)).to_numpy().prod(axis=1)
                 if np.unique(np.sign(product)).size > 1:
                     candidates.append((size, np.sign(product)))
         candidates.sort(key=lambda item: item[0], reverse=True)
@@ -901,13 +951,13 @@ def assign_blocks(table: DataTable, n_blocks: int) -> DataTable:
             if all(not np.array_equal(product, other) for other in chosen):
                 chosen.append(product)
         if chosen:
-            codes = np.zeros(len(frame), dtype=int)
+            codes = np.zeros(frame.height, dtype=int)
             for bit, product in enumerate(chosen):
                 codes |= (product >= 0).astype(int) << bit
             block = codes % n_blocks + 1
     if block is None:
-        block = (np.arange(len(frame)) % n_blocks) + 1
-    frame["Block"] = block
+        block = (np.arange(frame.height) % n_blocks) + 1
+    frame = frame.with_columns(pl.Series("Block", block))
     result = DataTable(frame, name=f"{table.name} (Blocked)", source=table.source, specs=table.specs, metadata=copy.deepcopy(table.metadata))
     info = result.metadata.get("design")
     if isinstance(info, dict):
@@ -920,27 +970,39 @@ def fold_over(table: DataTable) -> DataTable:
     factors = design_factors(table)
     if not factors:
         raise ValueError("This table has no DOE design metadata.")
-    frame = table.analysis_df().reset_index(drop=True)
+    frame = table.analysis_df()
     factorial = frame
     if "Point Type" in frame.columns:
-        factorial = frame[frame["Point Type"].astype(str).str.lower().isin({"factorial", "fractional", "screening", "edge"})]
-    if factorial.empty:
+        factorial = frame.filter(
+            pl.col("Point Type")
+            .cast(pl.Utf8)
+            .str.to_lowercase()
+            .is_in({"factorial", "fractional", "screening", "edge"})
+        )
+    if factorial.is_empty():
         factorial = frame
-    mirrored = factorial.copy()
+    mirrored = factorial.clone()
     for factor in factors:
         if factor.name not in mirrored.columns:
             raise KeyError(f"Factor column missing: {factor.name}")
-        mirrored[factor.name] = 2 * factor.center - pd.to_numeric(mirrored[factor.name], errors="coerce")
+        mirrored = mirrored.with_columns(
+            (2 * factor.center - pl.col(factor.name).cast(pl.Float64, strict=False)).alias(factor.name)
+        )
+    factor_names = {factor.name for factor in factors}
+    preserved = {"Std Order", "Run Order", "Replicate", "Point Type", "Block"}
     for column in frame.columns:
         if column not in mirrored.columns:
-            mirrored[column] = np.nan
-        elif column not in [f.name for f in factors] and column not in {"Std Order", "Run Order", "Replicate", "Point Type", "Block"}:
-            mirrored[column] = np.nan
-    combined = pd.concat([frame, mirrored], ignore_index=True)
+            mirrored = mirrored.with_columns(pl.lit(None, dtype=frame.schema[column]).alias(column))
+        elif column not in factor_names and column not in preserved:
+            mirrored = mirrored.with_columns(pl.lit(None, dtype=frame.schema[column]).alias(column))
+    combined = pl.concat([frame, mirrored.select(frame.columns)], how="vertical_relaxed")
+    expressions = []
     if "Std Order" in combined.columns:
-        combined["Std Order"] = np.arange(1, len(combined) + 1)
+        expressions.append(pl.Series("Std Order", np.arange(1, combined.height + 1)))
     if "Run Order" in combined.columns:
-        combined["Run Order"] = np.arange(1, len(combined) + 1)
+        expressions.append(pl.Series("Run Order", np.arange(1, combined.height + 1)))
+    if expressions:
+        combined = combined.with_columns(expressions)
     result = DataTable(combined, name=f"{table.name} (Fold-Over)", source=f"Fold-over of {table.name}", metadata=copy.deepcopy(table.metadata))
     info = result.metadata.get("design")
     if isinstance(info, dict):
@@ -949,16 +1011,23 @@ def fold_over(table: DataTable) -> DataTable:
     return result
 
 
-def _design_matrix(table: DataTable) -> tuple[pd.DataFrame, list[str]]:
+def _design_matrix(table: DataTable) -> tuple[pl.DataFrame, list[str]]:
     factors = design_factors(table)
     if not factors:
         raise ValueError("This table has no DOE design metadata.")
     frame = table.analysis_df()
-    coded = pd.DataFrame(index=frame.index)
+    expressions = []
     for factor in factors:
-        values = pd.to_numeric(frame[factor.name], errors="coerce")
-        coded[factor.name] = (values - factor.center) / factor.half_range if factor.half_range else 0.0
-    coded = coded.dropna()
+        if factor.half_range:
+            expressions.append(
+                (
+                    (pl.col(factor.name).cast(pl.Float64, strict=False) - factor.center)
+                    / factor.half_range
+                ).alias(factor.name)
+            )
+        else:
+            expressions.append(pl.lit(0.0).alias(factor.name))
+    coded = frame.select(expressions).drop_nulls()
     return coded, [f.name for f in factors]
 
 
@@ -969,7 +1038,7 @@ def design_diagnostics(table: DataTable) -> AnalysisResult:
 
         return custom_doe.design_diagnostics(table)
     coded, names = _design_matrix(table)
-    matrix = coded.to_numpy(dtype=float)
+    matrix = coded.to_numpy().astype(float)
     n = matrix.shape[0]
     # Main-effects model matrix with intercept
     X = np.column_stack([np.ones(n), matrix])
@@ -980,16 +1049,24 @@ def design_diagnostics(table: DataTable) -> AnalysisResult:
         d_efficiency = float(100.0 * np.exp(logdet / p) / n) if sign > 0 else np.nan
     except Exception:
         d_efficiency = np.nan
-    lc = coded.copy()
-    lc["Mean"] = 1.0
-    corr = lc.corr().abs().fillna(0.0)
-    np.fill_diagonal(corr.values, 0.0)
-    max_corr = float(np.nanmax(corr.to_numpy())) if corr.size else np.nan
+    lc = coded.with_columns(pl.lit(1.0).alias("Mean"))
+    columns = list(lc.columns)
+    values = lc.to_numpy().astype(float)
+    corr = _abs_correlation(values)
+    np.fill_diagonal(corr, 0.0)
+    max_corr = float(np.nanmax(corr)) if corr.size else np.nan
     worst = None
     if corr.size:
-        stacked = corr.stack()
-        if not stacked.empty:
-            worst = stacked.idxmax()
+        flat_index = int(np.nanargmax(corr))
+        row_index, column_index = np.unravel_index(flat_index, corr.shape)
+        worst = (columns[row_index], columns[column_index])
+    matrix_dict = {
+        columns[row_index]: {
+            columns[column_index]: float(corr[row_index, column_index])
+            for column_index in range(len(columns))
+        }
+        for row_index in range(len(columns))
+    }
     result = AnalysisResult(
         title="Design Diagnostics",
         analysis_type="doe_diagnostics",
@@ -998,7 +1075,7 @@ def design_diagnostics(table: DataTable) -> AnalysisResult:
     )
     result.add_table(
         "Design Summary",
-        pd.DataFrame(
+        _metric_frame(
             [
                 ("Design", info.get("design_type", "DOE")),
                 ("Factors", len(names)),
@@ -1009,11 +1086,10 @@ def design_diagnostics(table: DataTable) -> AnalysisResult:
                 ("D-efficiency", d_efficiency),
                 ("Max |correlation|", max_corr),
                 ("Worst correlation", str(worst) if worst else ""),
-            ],
-            columns=["Metric", "Value"],
+            ]
         ),
     )
-    result.add_plot("correlation_heatmap", {"columns": list(lc.columns), "matrix": lc.corr().to_dict()}, title="Factor Correlation", data=lc.reset_index(drop=True))
+    result.add_plot("correlation_heatmap", {"columns": columns, "matrix": matrix_dict}, title="Factor Correlation", data=lc)
     result.summary = f"{info.get('design_type', 'DOE')} with {n} runs, D-efficiency {d_efficiency:.2f}%, max |correlation| {max_corr:.3f}."
     return result
 
@@ -1057,17 +1133,17 @@ def replicate_design(table: DataTable, replicates: int = 1, randomize: bool = Tr
         raise ValueError("This table has no DOE design metadata.")
     if replicates < 1:
         raise ValueError("Replicates must be at least one.")
-    frame = table.analysis_df().reset_index(drop=True)
+    frame = table.analysis_df()
     pieces = []
     for replicate_index in range(1, replicates + 1):
-        piece = frame.copy()
-        piece["Replicate"] = replicate_index
-        pieces.append(piece)
-    combined = pd.concat(pieces, ignore_index=True)
+        pieces.append(frame.with_columns(pl.lit(replicate_index).alias("Replicate")))
+    combined = pl.concat(pieces, how="vertical_relaxed")
     if randomize:
-        combined = combined.sample(frac=1.0, random_state=seed).reset_index(drop=True)
-    combined["Run Order"] = np.arange(1, len(combined) + 1)
-    combined["Std Order"] = np.arange(1, len(combined) + 1)
+        combined = combined.sample(fraction=1.0, shuffle=True, seed=seed)
+    combined = combined.with_columns(
+        pl.Series("Run Order", np.arange(1, combined.height + 1)),
+        pl.Series("Std Order", np.arange(1, combined.height + 1)),
+    )
     result = DataTable(combined, name=f"{table.name} (Replicated)", source=table.source, specs=table.specs, metadata=copy.deepcopy(table.metadata))
     info = result.metadata.get("design")
     if isinstance(info, dict):
@@ -1081,22 +1157,33 @@ def fold_factor(table: DataTable, factor_name: str) -> DataTable:
     factor = next((item for item in factors if item.name == factor_name), None)
     if factor is None:
         raise KeyError(factor_name)
-    frame = table.analysis_df().reset_index(drop=True)
+    frame = table.analysis_df()
     factorial = frame
     if "Point Type" in frame.columns:
-        factorial = frame[frame["Point Type"].astype(str).str.lower().isin({"factorial", "fractional", "screening", "edge"})]
-    if factorial.empty:
+        factorial = frame.filter(
+            pl.col("Point Type")
+            .cast(pl.Utf8)
+            .str.to_lowercase()
+            .is_in({"factorial", "fractional", "screening", "edge"})
+        )
+    if factorial.is_empty():
         factorial = frame
-    mirrored = factorial.copy()
-    mirrored[factor_name] = 2 * factor.center - pd.to_numeric(mirrored[factor_name], errors="coerce")
+    mirrored = factorial.clone()
+    mirrored = mirrored.with_columns(
+        (2 * factor.center - pl.col(factor_name).cast(pl.Float64, strict=False)).alias(factor_name)
+    )
+    factor_names = {item.name for item in factors}
+    preserved = {"Std Order", "Run Order", "Replicate", "Point Type", "Block"}
     for column in frame.columns:
         if column not in mirrored.columns:
-            mirrored[column] = np.nan
-        elif column not in [item.name for item in factors] and column not in {"Std Order", "Run Order", "Replicate", "Point Type", "Block"}:
-            mirrored[column] = np.nan
-    combined = pd.concat([frame, mirrored], ignore_index=True)
-    combined["Std Order"] = np.arange(1, len(combined) + 1)
-    combined["Run Order"] = np.arange(1, len(combined) + 1)
+            mirrored = mirrored.with_columns(pl.lit(None, dtype=frame.schema[column]).alias(column))
+        elif column not in factor_names and column not in preserved:
+            mirrored = mirrored.with_columns(pl.lit(None, dtype=frame.schema[column]).alias(column))
+    combined = pl.concat([frame, mirrored.select(frame.columns)], how="vertical_relaxed")
+    combined = combined.with_columns(
+        pl.Series("Std Order", np.arange(1, combined.height + 1)),
+        pl.Series("Run Order", np.arange(1, combined.height + 1)),
+    )
     result = DataTable(combined, name=f"{table.name} (Fold {factor_name})", source=f"Fold over {factor_name} of {table.name}", specs=table.specs, metadata=copy.deepcopy(table.metadata))
     info = result.metadata.get("design")
     if isinstance(info, dict):
@@ -1109,20 +1196,33 @@ def add_axial_points(table: DataTable, alpha: float = 2.0) -> DataTable:
     factors = design_factors(table)
     if not factors:
         raise ValueError("This table has no DOE design metadata.")
-    frame = table.analysis_df().reset_index(drop=True)
+    frame = table.analysis_df()
     rows = []
     for factor in factors:
         for sign in (-1.0, 1.0):
-            row = {column: np.nan for column in frame.columns}
+            row = {column: None for column in frame.columns}
             for item in factors:
                 row[item.name] = item.center
             row[factor.name] = factor.actual(sign * alpha)
             row["Point Type"] = "Axial"
             row["Replicate"] = 1
             rows.append(row)
-    combined = pd.concat([frame, pd.DataFrame(rows)], ignore_index=True)
-    combined["Std Order"] = np.arange(1, len(combined) + 1)
-    combined["Run Order"] = np.arange(1, len(combined) + 1)
+    augmented = pl.DataFrame(
+        {
+            column: pl.Series(
+                column,
+                [row.get(column) for row in rows],
+                dtype=frame.schema[column],
+                strict=False,
+            )
+            for column in frame.columns
+        }
+    )
+    combined = pl.concat([frame, augmented], how="vertical_relaxed")
+    combined = combined.with_columns(
+        pl.Series("Std Order", np.arange(1, combined.height + 1)),
+        pl.Series("Run Order", np.arange(1, combined.height + 1)),
+    )
     result = DataTable(combined, name=f"{table.name} (Augmented)", source=f"Axial augmentation of {table.name}", specs=table.specs, metadata=copy.deepcopy(table.metadata))
     info = result.metadata.get("design")
     if isinstance(info, dict):

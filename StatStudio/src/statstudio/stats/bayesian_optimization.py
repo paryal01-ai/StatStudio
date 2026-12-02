@@ -6,12 +6,13 @@ from dataclasses import dataclass, field
 from typing import Any, Sequence
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy.optimize import differential_evolution
 from scipy.stats import norm
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
 
+from statstudio.core import dtypes
 from statstudio.stats.results import AnalysisResult
 
 
@@ -25,7 +26,7 @@ class _FactorSpec:
 
 
 def _label(value: Any) -> str | None:
-    if pd.isna(value):
+    if dtypes.is_missing(value):
         return None
     if isinstance(value, (float, np.floating)) and float(value).is_integer():
         return str(int(value))
@@ -53,13 +54,13 @@ def _acquisition(value: str | None) -> str:
 
 
 def _prepare(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     factors: Sequence[str],
     factor_types: dict[str, str] | None,
     bounds: dict[str, Sequence[float]] | None,
     levels: dict[str, Sequence[Any]] | None,
-) -> tuple[pd.DataFrame, list[_FactorSpec]]:
+) -> tuple[pl.DataFrame, list[_FactorSpec]]:
     if response not in df.columns:
         raise KeyError(response)
     names = [str(name) for name in dict.fromkeys(factors) if str(name)]
@@ -87,8 +88,8 @@ def _prepare(
     if missing:
         raise KeyError(f"Missing factor columns: {', '.join(missing)}")
 
-    frame = df.loc[:, [response, *names]].copy()
-    frame[response] = pd.to_numeric(frame[response], errors="coerce")
+    frame = df.select(list(dict.fromkeys([response, *names])))
+    frame = frame.with_columns(pl.col(response).cast(pl.Float64, strict=False))
     factor_types = factor_types or {}
     bounds = bounds or {}
     levels = levels or {}
@@ -96,7 +97,7 @@ def _prepare(
 
     for name in names:
         requested = str(factor_types.get(name, "")).strip().lower()
-        numeric = pd.api.types.is_numeric_dtype(frame[name])
+        numeric = dtypes.is_numeric(frame.schema[name]) or dtypes.is_boolean(frame.schema[name])
         if requested in {"categorical", "nominal", "ordinal", "cat"}:
             kind = "categorical"
         elif requested in {"continuous", "numeric", "cont"}:
@@ -105,9 +106,9 @@ def _prepare(
             kind = "continuous" if numeric else "categorical"
 
         if kind == "continuous":
-            values = pd.to_numeric(frame[name], errors="coerce")
-            finite = values[np.isfinite(values)]
-            if finite.empty:
+            values = frame[name].cast(pl.Float64, strict=False)
+            finite = values.filter(values.is_finite().fill_null(False))
+            if finite.len() == 0:
                 raise ValueError(f"Factor {name!r} has no numeric values.")
             observed_low = float(finite.min())
             observed_high = float(finite.max())
@@ -117,41 +118,48 @@ def _prepare(
                 low, high = observed_low, observed_high
             if not (math.isfinite(low) and math.isfinite(high) and low < high):
                 raise ValueError(f"Factor {name!r} needs finite lower and upper bounds with lower < upper.")
-            frame[name] = values
+            frame = frame.with_columns(values.alias(name))
             specs.append(_FactorSpec(name, "continuous", low, high))
         else:
-            labels = frame[name].map(_label)
+            labels = frame[name].map_elements(_label, return_dtype=pl.Utf8)
             provided = [str(value) for value in (levels.get(name) or []) if str(value).strip()]
             if provided:
                 all_levels = list(dict.fromkeys(provided))
-                frame = frame.loc[labels.isin(all_levels)]
-                labels = labels.loc[frame.index]
+                keep = labels.is_in(all_levels)
+                frame = frame.filter(keep)
+                labels = labels.filter(keep)
             else:
-                all_levels = sorted(pd.unique(labels.dropna()).tolist())
+                all_levels = sorted(set(labels.drop_nulls().to_list()))
             if len(all_levels) < 2:
                 raise ValueError(f"Categorical factor {name!r} needs at least two levels.")
-            frame[name] = labels
+            frame = frame.with_columns(labels.alias(name))
             specs.append(_FactorSpec(name, "categorical", levels=all_levels))
 
-    frame = frame.replace([np.inf, -np.inf], np.nan)
-    frame = frame.dropna(subset=[response, *names])
+    expressions = []
+    for name in [response, *names]:
+        dtype = frame.schema[name]
+        if dtypes.is_float(dtype) or dtypes.is_integer(dtype):
+            expressions.append(pl.col(name).is_finite().fill_null(False))
+        else:
+            expressions.append(pl.col(name).is_not_null())
+    frame = frame.filter(pl.all_horizontal(expressions))
     if len(frame) < 5:
         raise ValueError("At least five complete observations are required for Bayesian optimization.")
-    if float(frame[response].std(ddof=0)) == 0:
+    if float(frame[response].std(ddof=0) or 0.0) == 0:
         raise ValueError("The response column must vary.")
     return frame, specs
 
 
-def _encode_frame(frame: pd.DataFrame, specs: Sequence[_FactorSpec]) -> np.ndarray:
+def _encode_frame(frame: pl.DataFrame, specs: Sequence[_FactorSpec]) -> np.ndarray:
     columns: list[np.ndarray] = []
     for spec in specs:
         if spec.kind == "continuous":
-            values = pd.to_numeric(frame[spec.name], errors="coerce").to_numpy(dtype=float)
+            values = frame[spec.name].cast(pl.Float64, strict=False).to_numpy()
             columns.append((values - float(spec.low)) / (float(spec.high) - float(spec.low)))
         else:
-            labels = frame[spec.name].map(_label)
+            labels = frame[spec.name].map_elements(_label, return_dtype=pl.Utf8)
             for level in spec.levels:
-                columns.append((labels == level).to_numpy(dtype=float))
+                columns.append((labels == level).cast(pl.Float64).to_numpy())
     return np.column_stack(columns)
 
 
@@ -200,9 +208,9 @@ def _categorical_combinations(
     return [dict(zip(keys, values)) for values in itertools.product(*(spec.levels for spec in specs))]
 
 
-def _fit_surrogate(frame: pd.DataFrame, specs: Sequence[_FactorSpec], restarts: int, seed: int):
+def _fit_surrogate(frame: pl.DataFrame, specs: Sequence[_FactorSpec], restarts: int, seed: int):
     x = _encode_frame(frame, specs)
-    y = frame.iloc[:, 0].to_numpy(dtype=float)
+    y = frame[frame.columns[0]].cast(pl.Float64, strict=False).to_numpy()
     dimensions = x.shape[1]
     kernel = (
         ConstantKernel(1.0, (1e-3, 1e3))
@@ -298,7 +306,7 @@ def _surface_frame(
     xi: float,
     kappa: float,
     points: int = 25,
-) -> pd.DataFrame | None:
+) -> pl.DataFrame | None:
     continuous = [spec for spec in specs if spec.kind == "continuous"]
     if len(continuous) < 2:
         return None
@@ -334,11 +342,11 @@ def _surface_frame(
                     "Acquisition": float(score[0]),
                 }
             )
-    return pd.DataFrame(rows)
+    return pl.DataFrame(rows)
 
 
 def bayesian_optimize(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     response: str,
     factors: Sequence[str],
     *,
@@ -445,9 +453,9 @@ def bayesian_optimize(
     factor_names = [spec.name for spec in specs]
     best_settings = {
         spec.name: (
-            float(frame.iloc[best_index][spec.name])
+            float(frame[spec.name][best_index])
             if spec.kind == "continuous"
-            else _label(frame.iloc[best_index][spec.name])
+            else _label(frame[spec.name][best_index])
         )
         for spec in specs
     }
@@ -462,11 +470,17 @@ def bayesian_optimize(
         xi=xi,
         kappa=kappa,
     )
-    observed_frame = frame.loc[:, [*factor_names, response]].copy()
-    observed_frame["Predicted"] = observed_mean
-    observed_frame["Predicted SD"] = observed_sd
-    observed_frame["Residual"] = observed_frame[response].to_numpy(dtype=float) - observed_mean
-    observed_plot = observed_frame.rename(columns={response: "Observed"})
+    observed_frame = frame.select([*factor_names, response])
+    observed_frame = observed_frame.with_columns(
+        [
+            pl.Series("Predicted", observed_mean),
+            pl.Series("Predicted SD", observed_sd),
+        ]
+    )
+    observed_frame = observed_frame.with_columns(
+        (pl.col(response).cast(pl.Float64, strict=False) - pl.col("Predicted")).alias("Residual")
+    )
+    observed_plot = observed_frame.rename({response: "Observed"})
 
     recommendation_rows: list[dict[str, Any]] = []
     for index, candidate in enumerate(selected, start=1):
@@ -482,7 +496,7 @@ def bayesian_optimize(
         row["Probability Improvement"] = candidate["probability_improvement"]
         row["Acquisition"] = candidate["score"]
         recommendation_rows.append(row)
-    recommendation_frame = pd.DataFrame(recommendation_rows)
+    recommendation_frame = pl.DataFrame(recommendation_rows)
 
     best_row: dict[str, Any] = {"Response": response}
     for spec in specs:
@@ -505,7 +519,12 @@ def bayesian_optimize(
         ("Log marginal likelihood", float(model.log_marginal_likelihood_value_)),
         ("Random seed", int(seed)),
     ]
-    model_frame = pd.DataFrame(model_rows, columns=["Metric", "Value"])
+    model_frame = pl.DataFrame(
+        {
+            "Metric": [row[0] for row in model_rows],
+            "Value": pl.Series([row[1] for row in model_rows], dtype=pl.Object),
+        }
+    )
 
     result = AnalysisResult(
         title=f"Bayesian Optimization: {response}",
@@ -532,7 +551,7 @@ def bayesian_optimize(
             f"{len(recommendation_frame)} distinct settings were available."
         )
     result.add_table("Recommended Runs", recommendation_frame)
-    result.add_table("Current Best", pd.DataFrame([best_row]))
+    result.add_table("Current Best", pl.DataFrame([best_row]))
     result.add_table("Surrogate Model", model_frame)
     result.add_table("Observed Data", observed_frame.head(200), include_in_report=False)
     result.add_plot(

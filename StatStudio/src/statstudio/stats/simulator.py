@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import statsmodels.formula.api as smf
 
 from statstudio.core.table import DataTable
@@ -29,16 +29,16 @@ def simulate_response(
         raise ValueError("At least ten simulated runs are required.")
     frame = _coded_frame(table, factors, response)
     formula = f'Q("{response}") ~ ' + " + ".join(_model_terms(factors, order, frame=frame))
-    model = smf.ols(formula, data=frame).fit()
+    model = smf.ols(formula, data=frame.to_dict(as_series=False)).fit()
     rng = np.random.default_rng(seed)
-    actual_settings = pd.DataFrame({
+    actual_settings = pl.DataFrame({
         factor.name: rng.uniform(factor.low, factor.high, simulations) for factor in factors
     })
-    coded = pd.DataFrame({
-        factor.name: (actual_settings[factor.name] - factor.center) / factor.half_range if factor.half_range else 0.0
+    coded = pl.DataFrame({
+        factor.name: (actual_settings[factor.name] - factor.center) / factor.half_range if factor.half_range else pl.Series(factor.name, [0.0] * simulations)
         for factor in factors
     })
-    systematic = np.asarray(model.predict(coded), dtype=float)
+    systematic = np.asarray(model.predict(coded.to_dict(as_series=False)), dtype=float)
     sd = float(noise_sd if noise_sd is not None else np.sqrt(max(model.mse_resid, 0.0)))
     distribution = distribution.lower()
     if distribution in {"normal", "gaussian"}:
@@ -55,12 +55,15 @@ def simulate_response(
     else:
         noise = rng.normal(0.0, sd, simulations) if sd > 0 else np.zeros(simulations)
     simulated = systematic + noise
-    data = actual_settings.copy()
-    data["Systematic"] = systematic
-    data["Noise"] = noise
-    data["Simulated"] = simulated
+    data = actual_settings.with_columns([
+        pl.Series("Systematic", systematic),
+        pl.Series("Noise", noise),
+        pl.Series("Simulated", simulated),
+    ])
     if lsl is not None and usl is not None:
-        data["Within Spec"] = (data["Simulated"] >= lsl) & (data["Simulated"] <= usl)
+        data = data.with_columns(
+            ((pl.col("Simulated") >= lsl) & (pl.col("Simulated") <= usl)).alias("Within Spec")
+        )
         yield_rate = float(data["Within Spec"].mean())
     else:
         yield_rate = np.nan
@@ -70,7 +73,7 @@ def simulate_response(
         params={"response": response, "order": order, "simulations": simulations, "noise_sd": noise_sd, "distribution": distribution, "lsl": lsl, "usl": usl, "seed": seed},
         source_table=table.name,
     )
-    table_result.add_table("Simulation Summary", pd.DataFrame([{
+    table_result.add_table("Simulation Summary", pl.DataFrame([{
         "Simulations": simulations,
         "Noise Std Dev": sd,
         "Noise Distribution": distribution,
