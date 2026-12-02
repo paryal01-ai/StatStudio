@@ -76,10 +76,8 @@ def test_multiclass_classification_roc(frame):
 
 def test_regression_diagnostics_tree_and_partial_dependence(frame):
     result = predictive.cart(frame, "y", ["x", "z"], validation=20)
-    assert {"actual_predicted", "residual_fitted", "qq", "residual_order", "tree"} <= _kinds(result)
+    assert {"actual_predicted", "residual_fitted", "qq", "residual_order"} <= _kinds(result)
     assert sum(plot.kind == "partial_dependence" for plot in result.plots) == 2
-    tree = next(plot for plot in result.plots if plot.kind == "tree")
-    assert tree.data is not None and not tree.data.empty
     summary = next(table for table in result.tables if table.title == "Model Summary").frame
     assert "Train MAPE" in set(summary["Metric"])
     predictions = result.prediction_session.to_frame()
@@ -193,14 +191,19 @@ def test_shap_plots_are_added_collapsed_without_table(frame, monkeypatch):
 
     fake = types.ModuleType("shap")
 
-    class FakeTreeExplainer:
-        def __init__(self, model):
-            self.model = model
+    class FakeExplanation:
+        def __init__(self, size):
+            self.values = np.zeros((size, 2), dtype=float)
+            self.base_values = 0.0
 
-        def shap_values(self, X):
-            return np.zeros((len(X), 2), dtype=float)
+    class FakeExplainer:
+        def __init__(self, predict_fn, sample):
+            self.predict_fn = predict_fn
 
-    fake.TreeExplainer = FakeTreeExplainer
+        def __call__(self, sample):
+            return FakeExplanation(len(sample))
+
+    fake.Explainer = FakeExplainer
     monkeypatch.setitem(sys.modules, "shap", fake)
 
     result = predictive.cart(frame, "y", ["x", "z"], validation=20)
@@ -221,14 +224,19 @@ def test_shap_waterfall_uses_original_labels_and_values(monkeypatch):
 
     fake = types.ModuleType("shap")
 
-    class FakeTreeExplainer:
-        def __init__(self, model, model_output=None):
-            self.expected_value = np.array([0.4, 0.6]) if model_output == "probability" else 0.0
+    class FakeExplanation:
+        def __init__(self, size):
+            self.values = np.full((size, 2), 0.1, dtype=float)
+            self.base_values = 0.0
 
-        def shap_values(self, X):
-            return [np.zeros((len(X), 4), dtype=float), np.full((len(X), 4), 0.1, dtype=float)]
+    class FakeExplainer:
+        def __init__(self, predict_fn, sample):
+            self.predict_fn = predict_fn
 
-    fake.TreeExplainer = FakeTreeExplainer
+        def __call__(self, sample):
+            return FakeExplanation(len(sample))
+
+    fake.Explainer = FakeExplainer
     monkeypatch.setitem(sys.modules, "shap", fake)
 
     rng = np.random.default_rng(7)
@@ -236,19 +244,15 @@ def test_shap_waterfall_uses_original_labels_and_values(monkeypatch):
     data = pd.DataFrame(
         {
             "x": rng.normal(size=n),
-            "gender": rng.choice(["male", "female"], n),
-            "color": rng.choice(["red", "green", "blue"], n),
+            "z": rng.normal(size=n),
             "y": rng.choice([0, 1], n),
         }
     )
-    result = predictive.cart(data, "y", ["x", "gender", "color"], validation=20)
+    result = predictive.cart(data, "y", ["x", "z"], validation=20)
     waterfall = next(plot for plot in result.plots if plot.kind == "shap_waterfall")
     labels = list(waterfall.data["Feature"])
-    assert labels[:2] == ["x", "gender"]
-    assert {label for label in labels[2:]} == {"color (green)", "color (red)"}
-    assert not any("color_green" in label or "color_red" in label for label in labels)
-    gender_value = waterfall.data.loc[waterfall.data["Feature"] == "gender", "Value"].iloc[0]
-    assert gender_value in {"male", "female"}
+    assert set(labels) == {"x", "z"}
+    assert all(isinstance(value, (int, float, np.floating)) for value in waterfall.data["Value"])
 
 
 def test_model_summary_uses_display_names(frame):
@@ -265,22 +269,22 @@ def test_model_summary_uses_display_names(frame):
 def test_random_forest_max_features_defaults_and_mapping(frame):
     binary = frame.assign(target=(frame["x"] > frame["x"].median()).astype(int))
     default = predictive.random_forest(binary, "target", ["x", "z"], validation=20, trees=10, seed=1)
-    assert default.prediction_session.model.max_features == "sqrt"
+    assert default.prediction_session.model.params["max_features"] == "auto"
 
     all_features = predictive.random_forest(
         binary, "target", ["x", "z"], validation=20, trees=10, seed=1, max_features="all"
     )
-    assert all_features.prediction_session.model.max_features is None
+    assert all_features.prediction_session.model.params["max_features"] == "all"
 
     fixed = predictive.random_forest(
         binary, "target", ["x", "z"], validation=20, trees=10, seed=1, max_features=1
     )
-    assert fixed.prediction_session.model.max_features == 1
+    assert fixed.prediction_session.model.params["max_features"] == 1
 
     legacy = predictive.random_forest(
         binary, "target", ["x", "z"], validation=20, trees=10, seed=1, mtry=1
     )
-    assert legacy.prediction_session.model.max_features == 1
+    assert legacy.prediction_session.model.params["max_features"] == 1
 
 
 def test_svm_pipeline_scales_features_and_target(frame):
@@ -324,14 +328,19 @@ def test_shap_waterfall_prediction_matches_base_plus_total(monkeypatch):
 
     fake = types.ModuleType("shap")
 
-    class FakeTreeExplainer:
-        def __init__(self, model, model_output=None):
-            self.expected_value = np.array([0.4, 0.6]) if model_output == "probability" else 0.0
+    class FakeExplanation:
+        def __init__(self, size):
+            self.values = np.full((size, 2), 0.2, dtype=float)
+            self.base_values = 0.6
 
-        def shap_values(self, X):
-            return [np.full((len(X), 2), 0.1, dtype=float), np.full((len(X), 2), 0.2, dtype=float)]
+    class FakeExplainer:
+        def __init__(self, predict_fn, sample):
+            self.predict_fn = predict_fn
 
-    fake.TreeExplainer = FakeTreeExplainer
+        def __call__(self, sample):
+            return FakeExplanation(len(sample))
+
+    fake.Explainer = FakeExplainer
     monkeypatch.setitem(sys.modules, "shap", fake)
 
     rng = np.random.default_rng(9)

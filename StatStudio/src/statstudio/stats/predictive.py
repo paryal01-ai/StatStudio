@@ -8,7 +8,6 @@ import pandas as pd
 from sklearn.base import clone
 from sklearn.calibration import calibration_curve
 from sklearn.compose import TransformedTargetRegressor
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
@@ -34,7 +33,6 @@ from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC, SVR
-from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from statstudio.stats.encoding import (
     ColumnEncoder,
@@ -43,6 +41,7 @@ from statstudio.stats.encoding import (
     resolve_specs,
     transform_frame,
 )
+from statstudio.stats.forest_backend import YDFEstimator, is_tree_kind
 from statstudio.stats.results import AnalysisResult
 
 DEFAULT_PREDICTORS = "__default__"
@@ -157,6 +156,12 @@ def _normalize_imputation(imputation: str | None) -> str:
     return value
 
 
+def _tree_default_predictor(series: pd.Series) -> bool:
+    if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+        return True
+    return int(series.nunique(dropna=True)) <= 50
+
+
 def _prepare(
     df: pd.DataFrame,
     response: str,
@@ -167,6 +172,7 @@ def _prepare(
     seed: int = 42,
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
     model_kind: str = "cart",
+    raw_features: bool = False,
 ) -> tuple[
     pd.DataFrame,
     np.ndarray,
@@ -183,8 +189,11 @@ def _prepare(
     if response not in df.columns:
         raise KeyError(response)
     if not predictors:
-        numeric = [c for c in df.columns if c != response and pd.api.types.is_numeric_dtype(df[c])]
-        predictors = numeric
+        if is_tree_kind(model_kind):
+            predictors = [c for c in df.columns if c != response and _tree_default_predictor(df[c])]
+        else:
+            numeric = [c for c in df.columns if c != response and pd.api.types.is_numeric_dtype(df[c])]
+            predictors = numeric
     predictors = [p for p in predictors if p != response and p in df.columns]
     if not predictors:
         raise ValueError("Choose at least one predictor.")
@@ -217,6 +226,27 @@ def _prepare(
 
     frame.attrs.update(df.attrs)
     specs = resolve_specs(frame, predictors, encodings, model_family=model_kind)
+    if raw_features:
+        train_idx, test_idx = _split_indices(len(frame), y_array, validation, seed, classification)
+        X = frame[predictors].reset_index(drop=True).copy()
+        for spec in specs:
+            if spec.role == "continuous" and spec.column in X.columns:
+                X[spec.column] = pd.to_numeric(X[spec.column], errors="coerce")
+        grouping = {spec.column: [spec.column] for spec in specs}
+        feature_names = [spec.column for spec in specs]
+        return (
+            frame,
+            X,
+            np.asarray(y_array),
+            classification,
+            feature_names,
+            label_map,
+            train_idx,
+            test_idx,
+            {},
+            grouping,
+            specs,
+        )
     numeric_predictors = [spec.column for spec in specs if spec.role == "continuous"]
     categorical_predictors = [spec.column for spec in specs if spec.role != "continuous"]
 
@@ -305,6 +335,38 @@ def _split_indices(n: int, y: np.ndarray, validation: float, seed: int, classifi
 def _split(X: np.ndarray, y: np.ndarray, validation: float, seed: int, classification: bool):
     train, test = _split_indices(len(X), y, validation, seed, classification)
     return X[train], X[test], y[train], y[test]
+
+
+def _take_rows(X, indices) -> Any:
+    """Select rows from a numpy array, pandas frame, or polars frame."""
+    indices = np.asarray(indices, dtype=int)
+    if isinstance(X, pd.DataFrame):
+        return X.iloc[indices].reset_index(drop=True)
+    try:
+        import polars as pl
+
+        if isinstance(X, pl.DataFrame):
+            return X[indices.tolist()]
+    except Exception:
+        pass
+    return X[indices]
+
+
+def _cv_scores(model, X_train, y_train, splitter, scoring: str, classification: bool) -> np.ndarray:
+    """Cross-validation scores for sklearn estimators and YDF adapters."""
+    if getattr(model, "is_ydf", False):
+        splits = list(splitter.split(np.zeros(len(y_train)), y_train))
+        scores: list[float] = []
+        for train_index, test_index in splits:
+            estimator = YDFEstimator(model.kind, model.classification, model.params)
+            estimator.fit(_take_rows(X_train, train_index), y_train[train_index])
+            predicted = estimator.predict(_take_rows(X_train, test_index))
+            if classification:
+                scores.append(float(accuracy_score(y_train[test_index], predicted)))
+            else:
+                scores.append(-float(np.sqrt(mean_squared_error(y_train[test_index], predicted))))
+        return np.asarray(scores, dtype=float)
+    return cross_val_score(clone(model), X_train, y_train, cv=splitter, scoring=scoring, n_jobs=-1)
 
 
 def _metrics(
@@ -431,18 +493,26 @@ def _shap_matrix(
         return None
     if X.size == 0 or len(X) == 0:
         return None
-    is_tree = hasattr(model, "tree_") or model.__class__.__name__ in {
-        "RandomForestClassifier",
-        "RandomForestRegressor",
-        "XGBClassifier",
-        "XGBRegressor",
-        "DecisionTreeClassifier",
-        "DecisionTreeRegressor",
-    } or hasattr(model, "get_booster")
+    if getattr(model, "is_ydf", False) and isinstance(X, pd.DataFrame):
+        if any(not pd.api.types.is_numeric_dtype(X[column]) for column in X.columns):
+            return None
+    is_tree = not getattr(model, "is_ydf", False) and (
+        hasattr(model, "tree_")
+        or model.__class__.__name__
+        in {
+            "RandomForestClassifier",
+            "RandomForestRegressor",
+            "XGBClassifier",
+            "XGBRegressor",
+            "DecisionTreeClassifier",
+            "DecisionTreeRegressor",
+        }
+        or hasattr(model, "get_booster")
+    )
     limit = 200 if is_tree else 80
     if len(X) > limit:
         sample_idx = np.unique(np.linspace(0, len(X) - 1, limit).astype(int))
-        sample = X[sample_idx]
+        sample = _take_rows(X, sample_idx)
     else:
         sample_idx = np.arange(len(X))
         sample = X
@@ -617,6 +687,7 @@ def _add_shap(
         collapsed=True,
         include_in_report=False,
     )
+    sample_matrix = sample.to_numpy() if isinstance(sample, pd.DataFrame) else sample
     index, prediction = _shap_prediction(model, sample, classification)
     base = _shap_base_for_sample(base_values, index, len(sample), classification, n_classes)
     shap_row = np.asarray(array[index, :width], dtype=float)
@@ -637,7 +708,7 @@ def _add_shap(
         if frame_row is not None and original == name and original in original_frame.columns:
             feature_values.append(_original_shap_value(frame_row[original]))
         else:
-            feature_values.append(float(sample[index, position]))
+            feature_values.append(float(sample_matrix[index, position]))
     waterfall = pd.DataFrame(
         {
             "Feature": feature_labels,
@@ -664,6 +735,36 @@ def _add_cv_outputs(result: AnalysisResult, scores: np.ndarray) -> None:
     result.add_plot("cv_scores", {"x": "Fold", "y": "Score"}, title="Cross-Validation Scores", data=frame)
 
 
+def _manual_learning_curve(model, X_train, y_train, splitter, classification: bool):
+    splits = list(splitter.split(np.zeros(len(y_train)), y_train))
+    sizes: list[int] = []
+    train_rows: list[list[float]] = []
+    validation_rows: list[list[float]] = []
+    for fraction in np.linspace(0.2, 1.0, 5):
+        size = max(2, int(round(float(fraction) * len(y_train))))
+        train_scores: list[float] = []
+        validation_scores: list[float] = []
+        for train_index, test_index in splits:
+            small = train_index[: min(size, len(train_index))]
+            if len(small) < 2:
+                continue
+            estimator = YDFEstimator(model.kind, model.classification, model.params)
+            estimator.fit(_take_rows(X_train, small), y_train[small])
+            if classification:
+                train_scores.append(float(accuracy_score(y_train[small], estimator.predict(_take_rows(X_train, small)))))
+                validation_scores.append(float(accuracy_score(y_train[test_index], estimator.predict(_take_rows(X_train, test_index)))))
+            else:
+                train_scores.append(-float(np.sqrt(mean_squared_error(y_train[small], estimator.predict(_take_rows(X_train, small))))))
+                validation_scores.append(-float(np.sqrt(mean_squared_error(y_train[test_index], estimator.predict(_take_rows(X_train, test_index))))))
+        if train_scores:
+            sizes.append(size)
+            train_rows.append(train_scores)
+            validation_rows.append(validation_scores)
+    if not sizes:
+        raise ValueError("empty learning curve")
+    return np.asarray(sizes), np.asarray(train_rows), np.asarray(validation_rows)
+
+
 def _add_learning_curve(
     result: AnalysisResult,
     model,
@@ -676,15 +777,20 @@ def _add_learning_curve(
     if len(X_train) < 10:
         return
     try:
-        sizes, train_scores, validation_scores = learning_curve(
-            clone(model),
-            X_train,
-            y_train,
-            cv=splitter,
-            scoring=scoring,
-            train_sizes=np.linspace(0.2, 1.0, 5),
-            n_jobs=-1,
-        )
+        if getattr(model, "is_ydf", False):
+            sizes, train_scores, validation_scores = _manual_learning_curve(
+                model, X_train, y_train, splitter, classification
+            )
+        else:
+            sizes, train_scores, validation_scores = learning_curve(
+                clone(model),
+                X_train,
+                y_train,
+                cv=splitter,
+                scoring=scoring,
+                train_sizes=np.linspace(0.2, 1.0, 5),
+                n_jobs=-1,
+            )
     except Exception:
         return
     train_scores = np.asarray(train_scores, dtype=float)
@@ -734,6 +840,48 @@ def _add_partial_dependence(
     ranking = list(importance["Variable"]) if not importance.empty and "Variable" in importance.columns else []
     ordered = [name for name in ranking if name in numeric]
     ordered += [name for name in numeric if name not in ordered]
+    if isinstance(X, pd.DataFrame):
+        if len(X) > 2000:
+            sample_frame = X.iloc[np.linspace(0, len(X) - 1, 2000).astype(int)].reset_index(drop=True)
+        else:
+            sample_frame = X
+        added = 0
+        for predictor in ordered:
+            if added >= 2:
+                break
+            column = pd.to_numeric(sample_frame[predictor], errors="coerce").to_numpy(dtype=float)
+            if not np.isfinite(column).any():
+                continue
+            low = float(np.nanpercentile(column, 5))
+            high = float(np.nanpercentile(column, 95))
+            if not np.isfinite(low) or not np.isfinite(high) or low == high:
+                continue
+            grid = np.linspace(low, high, 25)
+            averages = []
+            try:
+                for value in grid:
+                    probe = sample_frame.copy()
+                    probe[predictor] = value
+                    if classification:
+                        probability = np.asarray(model.predict_proba(probe))
+                        if probability.ndim != 2 or probability.shape[1] != 2:
+                            averages = []
+                            break
+                        averages.append(float(probability[:, 1].mean()))
+                    else:
+                        averages.append(float(np.asarray(model.predict(probe), dtype=float).mean()))
+            except Exception:
+                continue
+            if len(averages) != len(grid):
+                continue
+            result.add_plot(
+                "partial_dependence",
+                {"feature": predictor},
+                title=f"Partial Dependence: {predictor}",
+                data=pd.DataFrame({"Value": grid, "Average": np.asarray(averages, dtype=float)}),
+            )
+            added += 1
+        return
     if len(X) > 2000:
         sample = X[np.linspace(0, len(X) - 1, 2000).astype(int)]
     else:
@@ -1034,54 +1182,18 @@ def _outcome_table(name: str, train_metrics: dict[str, float], test_metrics: dic
 
 
 def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
-    if kind == "cart":
-        if classification:
-            return DecisionTreeClassifier(
-                max_depth=params.get("max_depth"),
-                min_samples_leaf=params.get("min_leaf", 1),
-                ccp_alpha=params.get("cp", 0.0),
-                class_weight=params.get("class_weight"),
-                random_state=params.get("seed", 42),
+    if kind in {"cart", "random_forest", "xgboost"}:
+        if kind == "random_forest":
+            split_criterion = params.get("split_criterion")
+            allowed = (
+                {"gini", "entropy", "log_loss"}
+                if classification
+                else {"squared_error", "friedman_mse", "absolute_error", "poisson"}
             )
-        return DecisionTreeRegressor(max_depth=params.get("max_depth"), min_samples_leaf=params.get("min_leaf", 1), ccp_alpha=params.get("cp", 0.0), random_state=params.get("seed", 42))
-    if kind == "random_forest":
-        common = dict(
-            n_estimators=params.get("trees", 100),
-            max_depth=params.get("max_depth"),
-            min_samples_leaf=params.get("min_leaf", 1),
-            random_state=params.get("seed", 42),
-            n_jobs=-1,
-        )
-        max_features = params.get("max_features", params.get("mtry", "auto"))
-        if max_features is None:
-            common["max_features"] = None
-        elif isinstance(max_features, str):
-            text = max_features.strip().lower()
-            if text in {"sqrt", "log2"}:
-                common["max_features"] = text
-            elif text in {"all", "none", ""}:
-                common["max_features"] = None
-            elif text != "auto":
-                try:
-                    common["max_features"] = int(text)
-                except ValueError:
-                    pass
-        else:
-            common["max_features"] = max_features
-        if classification:
-            common["class_weight"] = params.get("class_weight")
-        split_criterion = params.get("split_criterion")
-        allowed = (
-            {"gini", "entropy", "log_loss"}
-            if classification
-            else {"squared_error", "friedman_mse", "absolute_error", "poisson"}
-        )
-        if split_criterion is not None:
-            if split_criterion not in allowed:
+            if split_criterion is not None and split_criterion not in allowed:
                 task = "classification" if classification else "regression"
                 raise ValueError(f"Split criterion '{split_criterion}' is not supported for {task}.")
-            common["criterion"] = split_criterion
-        return RandomForestClassifier(**common) if classification else RandomForestRegressor(**common)
+        return YDFEstimator(kind, classification, params)
     if kind == "svm":
         gamma = params.get("gamma", "scale")
         if isinstance(gamma, (int, float)) and (not np.isfinite(gamma) or gamma <= 0):
@@ -1118,29 +1230,6 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
             ("scale", scaler),
             ("model", TransformedTargetRegressor(regressor=MLPRegressor(**common), transformer=StandardScaler())),
         ])
-    if kind == "xgboost":
-        try:
-            from xgboost import XGBClassifier, XGBRegressor
-        except Exception as exc:
-            raise ValueError("XGBoost is not installed. Install the 'xgboost' package to use this model.") from exc
-        common = dict(
-            n_estimators=params.get("rounds", 100),
-            max_depth=params.get("max_depth", 3),
-            learning_rate=params.get("learning_rate", 0.1),
-            subsample=params.get("subsample", 1.0),
-            colsample_bytree=params.get("colsample", 1.0),
-            min_child_weight=params.get("min_child_weight", 1),
-            reg_lambda=params.get("reg_lambda", 1.0),
-            reg_alpha=params.get("reg_alpha", 0.0),
-            random_state=params.get("seed", 42),
-        )
-        if classification:
-            return XGBClassifier(
-                **common,
-                eval_metric="mlogloss",
-                scale_pos_weight=params.get("scale_pos_weight", 1.0),
-            )
-        return XGBRegressor(**common)
     raise ValueError(f"Unknown model: {kind}")
 
 
@@ -1187,8 +1276,11 @@ def _run_model(
         seed,
         encodings=encodings,
         model_kind=kind,
+        raw_features=is_tree_kind(kind),
     )
-    X_train, X_test, y_train, y_test = X[train_idx], X[test_idx], y[train_idx], y[test_idx]
+    X_train = _take_rows(X, train_idx)
+    X_test = _take_rows(X, test_idx)
+    y_train, y_test = y[train_idx], y[test_idx]
     model_params = {**params, "seed": seed}
     if class_weight == "balanced":
         if kind == "xgboost":
@@ -1264,7 +1356,7 @@ def _run_model(
         else:
             splitter = KFold(n_splits=folds, shuffle=True, random_state=seed)
             scoring = "neg_root_mean_squared_error"
-        scores = cross_val_score(clone(model), X_train, y_train, cv=splitter, scoring=scoring, n_jobs=-1)
+        scores = _cv_scores(model, X_train, y_train, splitter, scoring, classification)
         display_scores = np.asarray(scores, dtype=float) if classification else -np.asarray(scores, dtype=float)
         metric_label = "Accuracy" if classification else "RMSE"
         result.add_table("Cross-Validation", pd.DataFrame([{"Folds": folds, "Metric": metric_label, "Score": float(np.mean(display_scores)), "Std Dev": float(np.std(display_scores))}]))
@@ -1629,7 +1721,7 @@ def automl(
     metric_label = "Accuracy" if classification else "RMSE"
     for name, model in candidates.items():
         try:
-            scores = cross_val_score(model, X_train, y_train, cv=splitter, scoring=scoring, n_jobs=-1)
+            scores = _cv_scores(model, X_train, y_train, splitter, scoring, classification)
         except Exception:
             continue
         display_scores = np.asarray(scores, dtype=float) if classification else -np.asarray(scores, dtype=float)

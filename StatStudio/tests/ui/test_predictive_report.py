@@ -53,7 +53,7 @@ def test_regression_report_keeps_residuals_and_saves_residuals(app, sample_table
         window._add_table(sample_table)
         result = predictive.cart(sample_table.data, "y", ["x", "z"], validation=20)
         window.show_result(result)
-        assert {"actual_predicted", "residual_fitted", "qq", "residual_order", "tree"} <= _kinds(result)
+        assert {"actual_predicted", "residual_fitted", "qq", "residual_order"} <= _kinds(result)
         assert result.deferred_plots == []
 
         window._save_predictions(result)

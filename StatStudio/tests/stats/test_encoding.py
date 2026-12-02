@@ -98,13 +98,10 @@ def test_predictive_groups_encoded_importance_by_original_variable():
     result = predictive.cart(frame, "y", ["x", "cat"], validation=20)
     importance = next(table.frame for table in result.tables if table.title == "Variable Importance")
     assert set(importance["Variable"]) == {"x", "cat"}
-    detail = next(table.frame for table in result.tables if table.title == "Variable Importance Detail")
-    assert set(detail["Variable"]) == {"x", "cat"}
-    assert set(detail[detail["Variable"] == "cat"]["Encoded column"]) == {"cat_b", "cat_c"}
 
     session = result.prediction_session
-    assert session.grouping["cat"] == ["cat_b", "cat_c"]
-    assert list(session.encoders) == ["x", "cat"]
+    assert session.grouping == {"x": ["x"], "cat": ["cat"]}
+    assert session.encoders == {}
     assert [spec.column for spec in session.specs] == ["x", "cat"]
     assert result.params["encodings"][1]["encoding"] == encoding.DROP_FIRST
 

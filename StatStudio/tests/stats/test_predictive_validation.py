@@ -68,6 +68,6 @@ def test_automl_reports_when_no_candidate_can_be_evaluated(monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("evaluation failed")
 
-    monkeypatch.setattr(predictive, "cross_val_score", fail)
+    monkeypatch.setattr(predictive, "_cv_scores", fail)
     with pytest.raises(ValueError, match="could not evaluate any candidate"):
         predictive.automl(_regression_frame(), "y", ["x"], validation=0, folds=2, rf_trees=5, rounds=5)
