@@ -54,7 +54,7 @@ MODEL_DISPLAY_NAMES: dict[str, str] = {
     "neural": "Neural Network",
     "svm": "Support Vector Machine",
     "naive_bayes": "Naive Bayes",
-    "xgboost": "XGBoost",
+    "xgboost": "Gradient Boosting",
     "automl": "Auto Model",
 }
 
@@ -1634,7 +1634,7 @@ def xgboost_model(
 ) -> AnalysisResult:
     return _run_model(
         "xgboost",
-        f"XGBoost: {response}",
+        f"Gradient Boosting: {response}",
         df,
         response,
         predictors,
@@ -1748,7 +1748,7 @@ def automl(
         "Neural Network": _model_wrapper("neural", classification, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver, "seed": seed}),
     }
     try:
-        candidates["XGBoost"] = _model_wrapper("xgboost", classification, xgb_params)
+        candidates["Gradient Boosting"] = _model_wrapper("xgboost", classification, xgb_params)
     except Exception:
         pass
     if folds < 2:

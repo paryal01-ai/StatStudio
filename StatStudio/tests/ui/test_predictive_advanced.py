@@ -67,7 +67,7 @@ def test_predictive_dialog_exposes_advanced_controls(app, sample_table):
         dialog.type_combo.setCurrentText("Naive Bayes")
         assert _visible(dialog, "var_smoothing_spin")
 
-        dialog.type_combo.setCurrentText("XGBoost")
+        dialog.type_combo.setCurrentText("Gradient Boosting")
         for name in (
             "subsample_spin",
             "colsample_spin",
@@ -238,7 +238,7 @@ def test_predictive_dialog_passes_advanced_parameters(app, sample_table, monkeyp
         values = captured["naive_bayes"]
         assert values["var_smoothing"] == pytest.approx(0.001)
 
-        dialog.type_combo.setCurrentText("XGBoost")
+        dialog.type_combo.setCurrentText("Gradient Boosting")
         PredictiveDialog._run_request(dialog._request())
         values = captured["xgboost_model"]
         assert values["rounds"] == 80
@@ -294,7 +294,7 @@ def test_predictive_dialog_unlimited_depth_and_wide_ranges(app, sample_table):
         assert not dialog.depth_spin.isEnabled()
         assert dialog._request()["max_depth"] is None
 
-        dialog.type_combo.setCurrentText("XGBoost")
+        dialog.type_combo.setCurrentText("Gradient Boosting")
         values = dialog._request()
         assert values["max_depth"] == dialog.depth_spin.value()
         assert dialog.depth_spin.isEnabled()
@@ -364,7 +364,7 @@ def test_predictive_dialog_forwards_unlimited_depth_for_tree_models(app, sample_
         PredictiveDialog._run_request(dialog._request())
         assert captured["random_forest"]["max_depth"] is None
 
-        dialog.type_combo.setCurrentText("XGBoost")
+        dialog.type_combo.setCurrentText("Gradient Boosting")
         PredictiveDialog._run_request(dialog._request())
         assert captured["xgboost_model"]["max_depth"] == dialog.depth_spin.value()
 
@@ -389,7 +389,7 @@ def test_predictive_submenu_dialogs_and_catalog(app):
             "Neural Network...",
             "Support Vector Machine...",
             "Naive Bayes...",
-            "XGBoost...",
+            "Gradient Boosting...",
             "Auto Model (Compare)...",
         ]
         expected = {
@@ -425,7 +425,7 @@ def test_fixed_predictive_dialogs_lock_model(app, sample_table):
         (NeuralNetworkDialog, "Neural Network"),
         (SVMDialog, "SVM"),
         (NaiveBayesDialog, "Naive Bayes"),
-        (XGBoostDialog, "XGBoost"),
+        (XGBoostDialog, "Gradient Boosting"),
         (AutoModelDialog, "Auto Model"),
     ]:
         dialog = dialog_class(sample_table)

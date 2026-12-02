@@ -68,7 +68,7 @@ def test_help_library_lists_render_real_markup():
     catalog = load_help_catalog()
     rendered = render_topic(catalog.topic("quick-start"), catalog)
     assert '<ul class="libs">' in rendered
-    assert "<li><b>pandas</b>" in rendered
+    assert "<li><b>polars</b>" in rendered
     assert '<span style="color:#657386;">— sample data</span>' in rendered
     assert "&lt;li&gt;" not in rendered
 

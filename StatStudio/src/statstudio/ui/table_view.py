@@ -235,7 +235,7 @@ class DataTableView(QTableView):
         frame = self.data_model.frame()
         if column is None or column not in frame.columns or not 0 <= index.row() < len(frame):
             return None
-        return column, frame[column].iloc[index.row()]
+        return column, frame[column][index.row()]
 
     def _show_context_menu(self, position: QPoint) -> None:
         index = self.indexAt(position)

@@ -1,7 +1,7 @@
 """Shared dtype and missing-value helpers for the polars/numpy data layer.
 
-This module centralises the checks that used to come from ``pandas.api.types``
-so the rest of the application does not depend on pandas for type inspection.
+This module centralises dtype and missing-value inspection for the polars/numpy
+data layer so the rest of the application stays decoupled from backend details.
 """
 
 from __future__ import annotations

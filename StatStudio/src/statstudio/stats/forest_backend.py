@@ -64,25 +64,11 @@ def _is_integer_dtype(dtype: Any) -> bool:
 
 
 def _to_polars(frame: Any, feature_names: Sequence[str] | None = None) -> "pl.DataFrame":
-    """Return *frame* as a polars DataFrame.
-
-    Accepts polars, pandas, or a numpy matrix.  The pandas branch is a
-    temporary bridge used while the wider data layer still speaks pandas; it
-    will become a no-op once ``DataTable`` is polars-backed.
-    """
+    """Return *frame* as a polars DataFrame (polars or a numpy matrix)."""
     if pl is None:  # pragma: no cover
         raise RuntimeError("polars is required for the YDF backend.")
     if isinstance(frame, pl.DataFrame):
         return frame
-    if hasattr(frame, "columns") and hasattr(frame, "to_numpy"):  # pandas-like
-        try:
-            return pl.from_pandas(frame)
-        except Exception:
-            data = {}
-            for column in frame.columns:
-                values = frame[column].tolist()
-                data[str(column)] = values
-            return pl.DataFrame(data, infer_schema_length=None)
     array = np.asarray(frame)
     if array.ndim == 1:
         array = array.reshape(-1, 1)

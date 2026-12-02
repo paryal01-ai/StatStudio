@@ -22,7 +22,7 @@ Data-integrity paths now fail explicitly:
 Remaining `except Exception` uses fall into deliberate categories:
 
 - **UI recovery:** dialogs show an error and leave the current document intact.
-- **Optional dependencies:** ODBC/keyring/PyMC/XGBoost/lifelines-adjacent paths
+- **Optional dependencies:** ODBC/keyring/PyMC/YDF/lifelines-adjacent paths
   degrade to a documented fallback when the optional package is unavailable.
 - **Analysis fallbacks:** for example, ETS/ARIMA forecast selection falls back to
   a naive forecast and records the failure in the result; mixed-model extras are

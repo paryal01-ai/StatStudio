@@ -577,7 +577,7 @@ class MainWindow(QMainWindow):
         self._add_action(predictive_menu, "Neural Network...", lambda: self._open_stats(NeuralNetworkDialog))
         self._add_action(predictive_menu, "Support Vector Machine...", lambda: self._open_stats(SVMDialog))
         self._add_action(predictive_menu, "Naive Bayes...", lambda: self._open_stats(NaiveBayesDialog))
-        self._add_action(predictive_menu, "XGBoost...", lambda: self._open_stats(XGBoostDialog))
+        self._add_action(predictive_menu, "Gradient Boosting...", lambda: self._open_stats(XGBoostDialog))
         self._add_action(predictive_menu, "Auto Model (Compare)...", lambda: self._open_stats(AutoModelDialog))
         multivariate_menu = modeling_menu.addMenu("Multivariate")
         self._add_action(multivariate_menu, "PCA...", lambda: self._open_stats(PCADialog))
@@ -4108,8 +4108,8 @@ class MainWindow(QMainWindow):
             "reliability analysis; quality, SPC, and measurement systems; design of experiments "
             "and optimization; Bayesian modeling; predictive machine learning; interactive "
             "graphs; reports and export; Python scripting and automation.</p>"
-            "<p><b>Built with:</b> Python 3.11+, PySide6, NumPy, pandas, SciPy, statsmodels, "
-            "scikit-learn, Matplotlib, and Plotly. Optional: PyMC/ArviZ, XGBoost, pyreadstat, "
+            "<p><b>Built with:</b> Python 3.11+, PySide6, NumPy, polars, SciPy, statsmodels, "
+            "scikit-learn, Matplotlib, and Plotly. Optional: PyMC/ArviZ, YDF, pyreadstat, "
             "and xlrd.</p>"
             "<p>Press F1 for searchable feature help. See the README for optional dependencies "
             "and current limitations.</p>",

@@ -233,23 +233,23 @@ def _read_stat(path: Path, suffix: str) -> pl.DataFrame:
     except Exception as exc:
         raise FileImportError("Reading SPSS/SAS/Stata files requires the 'pyreadstat' package.") from exc
     if suffix == ".dta":
-        frame, _ = pyreadstat.read_dta(str(path))
+        frame, _ = pyreadstat.read_dta(str(path), output_format="polars")
     elif suffix == ".sav":
-        frame, _ = pyreadstat.read_sav(str(path))
+        frame, _ = pyreadstat.read_sav(str(path), output_format="polars")
     elif suffix == ".sas7bdat":
-        frame, _ = pyreadstat.read_sas7bdat(str(path))
+        frame, _ = pyreadstat.read_sas7bdat(str(path), output_format="polars")
     else:
-        frame, _ = pyreadstat.read_xport(str(path))
+        frame, _ = pyreadstat.read_xport(str(path), output_format="polars")
     for candidate in ("index", ""):
         if candidate in frame.columns:
             try:
-                values = frame[candidate].tolist()
+                values = frame[candidate].to_list()
             except Exception:
                 continue
             if values == list(range(len(values))):
-                frame = frame.drop(columns=[candidate])
+                frame = frame.drop(candidate)
                 break
-    return pl.from_pandas(frame)
+    return frame
 
 
 def read_file(path: str | Path, options: CSVOptions | None = None, sheet_name: str | int = 0) -> DataTable:

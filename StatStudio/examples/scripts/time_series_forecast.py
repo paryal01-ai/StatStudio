@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pandas as pd
+import polars as pl
 
 from statstudio import stats
 from statstudio.core.table import DataTable
@@ -12,7 +12,7 @@ _tables = globals().get("_tables", {})
 table = _tables.get("Time Series")
 if table is None:
     path = Path(__file__).resolve().parents[1] / "data" / "time_series.csv"
-    table = DataTable(pd.read_csv(path), "Time Series")
+    table = DataTable(pl.read_csv(path), "Time Series")
     _tables[table.name] = table
 
 result = stats.timeseries.time_series_summary(table.analysis_df(), "Sales", period=7)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from sklearn.datasets import load_breast_cancer, load_diabetes, load_iris, load_wine
 
 from statstudio.core.project import Project
@@ -46,14 +46,18 @@ PROJECTS = [
 
 
 def _sklearn_table(loader, name: str, target: str, labels: list[str] | None = None) -> DataTable:
-    bunch = loader(as_frame=True)
-    frame = bunch.frame.copy()
-    features = [column for column in frame.columns if column != "target"]
-    values = frame.pop("target")
+    bunch = loader(as_frame=False)
+    features = list(bunch.feature_names)
+    frame = pl.DataFrame(
+        {feature: bunch.data[:, index] for index, feature in enumerate(features)}
+    )
+    values = np.asarray(bunch.target)
     if labels is not None:
-        values = values.map(dict(enumerate(labels)))
-    frame[target] = values
-    table = DataTable(frame[features + [target]], name)
+        encoded = [labels[int(value)] for value in values]
+        frame = frame.with_columns(pl.Series(target, encoded))
+    else:
+        frame = frame.with_columns(pl.Series(target, values.tolist()))
+    table = DataTable(frame, name)
     table.source = f"scikit-learn {loader.__name__} (BSD-3-Clause)"
     if labels is not None:
         table.specs[target].modeling_type = "nominal"
@@ -65,9 +69,11 @@ def _titanic_table() -> DataTable:
     if not source.exists():
         raise FileNotFoundError(f"Titanic source data not found: {source}")
     columns = ["Survived", "Pclass", "Sex", "Age", "SibSp", "Parch", "Fare", "Embarked"]
-    frame = pd.read_csv(source).loc[:, columns].copy()
-    frame["Age"] = frame["Age"].fillna(frame["Age"].median())
-    frame["Embarked"] = frame["Embarked"].fillna("Unknown")
+    frame = pl.read_csv(source).select(columns)
+    frame = frame.with_columns(
+        pl.col("Age").fill_null(pl.col("Age").median()).alias("Age"),
+        pl.col("Embarked").fill_null("Unknown").alias("Embarked"),
+    )
     table = DataTable(frame, "Titanic")
     table.source = "Kaggle Titanic dataset; cleaned modeling subset"
     for column in ("Survived", "Pclass", "Sex", "Embarked"):
@@ -101,16 +107,16 @@ def _custom_doe_table() -> DataTable:
     )
     table = custom_doe.build_custom_design(spec)
     rng = np.random.default_rng(77)
-    temperature = table.data["Temperature"].to_numpy(dtype=float)
-    time = table.data["Time"].to_numpy(dtype=float)
-    material = table.data["Material"].astype(str).to_numpy()
+    temperature = table.data["Temperature"].cast(pl.Float64).to_numpy()
+    time = table.data["Time"].cast(pl.Float64).to_numpy()
+    material = table.data["Material"].cast(pl.Utf8).to_numpy()
     material_effect = np.where(material == "B", 2.0, np.where(material == "C", -1.5, 0.0))
     strength = 50 + 0.20 * (temperature - 180) - 0.55 * (time - 15) + material_effect
     strength += 0.02 * (temperature - 180) * (time - 15) + rng.normal(0, 0.8, len(table))
     defects = 3.0 - 0.035 * (temperature - 180) + 0.08 * (time - 15) - 0.4 * material_effect
     defects = np.clip(defects + rng.normal(0, 0.3, len(table)), 0, None)
-    table.data["Strength"] = np.round(strength, 3)
-    table.data["Defects"] = np.round(defects, 2)
+    table.replace_column("Strength", np.round(strength, 3).tolist())
+    table.replace_column("Defects", np.round(defects, 2).tolist())
     table.name = "Custom DOE"
     table.source = "Generated custom D-optimal design"
     return table
@@ -118,7 +124,7 @@ def _custom_doe_table() -> DataTable:
 
 def _write_table(table: DataTable) -> None:
     slug = SLUGS[table.name]
-    table.data.to_csv(DATA_DIR / f"{slug}.csv", index=False)
+    table.data.write_csv(DATA_DIR / f"{slug}.csv")
     save_table(table, DATA_DIR / f"{slug}.stbl")
 
 

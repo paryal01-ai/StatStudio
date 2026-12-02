@@ -30,7 +30,7 @@ Install optional format and modeling support as needed:
 ```bash
 python -m pip install "statstudio[excel]"     # legacy .xls via xlrd
 python -m pip install "statstudio[spss]"      # SPSS .sav via pyreadstat
-python -m pip install "statstudio[ml]"        # XGBoost models and SHAP plots
+python -m pip install "statstudio[ml]"        # gradient-boosting (YDF) models and SHAP plots
 python -m pip install "statstudio[bayesian]"  # PyMC/ArviZ analysis
 ```
 
@@ -64,12 +64,12 @@ For a development checkout, see [Run from source](#run-from-source).
 - PCA, factor analysis, k-means and hierarchical clustering, discriminant
   analysis (LDA/QDA), canonical correlation, and MANOVA
 - Predictive modeling submenu with dedicated dialogs for Decision Tree, Random Forest,
-  Neural Network, SVM, Naive Bayes, XGBoost, and Auto Model; automatic
+  Neural Network, SVM, Naive Bayes, Gradient Boosting, and Auto Model; automatic
   per-column encoding with an override review, holdout/cross-validation,
   performance metrics, net feature importance grouped by original variable,
   confusion matrices, ROC and Actual vs Predicted plots, optional SHAP plots,
   and model-specific tuning for cp, max features, split criterion, random-forest depth,
-  neural decay/iterations/activation/solver, XGBoost sampling/regularization,
+  neural decay/iterations/activation/solver, gradient-boosting sampling/regularization,
   SVM C/gamma, Naive Bayes variance smoothing, holdouts up to 99.9% when enough
   training data remains, and unlimited tree depth
 - Bayesian linear/logistic regression, two-sample comparisons, one-way ANOVA,
@@ -108,7 +108,7 @@ For a development checkout, see [Run from source](#run-from-source).
 StatStudio requires Python 3.11 or newer. Core runtime and analysis libraries:
 
 - PySide6 for the desktop UI
-- NumPy and pandas for data handling
+- NumPy and polars for data handling
 - SciPy, statsmodels, and scikit-learn for statistical and predictive modeling
 - Matplotlib and Plotly for static and interactive graphics
 - openpyxl, pyarrow, pyodbc, and keyring for Excel, Parquet, database, and
@@ -118,7 +118,7 @@ Optional packages enable additional formats and methods:
 
 - `xlrd` for legacy `.xls` files
 - `pyreadstat` for SPSS `.sav` files
-- `xgboost` for XGBoost predictive models and `shap` for SHAP plots
+- `ydf` for gradient-boosting predictive models and `shap` for SHAP plots
 - `pymc` and `arviz` for Bayesian analysis
 
 Development and packaging use `pytest`, `ruff`, and PyInstaller; the package
@@ -181,7 +181,7 @@ python -m pip install "statstudio[spss]"    # SPSS .sav support via pyreadstat
 Other extras:
 
 ```bash
-python -m pip install "statstudio[ml]"        # XGBoost predictive models and SHAP plots
+python -m pip install "statstudio[ml]"        # gradient-boosting (YDF) models and SHAP plots
 python -m pip install "statstudio[bayesian]"  # PyMC/ArviZ Bayesian analysis
 python -m pip install "statstudio[dev]"       # pytest, ruff, and PyInstaller
 ```
@@ -199,7 +199,7 @@ and are never written to project files.
 
 ## Current limitations
 
-- Optional features: `.xls`, `.sav`, Bayesian, XGBoost, and SHAP require optional
+- Optional features: `.xls`, `.sav`, Bayesian, gradient boosting (YDF), and SHAP require optional
   extras and are not part of the default install or CI.
 - Data and performance: tables and analysis frames are held in memory; very large
   imports and analyses are limited by RAM. Dense plots and large reports may be

@@ -94,7 +94,7 @@ def date_numeric(series: pl.Series) -> np.ndarray:
 
 
 def group_frames(frame: pl.DataFrame, name: str | None) -> list[tuple[str, pl.DataFrame]]:
-    """Split a frame into label/frame chunks ordered like pandas groupby(sort=True)."""
+    """Split a frame into label/frame chunks ordered like a sorted group-by."""
     if not name or name not in frame.columns:
         return [("All", frame)]
     key = "__statstudio_group__"

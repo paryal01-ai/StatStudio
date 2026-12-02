@@ -127,7 +127,7 @@
         "quick"
       ],
       "libraries": [
-        "pandas \u2014 sample data",
+        "polars \u2014 sample data",
         "PySide6 \u2014 workspace"
       ],
       "capabilities": [
@@ -444,7 +444,7 @@
       ],
       "libraries": [
         "statsmodels \u2014 least squares",
-        "pandas \u2014 data preparation"
+        "polars \u2014 data preparation"
       ],
       "capabilities": [
         "Shows model fitting, diagnostics, and interactive prediction in one workflow."
@@ -866,7 +866,7 @@
       ],
       "libraries": [
         "Python \u2014 execution",
-        "pandas \u2014 tables",
+        "polars \u2014 tables",
         "statsmodels \u2014 analyses"
       ],
       "capabilities": [
@@ -1006,7 +1006,7 @@
       ],
       "libraries": [
         "PySide6 \u2014 desktop interface",
-        "pandas \u2014 tabular data",
+        "polars \u2014 tabular data",
         "NumPy \u2014 numerical arrays",
         "SciPy \u2014 statistical distributions and tests",
         "statsmodels \u2014 statistical models",
@@ -1109,7 +1109,7 @@
       ],
       "libraries": [
         "PySide6 \u2014 project windows",
-        "pandas \u2014 table persistence"
+        "polars \u2014 table persistence"
       ],
       "capabilities": [
         "Stores multiple tables, reports, table scripts, saved scripts, and journal history.",
@@ -1208,7 +1208,7 @@
         "Check the log for Imported N rows from <file> and confirm the column types before running analyses."
       ],
       "libraries": [
-        "pandas \u2014 CSV, JSON, Stata, SAS",
+        "polars \u2014 CSV, JSON, Stata, SAS",
         "openpyxl \u2014 .xlsx and .xlsm workbooks",
         "pyarrow \u2014 Parquet",
         "xlrd \u2014 legacy .xls (optional)",
@@ -1341,7 +1341,7 @@
         "Open the new table from Data Tables and verify column metadata, units, notes, formulas, row states, and linked scripts."
       ],
       "libraries": [
-        "pandas \u2014 table contents",
+        "polars \u2014 table contents",
         "PySide6 \u2014 table presentation"
       ],
       "capabilities": [
@@ -1434,7 +1434,7 @@
         "Optionally save the table with File > Save Table As... or keep it in the project."
       ],
       "libraries": [
-        "pandas \u2014 sample tables",
+        "polars \u2014 sample tables",
         "NumPy \u2014 simulated values"
       ],
       "capabilities": [
@@ -1519,7 +1519,7 @@
         "Use Tables > Columns > Subset Columns... if you need fewer columns; hidden columns are omitted from export."
       ],
       "libraries": [
-        "pandas \u2014 delimited, Excel, Parquet, and JSON output",
+        "polars \u2014 delimited, Excel, Parquet, and JSON output",
         "openpyxl \u2014 Excel writing",
         "pyarrow \u2014 Parquet writing"
       ],
@@ -1713,7 +1713,7 @@
         "Use Tables > Columns > Add Column... to set Column name, Data type (numeric, text, or date; default numeric), and an optional Default value."
       ],
       "libraries": [
-        "pandas \u2014 table storage",
+        "polars \u2014 table storage",
         "PySide6 \u2014 grid editor"
       ],
       "capabilities": [
@@ -1817,7 +1817,7 @@
         "Check Data Tables after each operation; renamed references in reports, plot pages, scripts, and journal entries are updated."
       ],
       "libraries": [
-        "pandas \u2014 table copies",
+        "polars \u2014 table copies",
         "PySide6 \u2014 project tree"
       ],
       "capabilities": [
@@ -1909,7 +1909,7 @@
       ],
       "libraries": [
         "PySide6 \u2014 table model",
-        "pandas \u2014 data storage",
+        "polars \u2014 data storage",
         "NumPy \u2014 numeric conversion"
       ],
       "capabilities": [
@@ -2011,7 +2011,7 @@
         "Use Tables > Rows > Create Subset from Selected Rows to turn a grid or plot selection into a new table."
       ],
       "libraries": [
-        "pandas \u2014 masks and row selection",
+        "polars \u2014 masks and row selection",
         "PySide6 \u2014 row styling"
       ],
       "capabilities": [
@@ -2123,7 +2123,7 @@
         "Check the column header: a formula error is marked with (!), and the tooltip reports the error."
       ],
       "libraries": [
-        "pandas \u2014 column evaluation",
+        "polars \u2014 column evaluation",
         "NumPy \u2014 vectorized math",
         "SciPy \u2014 statistical formula helpers"
       ],
@@ -2234,7 +2234,7 @@
       ],
       "libraries": [
         "NumPy \u2014 vectorized math",
-        "pandas \u2014 column operations"
+        "polars \u2014 column operations"
       ],
       "capabilities": [
         "Math: abs, sqrt, log, ln, log10, log2, exp, sin, cos, tan, floor, ceil, round.",
@@ -2335,7 +2335,7 @@
         "Click OK; if Data type changed, confirm Convert <column> from <old> to <new>? and note that unparseable values become missing."
       ],
       "libraries": [
-        "pandas \u2014 column values",
+        "polars \u2014 column values",
         "PySide6 \u2014 property editor"
       ],
       "capabilities": [
@@ -2455,7 +2455,7 @@
         "Right-click a column header and choose Move Column Left or Move Column Right to reorder columns."
       ],
       "libraries": [
-        "pandas \u2014 column ordering",
+        "polars \u2014 column ordering",
         "PySide6 \u2014 manager dialog"
       ],
       "capabilities": [
@@ -2564,7 +2564,7 @@
         "Check numeric and integer columns after replacement; a replacement that produces nonnumeric or fractional values is rejected."
       ],
       "libraries": [
-        "pandas \u2014 text replacement",
+        "polars \u2014 text replacement",
         "Python re \u2014 regular expressions"
       ],
       "capabilities": [
@@ -2674,7 +2674,7 @@
         "Check the log message Pasted N row(s) into <table> and verify that new rows and columns were created as needed."
       ],
       "libraries": [
-        "pandas \u2014 clipboard parsing",
+        "polars \u2014 clipboard parsing",
         "PySide6 \u2014 clipboard access"
       ],
       "capabilities": [
@@ -2769,7 +2769,7 @@
         "Prefer Edit > Rows > Hide Selected Rows or Edit > Rows > Exclude Selected Rows when you need reversible exclusion from plots or analyses without deleting data."
       ],
       "libraries": [
-        "pandas \u2014 row indexing",
+        "polars \u2014 row indexing",
         "PySide6 \u2014 table selection"
       ],
       "capabilities": [
@@ -2858,7 +2858,7 @@
         "Use Edit > Undo (Ctrl+Z) to restore the previous sort, or click a column header for a quick single-column sort."
       ],
       "libraries": [
-        "pandas \u2014 stable sorting",
+        "polars \u2014 stable sorting",
         "PySide6 \u2014 sort dialog"
       ],
       "capabilities": [
@@ -2867,7 +2867,7 @@
       ],
       "limitations": [
         "Sorting changes row order but not row identity or values.",
-        "Missing values are placed according to the underlying pandas sort behavior."
+        "Missing values are placed according to the underlying polars sort behavior."
       ],
       "keywords": [
         "sort",
@@ -2958,7 +2958,7 @@
         "Confirm the new table under Data Tables; overlapping non-key columns receive _x and _y suffixes."
       ],
       "libraries": [
-        "pandas \u2014 merge operations",
+        "polars \u2014 merge operations",
         "PySide6 \u2014 join dialog"
       ],
       "capabilities": [
@@ -3069,7 +3069,7 @@
         "Verify the new appended table under Data Tables; the source tables remain unchanged."
       ],
       "libraries": [
-        "pandas \u2014 concatenation"
+        "polars \u2014 concatenation"
       ],
       "capabilities": [
         "Combines compatible tables vertically.",
@@ -3156,7 +3156,7 @@
         "Check Data Tables for the new result tables; the source table is not modified."
       ],
       "libraries": [
-        "pandas \u2014 melt, pivot, transpose, and slicing"
+        "polars \u2014 melt, pivot, transpose, and slicing"
       ],
       "capabilities": [
         "Creates new tables without modifying the source table.",
@@ -3281,7 +3281,7 @@
         "Verify the mapping and the column modeling type; recoding does not change the modeling type."
       ],
       "libraries": [
-        "pandas \u2014 value mapping",
+        "polars \u2014 value mapping",
         "PySide6 \u2014 recode editor"
       ],
       "capabilities": [
@@ -3379,7 +3379,7 @@
         "Verify that the intended missing cells are filled; use Edit > Columns > Column Properties... to define missing-value tokens if imported codes were not recognized."
       ],
       "libraries": [
-        "pandas \u2014 missing-value detection and fill"
+        "polars \u2014 missing-value detection and fill"
       ],
       "capabilities": [
         "Fills missing values in selected columns.",
@@ -3470,7 +3470,7 @@
         "Confirm missing values remain missing and constant columns are skipped."
       ],
       "libraries": [
-        "pandas \u2014 summary and transformation",
+        "polars \u2014 summary and transformation",
         "NumPy \u2014 standardization"
       ],
       "capabilities": [
@@ -3560,7 +3560,7 @@
       ],
       "libraries": [
         "SciPy \u2014 Box-Cox transformation",
-        "pandas \u2014 column output"
+        "polars \u2014 column output"
       ],
       "capabilities": [
         "Estimates a lambda value or uses a supplied lambda.",
@@ -3647,7 +3647,7 @@
         "Use the rank column in graphs, correlations, or further formulas."
       ],
       "libraries": [
-        "pandas \u2014 ranking"
+        "polars \u2014 ranking"
       ],
       "capabilities": [
         "Creates a new rank column.",
@@ -3684,7 +3684,7 @@
       "field_notes": [
         {
           "field": "Column",
-          "guidance": "Only numeric columns are listed; ranking is ascending and uses pandas average tie handling."
+          "guidance": "Only numeric columns are listed; ranking is ascending and uses average tie handling."
         },
         {
           "field": "OK",
@@ -3732,7 +3732,7 @@
         "Group or graph by the binned column; the original numeric column is retained in the new table."
       ],
       "libraries": [
-        "pandas \u2014 cut and binning",
+        "polars \u2014 cut and binning",
         "NumPy \u2014 boundaries"
       ],
       "capabilities": [
@@ -3820,7 +3820,7 @@
         "Keep or hide the original text column as needed; it remains in the new table."
       ],
       "libraries": [
-        "pandas \u2014 string splitting"
+        "polars \u2014 string splitting"
       ],
       "capabilities": [
         "Splits on a specified delimiter.",
@@ -3908,7 +3908,7 @@
       ],
       "libraries": [
         "Python \u2014 script execution",
-        "pandas \u2014 table operations"
+        "polars \u2014 table operations"
       ],
       "capabilities": [
         "Records generated table operations in a table-specific script history.",
@@ -4001,7 +4001,7 @@
         "Review the Summary Statistics table, the plots, and any Correlations table."
       ],
       "libraries": [
-        "pandas \u2014 summaries",
+        "polars \u2014 summaries",
         "NumPy \u2014 numeric arrays",
         "SciPy \u2014 distribution-based summaries"
       ],
@@ -4106,7 +4106,7 @@
         "If the column is continuous, click Cancel, run Tables > Columns > Bin Column, and then repeat the analysis on the binned column."
       ],
       "libraries": [
-        "pandas \u2014 value counts"
+        "polars \u2014 value counts"
       ],
       "capabilities": [
         "Counts each level and reports proportions.",
@@ -4203,7 +4203,7 @@
         "Review the Group Summary table and the bar chart."
       ],
       "libraries": [
-        "pandas \u2014 groupby aggregation"
+        "polars \u2014 groupby aggregation"
       ],
       "capabilities": [
         "One-way grouped aggregate tables.",
@@ -4515,7 +4515,7 @@
         "Inspect the histograms, box plots, and Q-Q plots."
       ],
       "libraries": [
-        "pandas \u2014 summaries",
+        "polars \u2014 summaries",
         "NumPy \u2014 moments",
         "SciPy \u2014 distribution statistics"
       ],
@@ -4834,7 +4834,7 @@
         "Review the heatmap and, when available, the scatterplot matrix."
       ],
       "libraries": [
-        "pandas \u2014 pairwise correlation",
+        "polars \u2014 pairwise correlation",
         "SciPy \u2014 correlation tests",
         "NumPy \u2014 covariance",
         "Matplotlib \u2014 heatmap"
@@ -4951,7 +4951,7 @@
       "libraries": [
         "SciPy \u2014 t distributions and tests",
         "NumPy \u2014 sample statistics",
-        "pandas \u2014 grouping"
+        "polars \u2014 grouping"
       ],
       "capabilities": [
         "One-sample, independent two-sample, and paired t tests.",
@@ -5076,7 +5076,7 @@
       "libraries": [
         "SciPy \u2014 ANOVA and Kruskal-Wallis",
         "statsmodels \u2014 ANOVA tables",
-        "pandas \u2014 grouping"
+        "polars \u2014 grouping"
       ],
       "capabilities": [
         "One-way ANOVA with an F test.",
@@ -5199,7 +5199,7 @@
       ],
       "libraries": [
         "statsmodels \u2014 repeated-measures ANOVA",
-        "pandas \u2014 long-format data preparation"
+        "polars \u2014 long-format data preparation"
       ],
       "capabilities": [
         "Within-subject F tests for one or more repeated factors.",
@@ -5300,7 +5300,7 @@
       "libraries": [
         "statsmodels \u2014 two-way model",
         "SciPy \u2014 distributions",
-        "pandas \u2014 data preparation"
+        "polars \u2014 data preparation"
       ],
       "capabilities": [
         "Tests main effects and the interaction between two categorical factors.",
@@ -5755,7 +5755,7 @@
       "libraries": [
         "SciPy \u2014 rank and sign tests",
         "NumPy \u2014 ranking and counts",
-        "pandas \u2014 group preparation"
+        "polars \u2014 group preparation"
       ],
       "capabilities": [
         "Mann-Whitney for two independent groups.",
@@ -5993,7 +5993,7 @@
       ],
       "libraries": [
         "SciPy \u2014 chi-square and Fisher tests",
-        "pandas \u2014 cross-tabulation",
+        "polars \u2014 cross-tabulation",
         "NumPy \u2014 expected counts"
       ],
       "capabilities": [
@@ -6112,7 +6112,7 @@
       "libraries": [
         "SciPy \u2014 chi-square tests",
         "NumPy \u2014 counts",
-        "pandas \u2014 tabulation"
+        "polars \u2014 tabulation"
       ],
       "capabilities": [
         "Pearson chi-square test for independence and related categorical tests.",
@@ -6335,7 +6335,7 @@
       "libraries": [
         "statsmodels \u2014 OLS, GLM, mixed models, GEE",
         "SciPy \u2014 distributions and tests",
-        "pandas \u2014 model frame preparation",
+        "polars \u2014 model frame preparation",
         "NumPy \u2014 linear algebra",
         "Matplotlib \u2014 residual and influence plots"
       ],
@@ -6474,7 +6474,7 @@
         "Set Response and check the Predictors to use.",
         "Set Criterion to Auto (default), Regression, or Classification to control the task.",
         "Set Validation holdout (%) (20 default) and Random seed (42).",
-        "Adjust the model settings shown for the selected model, including tree depth, leaf size, complexity parameter (cp), max features per split, split criterion, trees, hidden units, weight decay, maximum iterations, activation and solver, boosting rounds, learning rate, XGBoost subsampling and regularization, SVM cost C and gamma, Naive Bayes variance smoothing, or CV folds (Auto Model).",
+        "Adjust the model settings shown for the selected model, including tree depth, leaf size, complexity parameter (cp), max features per split, split criterion, trees, hidden units, weight decay, maximum iterations, activation and solver, boosting rounds, learning rate, Gradient Boosting subsampling and regularization, SVM cost C and gamma, Naive Bayes variance smoothing, or CV folds (Auto Model).",
         "Choose Missing values: Drop rows (default), Mean, Median, Mode, or Hybrid. Mean/Median fill numeric predictors; Mode fills numeric and categorical predictors with their most frequent value; Hybrid uses the mean for numeric and the mode for categorical predictors.",
         "For binary classification, set Classification threshold (0.5 default) and optionally Balance class weights.",
         "Enable Learning curve (slower) when you want training-size diagnostics; it is off by default.",
@@ -6484,24 +6484,24 @@
       ],
       "libraries": [
         "scikit-learn \u2014 trees, forests, SVM, neural networks, naive Bayes, preprocessing, validation",
-        "XGBoost \u2014 gradient boosting (optional)",
-        "pandas \u2014 feature frames",
+        "Gradient boosting (YDF) \u2014 optional",
+        "polars \u2014 feature frames",
         "NumPy \u2014 arrays",
         "Matplotlib \u2014 diagnostics"
       ],
       "capabilities": [
-        "Decision Tree, random forest, XGBoost, SVM, neural network, naive Bayes, and AutoML-style model comparison.",
-        "Model-specific tuning for Decision Tree cp, forest max features, neural decay and iterations, XGBoost sampling and regularization, and SVM C/gamma.",
+        "Decision Tree, random forest, Gradient Boosting, SVM, neural network, naive Bayes, and AutoML-style model comparison.",
+        "Model-specific tuning for Decision Tree cp, forest max features, neural decay and iterations, Gradient Boosting sampling and regularization, and SVM C/gamma.",
         "Cross-validation with per-fold results, holdout handling, variable importance, and threshold-aware metrics.",
         "Classification diagnostics: confusion matrix, per-class report, binary and one-vs-rest ROC, precision-recall, calibration, lift/gain, log loss, and Brier score.",
         "Regression diagnostics: Actual vs Predicted, residuals vs fitted, normal Q-Q, residuals vs order, RMSE, MAE, R-squared, and MAPE.",
-        "Binary decision-threshold control and optional balanced class weights for Decision Tree, random forest, SVM, and binary XGBoost.",
+        "Binary decision-threshold control and optional balanced class weights for Decision Tree, random forest, SVM, and binary Gradient Boosting.",
         "Numeric missing-value handling with drop, mean, median, or mode.",
         "Decision tree diagram, optional learning curve, and partial-dependence plots for the top numeric predictors.",
         "Save Predictions creates a separate project data table; it is not inserted into the report."
       ],
       "limitations": [
-        "XGBoost requires the ml extra; other models use the base scikit-learn install.",
+        "Gradient boosting requires the ml extra (YDF); other models use the base scikit-learn install.",
         "Predictive accuracy is not causal evidence.",
         "Preprocessing, leakage, class imbalance, and validation design strongly affect results.",
         "AutoML selects among supported candidates; it does not search every possible pipeline.",
@@ -6538,14 +6538,14 @@
         "classification and regression trees",
         "random forest",
         "AutoML",
-        "XGBoost and SVM",
+        "Gradient Boosting and SVM",
         "neural network classifier"
       ],
       "prerequisites": [
         "The selected table has a response column and at least one predictor column.",
         "Use a continuous response for regression or a categorical/binary response for classification.",
         "Enough rows are available for the chosen validation holdout or cross-validation folds.",
-        "XGBoost requires the optional machine-learning extra; the other models use the bundled scikit-learn.",
+        "Gradient Boosting requires the optional machine-learning extra; the other models use the bundled scikit-learn.",
         "Predictors are encoded automatically; numeric missing values can be dropped, mean-, median-, or mode-imputed, and categorical missing values become a (missing) level."
       ],
       "field_notes": [
@@ -6575,7 +6575,7 @@
         },
         {
           "field": "Max tree depth",
-          "guidance": "Deeper trees fit more detail but can overfit; used by Decision Tree, Random Forest, XGBoost, and Auto Model. Select Unlimited max depth for unconstrained Decision Tree, Random Forest, and Auto Model trees."
+          "guidance": "Deeper trees fit more detail but can overfit; used by Decision Tree, Random Forest, Gradient Boosting, and Auto Model. Select Unlimited max depth for unconstrained Decision Tree, Random Forest, and Auto Model trees."
         },
         {
           "field": "Trees (forest)",
@@ -6606,8 +6606,8 @@
           "guidance": "Additive smoothing on feature variances for Gaussian Naive Bayes; larger values stabilize the fit when columns are nearly constant."
         },
         {
-          "field": "XGBoost sampling and regularization",
-          "guidance": "Row subsample, column subsample, minimum child weight, L2, and L1 penalties control boosting stochasticity and overfitting; they also apply to the XGBoost candidate in Auto Model."
+          "field": "Gradient Boosting sampling and regularization",
+          "guidance": "Row subsample, column subsample, minimum child weight, L2, and L1 penalties control boosting stochasticity and overfitting; they also apply to the Gradient Boosting candidate in Auto Model."
         },
         {
           "field": "SVM cost C / Gamma",
@@ -6615,7 +6615,7 @@
         },
         {
           "field": "Boosting depth (Auto Model)",
-          "guidance": "Separate tree depth for the XGBoost candidate in Auto Model; Max tree depth controls the Decision Tree candidate."
+          "guidance": "Separate tree depth for the Gradient Boosting candidate in Auto Model; Max tree depth controls the Decision Tree candidate."
         },
         {
           "field": "Missing values",
@@ -6627,7 +6627,7 @@
         },
         {
           "field": "Balance class weights",
-          "guidance": "Uses balanced class weights for Decision Tree, Random Forest, and SVM, and scale_pos_weight for binary XGBoost. Auto Model applies it to eligible candidates. Not available for neural networks or Naive Bayes."
+          "guidance": "Uses balanced class weights for Decision Tree, Random Forest, and SVM, and class weighting for binary gradient boosting. Auto Model applies it to eligible candidates. Not available for neural networks or Naive Bayes."
         },
         {
           "field": "Learning curve (slower)",
@@ -6645,7 +6645,7 @@
       ],
       "troubleshooting": [
         {
-          "problem": "XGBoost cannot be trained or reports a missing backend.",
+          "problem": "Gradient Boosting cannot be trained or reports a missing backend.",
           "fix": "Install the optional machine-learning packages or use Random Forest, Decision Tree, or Auto Model with the bundled scikit-learn."
         },
         {
@@ -6691,7 +6691,7 @@
         "scikit-learn \u2014 PCA, K-means, clustering, discriminant analysis",
         "SciPy \u2014 hierarchical linkage and tests",
         "statsmodels \u2014 MANOVA and related models",
-        "pandas \u2014 data preparation",
+        "polars \u2014 data preparation",
         "Matplotlib \u2014 score, biplot, scree, cluster, and dendrogram plots"
       ],
       "capabilities": [
@@ -7121,7 +7121,7 @@
       "libraries": [
         "statsmodels \u2014 ARIMA/SARIMAX, ETS, decomposition, stationarity tests",
         "SciPy \u2014 statistical tests",
-        "pandas \u2014 time indexing",
+        "polars \u2014 time indexing",
         "Matplotlib \u2014 series, ACF/PACF, and decomposition plots"
       ],
       "capabilities": [
@@ -7381,7 +7381,7 @@
       ],
       "libraries": [
         "statsmodels \u2014 STL",
-        "pandas \u2014 time indexing",
+        "polars \u2014 time indexing",
         "Matplotlib \u2014 component plots"
       ],
       "capabilities": [
@@ -7491,7 +7491,7 @@
       "libraries": [
         "NumPy \u2014 survival computations",
         "SciPy \u2014 distributions and tests",
-        "pandas \u2014 data preparation",
+        "polars \u2014 data preparation",
         "Matplotlib \u2014 survival curves"
       ],
       "capabilities": [
@@ -7618,7 +7618,7 @@
       ],
       "libraries": [
         "NumPy \u2014 risk-set calculations",
-        "pandas \u2014 event tabulation",
+        "polars \u2014 event tabulation",
         "Matplotlib \u2014 cumulative incidence plots"
       ],
       "capabilities": [
@@ -7843,7 +7843,7 @@
       ],
       "libraries": [
         "NumPy \u2014 bound calculations",
-        "pandas \u2014 result table"
+        "polars \u2014 result table"
       ],
       "capabilities": [
         "Zero-failure reliability lower bound at a fixed test time.",
@@ -7952,7 +7952,7 @@
       "libraries": [
         "NumPy \u2014 control limits and capability indices",
         "SciPy \u2014 distributions",
-        "pandas \u2014 subgrouping",
+        "polars \u2014 subgrouping",
         "Matplotlib \u2014 SPC plots"
       ],
       "capabilities": [
@@ -8102,7 +8102,7 @@
         "statsmodels — ANOVA models and expected mean squares",
         "SciPy — F and chi-square distributions",
         "NumPy — variance-component algebra",
-        "pandas — balanced-layout validation and report tables",
+        "polars — balanced-layout validation and report tables",
         "Matplotlib — components-of-variation chart"
       ],
       "capabilities": [
@@ -8241,7 +8241,7 @@
         "statsmodels \u2014 Gage R&R ANOVA models",
         "SciPy \u2014 ANOVA and agreement calculations",
         "NumPy \u2014 variance components",
-        "pandas \u2014 study layout",
+        "polars \u2014 study layout",
         "Matplotlib \u2014 part-by-measurement plots"
       ],
       "capabilities": [
@@ -8377,7 +8377,7 @@
       "libraries": [
         "NumPy \u2014 process statistics",
         "SciPy \u2014 capability calculations",
-        "pandas \u2014 column summaries"
+        "polars \u2014 column summaries"
       ],
       "capabilities": [
         "Screens multiple columns in one report.",
@@ -8612,7 +8612,7 @@
       "libraries": [
         "NumPy \u2014 candidate generation and linear algebra",
         "SciPy \u2014 optimization",
-        "pandas \u2014 design table"
+        "polars \u2014 design table"
       ],
       "capabilities": [
         "Continuous, categorical, and blocking factors.",
@@ -8744,7 +8744,7 @@
   "libraries": [
     "NumPy \u2014 design matrices",
     "SciPy \u2014 aliasing, optimization, and generator checks",
-    "pandas \u2014 run table"
+    "polars \u2014 run table"
   ],
   "capabilities": [
     "Full factorial, 3-level factorial, fractional factorial, Plackett-Burman, and D-optimal designs.",
@@ -8897,7 +8897,7 @@
   "libraries": [
     "NumPy \u2014 design construction",
     "SciPy \u2014 design evaluation",
-    "pandas \u2014 run table"
+    "polars \u2014 run table"
   ],
   "capabilities": [
     "Central composite designs with configurable axial points.",
@@ -9390,7 +9390,7 @@
       "libraries": [
         "NumPy \u2014 random simulation",
         "SciPy \u2014 distributions",
-        "pandas \u2014 simulation output"
+        "polars \u2014 simulation output"
       ],
       "capabilities": [
         "Simulates response values from a fitted model and factor distributions.",
@@ -9647,7 +9647,7 @@
         "scikit-learn \u2014 Gaussian-process surrogate",
         "SciPy \u2014 acquisition optimization",
         "NumPy \u2014 numerical arrays",
-        "pandas \u2014 factor and response data"
+        "polars \u2014 factor and response data"
       ],
       "capabilities": [
         "Gaussian-process regression with an ARD Mat\u00e9rn kernel and white-noise term.",
@@ -9782,7 +9782,7 @@
       ],
       "libraries": [
         "NumPy \u2014 design manipulation",
-        "pandas \u2014 run table",
+        "polars \u2014 run table",
         "SciPy \u2014 design checks"
       ],
       "capabilities": [
@@ -9891,7 +9891,7 @@
       ],
       "libraries": [
         "Matplotlib \u2014 graph rendering",
-        "pandas \u2014 plot data",
+        "polars \u2014 plot data",
         "NumPy \u2014 numeric roles",
         "Plotly \u2014 interactive HTML export"
       ],
@@ -10024,7 +10024,7 @@
         "Review the re-rendered plot page and update labels or axis titles with Edit if needed."
       ],
       "libraries": [
-        "pandas \u2014 column selection",
+        "polars \u2014 column selection",
         "Matplotlib \u2014 graph rebuild"
       ],
       "capabilities": [
@@ -10132,7 +10132,7 @@
       ],
       "libraries": [
         "Matplotlib \u2014 plot rendering",
-        "pandas \u2014 grouping and summaries",
+        "polars \u2014 grouping and summaries",
         "NumPy \u2014 statistics",
         "Plotly \u2014 interactive export for core kinds"
       ],
@@ -10270,7 +10270,7 @@
       ],
       "libraries": [
         "Matplotlib \u2014 2D and 3D rendering",
-        "pandas \u2014 series data",
+        "polars \u2014 series data",
         "NumPy \u2014 numeric arrays",
         "Plotly \u2014 interactive exports"
       ],
@@ -10403,7 +10403,7 @@
       ],
       "libraries": [
         "Matplotlib \u2014 heatmaps and multivariate displays",
-        "pandas \u2014 correlation and cross-tabs",
+        "polars \u2014 correlation and cross-tabs",
         "NumPy \u2014 matrices",
         "SciPy \u2014 interpolation and statistics"
       ],
@@ -10533,7 +10533,7 @@
         "Matplotlib \u2014 plot widgets",
         "Plotly \u2014 interactive HTML",
         "PySide6 \u2014 linked selection and report UI",
-        "pandas \u2014 row identities"
+        "polars \u2014 row identities"
       ],
       "capabilities": [
         "Brushing and linked row selection.",
@@ -10660,7 +10660,7 @@
       "libraries": [
         "PySide6 \u2014 report UI",
         "Matplotlib \u2014 plot figures",
-        "pandas \u2014 result tables",
+        "polars \u2014 result tables",
         "Plotly \u2014 interactive HTML"
       ],
       "capabilities": [
@@ -10784,7 +10784,7 @@
       "libraries": [
         "PySide6 \u2014 composition dialog",
         "Matplotlib \u2014 plot rendering",
-        "pandas \u2014 table content"
+        "polars \u2014 table content"
       ],
       "capabilities": [
         "Combines existing reports and report content into one document.",
@@ -11021,14 +11021,14 @@
         "Type a statement in the input box and press Ctrl+Enter or click Run.",
         "Call sdk.datasets() to list table names and sdk.dataset(\"Manufacturing\") to retrieve one.",
         "Use tables() for the table list, table.data for raw rows, table.analysis_df() for filtered analysis rows, and table.plot_df() for plotted rows.",
-        "Use stats, plots, pd, np, transform, read_file, load_table, load_sample, and PlotSpec, which are preloaded.",
+        "Use stats, plots, pl, np, transform, read_file, load_table, load_sample, and PlotSpec, which are preloaded.",
         "Use Ctrl+Up and Ctrl+Down to move through command history.",
         "Call sdk.show(result) to open an AnalysisResult in a report window; use print(result.summary) for a text summary.",
         "Read results and tracebacks in the read-only output above the input box."
       ],
       "libraries": [
         "Python \u2014 execution",
-        "pandas \u2014 data access",
+        "polars \u2014 data access",
         "NumPy \u2014 arrays",
         "SciPy/statsmodels/scikit-learn \u2014 analysis libraries",
         "PySide6 \u2014 console widget"
@@ -11162,7 +11162,7 @@
       "libraries": [
         "Python \u2014 script execution",
         "PySide6 \u2014 editor and project persistence",
-        "pandas/NumPy \u2014 analysis support"
+        "polars/NumPy \u2014 analysis support"
       ],
       "capabilities": [
         "Scripts travel with the project file when saved.",
@@ -11230,7 +11230,7 @@
         },
         {
           "field": "Editor",
-          "guidance": "Provides the shared preloaded names sdk, stats, plots, project, tables(), pd, np, and transform."
+          "guidance": "Provides the shared preloaded names sdk, stats, plots, project, tables(), pl, np, and transform."
         }
       ],
       "expected": [
@@ -11284,13 +11284,13 @@
       "libraries": [
         "statstudio.stats \u2014 analysis functions",
         "statstudio.plots \u2014 figure builders",
-        "pandas \u2014 DataTable data",
+        "polars \u2014 DataTable data",
         "NumPy \u2014 arrays"
       ],
       "capabilities": [
         "sdk.datasets(), dataset(), analyses(), reports(), history(), journal(), run(), and new_dataset().",
         "Generated replay code from saved analyses and table operations.",
-        "Common imports: pd, np, stats, plots, project, tables, transform, merge_tables, append_tables, read_file, load_sample, DataTable, PlotSpec."
+        "Common imports: pl, np, stats, plots, project, tables, transform, merge_tables, append_tables, read_file, load_sample, DataTable, PlotSpec."
       ],
       "limitations": [
         "Generated code is tied to the current analysis parameters and table schema.",
@@ -11340,7 +11340,7 @@
         },
         {
           "field": "table.data",
-          "guidance": "Raw pandas data without exclusions, filters, or modeling conversion."
+          "guidance": "Raw table data without exclusions, filters, or modeling conversion."
         },
         {
           "field": "analysis_df(honor_modeling=True)",
@@ -11412,7 +11412,7 @@
         "For CLI journal replay, run statstudio replay project.sst --trust --save-project output.sst."
       ],
       "libraries": [
-        "pandas \u2014 table operations",
+        "polars \u2014 table operations",
         "Python \u2014 replay code",
         "PySide6 \u2014 journal viewer"
       ],
@@ -11533,7 +11533,7 @@
       "libraries": [
         "Python \u2014 runtime",
         "statstudio.core.runtime \u2014 headless session",
-        "pandas \u2014 tables"
+        "polars \u2014 tables"
       ],
       "capabilities": [
         "Headless execution for supported commands and automated workflows.",
@@ -11658,7 +11658,7 @@
       "libraries": [
         "importlib.metadata \u2014 entry-point discovery",
         "PySide6 \u2014 UI integration",
-        "pandas/NumPy \u2014 plugin data",
+        "polars/NumPy \u2014 plugin data",
         "Matplotlib \u2014 plot plugins"
       ],
       "capabilities": [
@@ -11776,13 +11776,13 @@
         "Use the base install for core statistics, graphs, reports, and supported file formats.",
         "Install legacy .xls support with python -m pip install \"statstudio[excel]\".",
         "Install SPSS .sav support with python -m pip install \"statstudio[spss]\".",
-        "Install XGBoost models with python -m pip install \"statstudio[ml]\".",
+        "Install Gradient Boosting models with python -m pip install \"statstudio[ml]\".",
         "Install Bayesian analysis with python -m pip install \"statstudio[bayesian]\" for PyMC and ArviZ.",
         "Install development tools with python -m pip install \"statstudio[dev]\" for pytest, ruff, and PyInstaller.",
         "Restart StatStudio and open Help > StatStudio Help... to check installed/not installed badges."
       ],
       "libraries": [
-        "pandas \u2014 core tabular data",
+        "polars \u2014 core tabular data",
         "NumPy \u2014 core arrays",
         "SciPy \u2014 core statistics",
         "statsmodels \u2014 core modeling",
@@ -11795,7 +11795,7 @@
         "keyring \u2014 credentials",
         "xlrd \u2014 legacy .xls (optional)",
         "pyreadstat \u2014 SPSS (optional)",
-        "XGBoost \u2014 boosting (optional)",
+        "Gradient boosting (YDF) \u2014 optional",
         "PyMC \u2014 Bayesian sampling (optional)",
         "ArviZ \u2014 Bayesian diagnostics (optional)"
       ],
@@ -11844,7 +11844,7 @@
       "field_notes": [
         {
           "field": "base",
-          "guidance": "Includes PySide6, pandas, NumPy, SciPy, statsmodels, scikit-learn, Matplotlib, Plotly, openpyxl, pyarrow, pyodbc, and keyring."
+          "guidance": "Includes PySide6, polars, NumPy, SciPy, statsmodels, scikit-learn, Matplotlib, Plotly, openpyxl, pyarrow, pyodbc, and keyring."
         },
         {
           "field": "excel / xlrd",
@@ -11855,8 +11855,8 @@
           "guidance": "Adds SPSS .sav import."
         },
         {
-          "field": "ml / xgboost",
-          "guidance": "Adds the XGBoost predictive model; the UI reports an install hint when missing."
+          "field": "ml / ydf",
+          "guidance": "Adds the Gradient Boosting predictive model; the UI reports an install hint when missing."
         },
         {
           "field": "bayesian / pymc and arviz",
@@ -11924,7 +11924,7 @@
       "libraries": [
         "pip \u2014 package installation",
         "Python \u2014 import system",
-        "pandas/datasets \u2014 data access"
+        "polars/datasets \u2014 data access"
       ],
       "capabilities": [
         "Any installed library can be imported from the console or project scripts.",
@@ -12154,7 +12154,7 @@
         "Package plugins with plugins",
         "Use troubleshooting for runtime errors"
       ],
-      "example": "Install xgboost in the build environment, add any required hidden imports to packaging/statstudio.spec, rebuild, and verify Predictive Modeling offers XGBoost on a clean machine."
+      "example": "Install ydf in the build environment, add any required hidden imports to packaging/statstudio.spec, rebuild, and verify Predictive Modeling offers Gradient Boosting (YDF) on a clean machine."
     },
     {
       "id": "odbc-connections",
@@ -12176,7 +12176,7 @@
       "libraries": [
         "pyodbc \u2014 database driver interface",
         "keyring \u2014 optional credential storage",
-        "pandas \u2014 result frame"
+        "polars \u2014 result frame"
       ],
       "capabilities": [
         "DSN and driver-based connections.",
@@ -12302,7 +12302,7 @@
       ],
       "libraries": [
         "PySide6 \u2014 error dialogs",
-        "pandas \u2014 data errors",
+        "polars \u2014 data errors",
         "optional packages \u2014 dependency failures"
       ],
       "capabilities": [
@@ -12407,11 +12407,11 @@
       "id": "missing-optional-dependency",
       "title": "Missing optional dependency",
       "category": "Troubleshooting",
-      "summary": "Resolve install hints for XGBoost, PyMC, ArviZ, xlrd, pyreadstat, pyodbc, or keyring.",
+      "summary": "Resolve install hints for Gradient Boosting, PyMC, ArviZ, xlrd, pyreadstat, pyodbc, or keyring.",
       "menu_path": "Error dialog; Help > StatStudio Help > Optional Python libraries",
       "steps": [
         "Read the missing module and install command in the error dialog or Help > StatStudio Help...",
-        "Map the module to its extra: xlrd to excel, pyreadstat to spss, xgboost to ml, and pymc/arviz to bayesian.",
+        "Map the module to its extra: xlrd to excel, pyreadstat to spss, ydf to ml, and pymc/arviz to bayesian.",
         "Run the matching command, such as python -m pip install \"statstudio[excel]\" or python -m pip install \"statstudio[bayesian]\".",
         "For pyodbc or keyring, install the module directly with python -m pip install pyodbc or python -m pip install keyring.",
         "Restart StatStudio and retry the original action.",
@@ -12420,7 +12420,7 @@
       ],
       "libraries": [
         "pip \u2014 installation",
-        "XGBoost \u2014 ml extra",
+        "Gradient boosting (YDF) \u2014 ml extra",
         "PyMC/ArviZ \u2014 bayesian extra",
         "xlrd \u2014 excel extra",
         "pyreadstat \u2014 spss extra",
@@ -12458,7 +12458,8 @@
         "missing package",
         "not installed",
         "install hint",
-        "xgboost missing",
+        "ydf missing",
+        "gradient boosting missing",
         "pymc missing",
         "xlrd missing"
       ],
@@ -12478,8 +12479,8 @@
           "guidance": "Needed for SPSS .sav files; install with python -m pip install \"statstudio[spss]\"."
         },
         {
-          "field": "xgboost",
-          "guidance": "Needed for XGBoost predictive models; install with python -m pip install \"statstudio[ml]\"."
+          "field": "ydf",
+          "guidance": "Needed for gradient-boosting predictive models; install with python -m pip install \"statstudio[ml]\"."
         },
         {
           "field": "pymc and arviz",
@@ -12518,7 +12519,7 @@
           "fix": "Rebuild the bundle with the package in the build environment; target-machine pip installs are not visible."
         },
         {
-          "problem": "A Bayesian or XGBoost import fails after installation.",
+          "problem": "A Bayesian or Gradient Boosting import fails after installation.",
           "fix": "Check version and binary compatibility, then reinstall a compatible wheel in the same environment."
         }
       ],
@@ -12661,7 +12662,7 @@
         "Run long scripts from Tools > Scripts or the CLI so the UI stays responsive."
       ],
       "libraries": [
-        "pandas \u2014 in-memory data",
+        "polars \u2014 in-memory data",
         "Matplotlib \u2014 figure rendering",
         "PySide6 \u2014 report UI",
         "Plotly \u2014 interactive HTML"
@@ -12803,7 +12804,7 @@
         "The fractional-factorial catalog is not exhaustive or minimum-aberration.",
         "Optimal DOE may use a seeded heuristic rather than a guaranteed global optimum.",
         "Kaplan-Meier, log-rank, cumulative incidence, and Weibull/AFT routines are hand-rolled and validated against closed-form and standard reference cases; compare with validated third-party software when available.",
-        "Bayesian and XGBoost paths are optional and not part of every core test run."
+        "Bayesian and Gradient Boosting paths are optional and not part of every core test run."
       ],
       "keywords": [
         "statistical notes",
@@ -12877,7 +12878,7 @@
       "expected": [
         "Approximate or conditional results are identified before decisions are made.",
         "Diagnostics and cross-checks support or qualify the reported p-values and intervals.",
-        "Optional Bayesian and XGBoost paths are recognized as environment-dependent.",
+        "Optional Bayesian and Gradient Boosting paths are recognized as environment-dependent.",
         "Documented versions and seeds make results reproducible."
       ],
       "troubleshooting": [
@@ -12890,7 +12891,7 @@
           "fix": "Check documented conventions such as population skewness, AIC parameter counting, Cpm sigma, D-efficiency scale, and contingency corrections."
         },
         {
-          "problem": "Bayesian or XGBoost results are unavailable or unstable.",
+          "problem": "Bayesian or Gradient Boosting results are unavailable or unstable.",
           "fix": "Install the optional extra, inspect convergence and diagnostics, and remember these paths are not part of every core test run."
         },
         {
@@ -12922,7 +12923,7 @@
         "Keep the raw source or a saved table before destructive edits."
       ],
       "libraries": [
-        "pandas \u2014 data preparation",
+        "polars \u2014 data preparation",
         "NumPy \u2014 missing values",
         "PyMC/ArviZ \u2014 optional Bayesian diagnostics"
       ],
@@ -13168,7 +13169,7 @@
       ],
       "libraries": [
         "scikit-learn \u2014 bundled Iris, Wine, Breast Cancer, and Diabetes data",
-        "pandas \u2014 CSV data loading",
+        "polars \u2014 CSV data loading",
         "PySide6 \u2014 project and script integration"
       ],
       "capabilities": [
@@ -13289,7 +13290,7 @@
       ],
       "libraries": [
         "scikit-learn \u2014 random forest classifier",
-        "pandas \u2014 data loading"
+        "polars \u2014 data loading"
       ],
       "capabilities": [
         "Predicts Survived from Pclass, Sex, Age, SibSp, Parch, Fare, and Embarked.",
@@ -13330,7 +13331,7 @@
       "field_notes": [
         {
           "field": "Model",
-          "guidance": "Choose Random Forest; Decision Tree, Neural Network, SVM, Naive Bayes, XGBoost, and Auto Model are also available."
+          "guidance": "Choose Random Forest; Decision Tree, Neural Network, SVM, Naive Bayes, Gradient Boosting, and Auto Model are also available."
         },
         {
           "field": "Response",
@@ -13594,7 +13595,7 @@
       ],
       "libraries": [
         "PySide6 \u2014 dashboard widgets",
-        "pandas \u2014 imported tables"
+        "polars \u2014 imported tables"
       ],
       "capabilities": [
         "Centralizes first-run and repeat-use entry points.",

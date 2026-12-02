@@ -256,7 +256,7 @@ class PredictiveDialog(BaseDialog):
         super().__init__(table, "Predictive Modeling", parent)
         self.type_combo = self.add_combo(
             "Model",
-            ["Decision Tree", "Random Forest", "Neural Network", "SVM", "Naive Bayes", "XGBoost", "Auto Model"],
+            ["Decision Tree", "Random Forest", "Neural Network", "SVM", "Naive Bayes", "Gradient Boosting", "Auto Model"],
             default="Decision Tree",
         )
         self._encoding_specs: list[EncodingSpec] | None = None
@@ -297,11 +297,11 @@ class PredictiveDialog(BaseDialog):
         self.max_features_combo.setEditable(True)
         self.decay_spin = self.add_float("Weight decay (neural)", 0.0001, 0.0, 1e6, 6)
         self.max_iter_spin = self.add_int("Max iterations (neural)", 500, 200, 100000)
-        self.subsample_spin = self.add_float("Row subsample (XGBoost)", 1.0, 0.01, 1.0, 4)
-        self.colsample_spin = self.add_float("Column subsample (XGBoost)", 1.0, 0.01, 1.0, 4)
-        self.min_child_weight_spin = self.add_float("Min child weight (XGBoost)", 1.0, 0.0, 1e6, 4)
-        self.reg_lambda_spin = self.add_float("L2 regularization (XGBoost)", 1.0, 0.0, 1e6, 4)
-        self.reg_alpha_spin = self.add_float("L1 regularization (XGBoost)", 0.0, 0.0, 1e6, 4)
+        self.subsample_spin = self.add_float("Row subsample (Gradient Boosting)", 1.0, 0.01, 1.0, 4)
+        self.colsample_spin = self.add_float("Column subsample (Gradient Boosting)", 1.0, 0.01, 1.0, 4)
+        self.min_child_weight_spin = self.add_float("Min child weight (Gradient Boosting)", 1.0, 0.0, 1e6, 4)
+        self.reg_lambda_spin = self.add_float("L2 regularization (Gradient Boosting)", 1.0, 0.0, 1e6, 4)
+        self.reg_alpha_spin = self.add_float("L1 regularization (Gradient Boosting)", 0.0, 0.0, 1e6, 4)
         self.c_spin = self.add_float("Cost C (SVM)", 1.0, 0.0001, 1e6, 4)
         self.gamma_combo = self.add_combo("Gamma (SVM)", ["Scale", "Auto"], default="Scale")
         self.gamma_combo.setEditable(True)
@@ -352,7 +352,7 @@ class PredictiveDialog(BaseDialog):
             "Neural Network": {"criterion_combo", "hidden_spin", "decay_spin", "max_iter_spin", "activation_combo", "solver_combo"},
             "SVM": {"criterion_combo", "c_spin", "gamma_combo"},
             "Naive Bayes": {"var_smoothing_spin"},
-            "XGBoost": {
+            "Gradient Boosting": {
                 "criterion_combo",
                 "depth_spin",
                 "rounds_spin",
@@ -427,7 +427,7 @@ class PredictiveDialog(BaseDialog):
             )
             multiclass = classified and series.cast(pl.Utf8).drop_nulls().n_unique() > 2
         self._set_visible(self.threshold_spin, classification_ui and not multiclass)
-        balance_supported = model in {"Decision Tree", "Random Forest", "SVM", "XGBoost", "Auto Model"}
+        balance_supported = model in {"Decision Tree", "Random Forest", "SVM", "Gradient Boosting", "Auto Model"}
         self._set_visible(self.balance_check, classification_ui and balance_supported)
         self._sync_rf_criteria()
         self._update_depth_control()
@@ -570,7 +570,7 @@ class PredictiveDialog(BaseDialog):
             "neural": "Neural Network",
             "svm": "SVM",
             "naive_bayes": "Naive Bayes",
-            "xgboost": "XGBoost",
+            "xgboost": "Gradient Boosting",
             "automl": "Auto Model",
         }.get(kind)
         if label:
@@ -679,7 +679,7 @@ class PredictiveDialog(BaseDialog):
                 "Neural Network": "neural",
                 "SVM": "svm",
                 "Naive Bayes": "naive",
-                "XGBoost": "xgboost",
+                "Gradient Boosting": "xgboost",
                 "Auto Model": "automl",
             }.get(values.get("kind"), "")
             specs = resolve_specs(frame, predictors, None, model_family=family)
@@ -786,7 +786,7 @@ class PredictiveDialog(BaseDialog):
                 learning_curve=learning_curve,
                 encodings=values.get("encodings"),
             )
-        if kind == "XGBoost":
+        if kind == "Gradient Boosting":
             return predictive.xgboost_model(
                 df=df,
                 response=response,
@@ -894,8 +894,8 @@ class NaiveBayesDialog(_FixedPredictiveDialog):
 
 
 class XGBoostDialog(_FixedPredictiveDialog):
-    MODEL = "XGBoost"
-    TITLE = "XGBoost"
+    MODEL = "Gradient Boosting"
+    TITLE = "Gradient Boosting"
 
 
 class AutoModelDialog(_FixedPredictiveDialog):

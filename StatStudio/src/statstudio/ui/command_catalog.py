@@ -249,7 +249,7 @@ SPECS: tuple[HubCommandSpec, ...] = (
     ),
     HubCommandSpec(
         "analyze.predictive-xgboost",
-        ("Analyze", "Regression & Multivariate", "Predictive Modeling", "XGBoost..."),
+        ("Analyze", "Regression & Multivariate", "Predictive Modeling", "Gradient Boosting..."),
         "Model",
         "Fit gradient-boosted trees with sampling and regularization controls.",
         ("predictive", "machine learning", "xgboost", "boosting", "regularization"),
@@ -258,7 +258,7 @@ SPECS: tuple[HubCommandSpec, ...] = (
         "analyze.predictive-auto",
         ("Analyze", "Regression & Multivariate", "Predictive Modeling", "Auto Model (Compare)..."),
         "Model",
-        "Compare Decision Tree, forest, neural, and XGBoost candidates by cross-validation.",
+        "Compare decision tree, forest, neural, and gradient-boosting candidates by cross-validation.",
         ("predictive", "machine learning", "automl", "model comparison", "cross-validation"),
     ),
     HubCommandSpec(

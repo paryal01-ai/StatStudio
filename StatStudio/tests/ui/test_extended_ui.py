@@ -464,7 +464,7 @@ def test_predictive_dialog_shows_relevant_inputs(app, sample_table):
         assert not visible("criterion_combo")
         assert not visible("folds_spin")
 
-        dialog.type_combo.setCurrentText("XGBoost")
+        dialog.type_combo.setCurrentText("Gradient Boosting")
         assert visible("criterion_combo")
         assert visible("depth_spin")
         assert visible("rounds_spin")

@@ -19,7 +19,7 @@ from statstudio.stats.results import AnalysisResult
 
 
 def _predict(model, frame: pl.DataFrame) -> np.ndarray:
-    """Predict from a formula model using a temporary pandas bridge."""
+    """Predict from a statsmodels formula model (which requires pandas)."""
     predicted = model.predict(frame.to_pandas())
     return np.asarray(predicted, dtype=float).reshape(-1)
 
