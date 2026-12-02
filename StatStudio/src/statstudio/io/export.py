@@ -8,9 +8,10 @@ import numpy as np
 from pathlib import Path
 from typing import Callable
 
-import pandas as pd
+import polars as pl
 
-from statstudio.core.table import DataTable
+from statstudio.core import dtypes
+from statstudio.core.table import DataTable, coerce_frame
 
 
 class ExportError(ValueError):
@@ -37,27 +38,39 @@ def _is_formula_like(value: str) -> bool:
     return True
 
 
-def _spreadsheet_safe(frame: pd.DataFrame) -> pd.DataFrame:
+def _spreadsheet_safe(frame: pl.DataFrame) -> pl.DataFrame:
     """Neutralize strings that spreadsheets could interpret as formulas."""
-    safe = frame.copy()
-    for column in safe.columns:
-        series = safe[column]
-        if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)):
+    expressions = []
+    for column in frame.columns:
+        dtype = frame.schema[column]
+        if not (dtypes.is_string(dtype) or dtypes.is_categorical(dtype)):
             continue
-        safe[column] = series.map(
-            lambda value: f"'{value}"
-            if isinstance(value, str) and _is_formula_like(value)
-            else value
+        values = frame[column].to_list()
+        expressions.append(
+            pl.Series(
+                column,
+                [
+                    f"'{value}" if isinstance(value, str) and _is_formula_like(value) else value
+                    for value in values
+                ],
+                strict=False,
+            )
         )
-    return safe
+    if expressions:
+        return frame.with_columns(expressions)
+    return frame
 
 
-def _json_safe(frame: pd.DataFrame) -> pd.DataFrame:
-    safe = frame.copy()
-    numeric = safe.select_dtypes(include=[np.number])
-    if not numeric.empty:
-        safe[numeric.columns] = numeric.replace([np.inf, -np.inf], np.nan)
-    return safe
+def _json_safe(frame: pl.DataFrame) -> pl.DataFrame:
+    expressions = []
+    for column in frame.columns:
+        if dtypes.is_float(frame.schema[column]):
+            expressions.append(
+                pl.when(pl.col(column).is_infinite()).then(None).otherwise(pl.col(column)).alias(column)
+            )
+    if expressions:
+        return frame.with_columns(expressions)
+    return frame
 
 
 def atomic_write(path: str | Path, writer: Callable[[Path], None]) -> Path:
@@ -84,6 +97,36 @@ def atomic_write(path: str | Path, writer: Callable[[Path], None]) -> Path:
     return path
 
 
+def _write_csv(frame: pl.DataFrame, target: Path, separator: str, encoding: str) -> None:
+    frame.write_csv(target, separator=separator)
+    if encoding.lower().replace("-", "") != "utf8":
+        text = target.read_text(encoding="utf-8")
+        target.write_text(text, encoding=encoding)
+
+
+def _excel_value(value):
+    if value is None:
+        return None
+    if isinstance(value, (float, np.floating)):
+        return None if not np.isfinite(value) else float(value)
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.bool_):
+        return bool(value)
+    return value
+
+
+def _write_excel(frame: pl.DataFrame, target: Path, sheet_name: str) -> None:
+    from openpyxl import Workbook
+
+    workbook = Workbook(write_only=True)
+    worksheet = workbook.create_sheet(title=(sheet_name[:31] or "Data"))
+    worksheet.append(list(frame.columns))
+    for row in frame.iter_rows():
+        worksheet.append([_excel_value(value) for value in row])
+    workbook.save(target)
+
+
 def export_table(
     table: DataTable,
     path: str | Path,
@@ -96,12 +139,12 @@ def export_table(
     suffix = path.suffix.lower()
     frame = table.visible_df(include_excluded=include_excluded)
     visible_columns = [column for column in table.columns if column not in table.hidden_columns]
-    frame = frame.loc[:, visible_columns]
+    frame = frame.select(visible_columns)
     if suffix in {".csv", ".tsv", ".txt"}:
         separator = "," if suffix == ".csv" else "\t"
 
         def write(target: Path) -> None:
-            _spreadsheet_safe(frame).to_csv(target, index=False, sep=separator, encoding=encoding)
+            _write_csv(_spreadsheet_safe(frame), target, separator, encoding)
 
     elif suffix == ".xls":
         raise ExportError("Legacy .xls export is not supported. Save as .xlsx instead.")
@@ -109,7 +152,7 @@ def export_table(
     elif suffix == ".xlsx":
 
         def write(target: Path) -> None:
-            _spreadsheet_safe(frame).to_excel(target, index=False, sheet_name=sheet_name[:31] or "Data")
+            _write_excel(_spreadsheet_safe(frame), target, sheet_name)
 
     elif suffix == ".xlsm":
         raise ExportError("Macro-enabled .xlsm export is not supported. Save as .xlsx instead.")
@@ -117,25 +160,27 @@ def export_table(
     elif suffix in {".parquet", ".pq"}:
 
         def write(target: Path) -> None:
-            frame.to_parquet(target, index=False)
+            frame.write_parquet(target)
 
     elif suffix == ".json":
 
         def write(target: Path) -> None:
-            _json_safe(frame).to_json(target, orient="records", indent=2, date_format="iso")
+            _json_safe(frame).write_json(target)
 
     else:
         raise ExportError(f"Unsupported export type: {suffix or 'unknown'}")
     return atomic_write(path, write)
 
 
-def export_dataframe(frame: pd.DataFrame, path: str | Path, encoding: str = "utf-8") -> Path:
+def export_dataframe(frame: pl.DataFrame, path: str | Path, encoding: str = "utf-8") -> Path:
+    frame = coerce_frame(frame)
     path = Path(path)
     suffix = path.suffix.lower()
+    output_encoding = encoding
     if suffix in {".csv", ".tsv", ".txt"}:
 
         def write(target: Path) -> None:
-            _spreadsheet_safe(frame).to_csv(target, index=False, sep="," if suffix == ".csv" else "\t", encoding=encoding)
+            _write_csv(_spreadsheet_safe(frame), target, "," if suffix == ".csv" else "\t", output_encoding)
 
     elif suffix == ".xls":
         raise ExportError("Legacy .xls export is not supported. Save as .xlsx instead.")
@@ -143,7 +188,7 @@ def export_dataframe(frame: pd.DataFrame, path: str | Path, encoding: str = "utf
     elif suffix == ".xlsx":
 
         def write(target: Path) -> None:
-            _spreadsheet_safe(frame).to_excel(target, index=False)
+            _write_excel(_spreadsheet_safe(frame), target, "Data")
 
     elif suffix == ".xlsm":
         raise ExportError("Macro-enabled .xlsm export is not supported. Save as .xlsx instead.")
@@ -151,12 +196,12 @@ def export_dataframe(frame: pd.DataFrame, path: str | Path, encoding: str = "utf
     elif suffix in {".parquet", ".pq"}:
 
         def write(target: Path) -> None:
-            frame.to_parquet(target, index=False)
+            frame.write_parquet(target)
 
     elif suffix == ".json":
 
         def write(target: Path) -> None:
-            _json_safe(frame).to_json(target, orient="records", indent=2, date_format="iso")
+            _json_safe(frame).write_json(target)
 
     else:
         raise ExportError(f"Unsupported export type: {suffix or 'unknown'}")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 from statstudio.core.archive import validate_archive
 from statstudio.core.table import DataTable
@@ -49,7 +50,7 @@ def _json_default(value: Any) -> Any:
         return float(value)
     if isinstance(value, np.bool_):
         return bool(value)
-    if isinstance(value, (pd.Timestamp, datetime)):
+    if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, set):
         return list(value)
@@ -83,7 +84,7 @@ def save_table(table: DataTable, path: str | Path) -> Path:
     tmp_zip = Path(zip_name)
     tmp_parquet = Path(parquet_name)
     try:
-        table.data.to_parquet(tmp_parquet, index=True)
+        table.data.write_parquet(tmp_parquet)
         payload = {
             "format": TABLE_FORMAT,
             "version": CURRENT_TABLE_VERSION,
@@ -124,8 +125,7 @@ def load_table(path: str | Path) -> DataTable:
             if not isinstance(data_file, str) or not data_file:
                 raise TableFileError("The table file is missing its data payload.")
             try:
-                with archive.open(data_file) as handle:
-                    frame = pd.read_parquet(handle)
+                frame = pl.read_parquet(io.BytesIO(archive.read(data_file)))
             except Exception as exc:
                 raise TableFileError(f"Could not read table data {data_file!r}: {exc}") from exc
     except zipfile.BadZipFile as exc:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 from statstudio.core.archive import validate_archive
 from statstudio.core.table import DataTable, ensure_unique_name
@@ -24,7 +25,7 @@ def _json_default(value: Any) -> Any:
         return float(value)
     if isinstance(value, (np.bool_,)):
         return bool(value)
-    if isinstance(value, (pd.Timestamp, datetime)):
+    if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, set):
         return list(value)
@@ -334,7 +335,7 @@ class Project:
                 for index, table in enumerate(self.tables):
                     data_file = f"data/table_{index}.parquet"
                     frame = table.data
-                    frame.to_parquet(tmp_parquet, index=True)
+                    frame.write_parquet(tmp_parquet)
                     archive.write(tmp_parquet, data_file)
                     table_payloads.append(table.to_payload(data_file))
                 payload = {
@@ -383,8 +384,7 @@ class Project:
                     if not isinstance(data_file, str) or not data_file:
                         raise ProjectFileError("The project contains a table without a data payload or with an invalid payload name.")
                     try:
-                        with archive.open(data_file) as handle:
-                            frame = pd.read_parquet(handle)
+                        frame = pl.read_parquet(io.BytesIO(archive.read(data_file)))
                     except (KeyError, OSError, ValueError) as exc:
                         raise ProjectFileError(
                             f"Could not read table data {data_file!r}: {exc}"

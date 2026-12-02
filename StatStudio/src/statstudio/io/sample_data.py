@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import numpy as np
-import pandas as pd
+import polars as pl
 
 from statstudio.core.table import DataTable
 
@@ -16,25 +18,27 @@ def _manufacturing() -> DataTable:
     rng = np.random.default_rng(11)
     n = 240
     batch = np.repeat([f"Batch {i}" for i in range(1, 13)], 20)
-    date = pd.date_range("2024-01-01", periods=n, freq="D")
+    dates = [date(2024, 1, 1) + timedelta(days=index) for index in range(n)]
     machine = rng.choice(["M1", "M2", "M3"], n)
     operator = rng.choice(["A. Lee", "B. Ortiz", "C. Khan"], n)
     temperature = rng.normal(180, 8, n)
     pressure = rng.normal(60, 4, n) + 0.05 * (temperature - 180)
     speed = rng.normal(120, 10, n)
     strength = 40 + 0.12 * temperature + 0.25 * pressure - 0.08 * speed + rng.normal(0, 2.0, n)
-    defects = rng.poisson(np.clip(0.4 + 0.03 * np.sqrt(np.abs(temperature - 180)) - 0.01 * (pressure - 60), 0.05, 5.0), n)
-    frame = pd.DataFrame(
+    defects = rng.poisson(
+        np.clip(0.4 + 0.03 * np.sqrt(np.abs(temperature - 180)) - 0.01 * (pressure - 60), 0.05, 5.0), n
+    )
+    frame = pl.DataFrame(
         {
-            "Batch": batch,
-            "Date": date,
-            "Machine": machine,
-            "Operator": operator,
-            "Temperature": temperature.round(2),
-            "Pressure": pressure.round(2),
-            "Speed": speed.round(2),
-            "Strength": strength.round(3),
-            "Defects": defects,
+            "Batch": batch.tolist(),
+            "Date": dates,
+            "Machine": machine.tolist(),
+            "Operator": operator.tolist(),
+            "Temperature": np.round(temperature, 2).tolist(),
+            "Pressure": np.round(pressure, 2).tolist(),
+            "Speed": np.round(speed, 2).tolist(),
+            "Strength": np.round(strength, 3).tolist(),
+            "Defects": defects.tolist(),
         }
     )
     table = DataTable(frame, name="Manufacturing")
@@ -50,7 +54,13 @@ def _gage() -> DataTable:
     operators = np.tile(np.repeat(["Op 1", "Op 2", "Op 3"], 2), 10)
     true_value = parts * 1.5
     measurement = true_value + rng.normal(0, 0.35, len(parts)) + (operators == "Op 2") * 0.2
-    frame = pd.DataFrame({"Part": parts, "Operator": operators, "Measurement": measurement.round(3)})
+    frame = pl.DataFrame(
+        {
+            "Part": parts.tolist(),
+            "Operator": operators.tolist(),
+            "Measurement": np.round(measurement, 3).tolist(),
+        }
+    )
     table = DataTable(frame, name="Gage R&R")
     table.specs["Part"].modeling_type = "nominal"
     table.specs["Operator"].modeling_type = "nominal"
@@ -66,13 +76,13 @@ def _predictive() -> DataTable:
     churn_score = 0.03 * age - 0.00002 * income - 0.4 * tenure + rng.normal(0, 1.0, n)
     churn = (churn_score > np.median(churn_score)).astype(int)
     revenue = 200 + 0.5 * income / 100 + 12 * tenure + rng.normal(0, 40, n)
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
-            "Age": age.round(1),
-            "Income": income.round(0),
-            "Tenure": tenure.round(2),
-            "Churn": churn,
-            "Revenue": revenue.round(2),
+            "Age": np.round(age, 1).tolist(),
+            "Income": np.round(income, 0).tolist(),
+            "Tenure": np.round(tenure, 2).tolist(),
+            "Churn": churn.tolist(),
+            "Revenue": np.round(revenue, 2).tolist(),
         }
     )
     table = DataTable(frame, name="Predictive")
@@ -85,11 +95,17 @@ def _survival() -> DataTable:
     n = 200
     group = rng.choice(["Treatment", "Control"], n)
     rate = np.where(group == "Treatment", 0.06, 0.10)
-    time = rng.exponential(1 / rate, n).round(2) + 0.5
+    time = np.round(rng.exponential(1 / rate, n), 2) + 0.5
     censor_time = rng.uniform(5, 25, n)
     event = (time <= censor_time).astype(int)
     observed = np.minimum(time, censor_time)
-    frame = pd.DataFrame({"Time": observed.round(2), "Event": event, "Group": group})
+    frame = pl.DataFrame(
+        {
+            "Time": np.round(observed, 2).tolist(),
+            "Event": event.tolist(),
+            "Group": group.tolist(),
+        }
+    )
     table = DataTable(frame, name="Survival")
     table.specs["Group"].modeling_type = "nominal"
     return table
@@ -98,12 +114,12 @@ def _survival() -> DataTable:
 def _time_series() -> DataTable:
     rng = np.random.default_rng(51)
     n = 180
-    date = pd.date_range("2023-01-01", periods=n, freq="D")
+    dates = [date(2023, 1, 1) + timedelta(days=index) for index in range(n)]
     trend = 100 + 0.15 * np.arange(n)
     season = 6 * np.sin(2 * np.pi * np.arange(n) / 7)
     noise = rng.normal(0, 2.0, n)
     sales = trend + season + noise
-    frame = pd.DataFrame({"Date": date, "Sales": sales.round(2)})
+    frame = pl.DataFrame({"Date": dates, "Sales": np.round(sales, 2).tolist()})
     return DataTable(frame, name="Time Series")
 
 
@@ -131,16 +147,16 @@ def _custom_doe() -> DataTable:
     )
     table = custom_doe.build_custom_design(spec)
     rng = np.random.default_rng(77)
-    temp = table.data["Temperature"].to_numpy(dtype=float)
-    time = table.data["Time"].to_numpy(dtype=float)
-    material = table.data["Material"].astype(str).to_numpy()
+    temp = table.data["Temperature"].to_numpy()
+    time = table.data["Time"].to_numpy()
+    material = table.data["Material"].cast(pl.Utf8).to_numpy()
     material_effect = np.where(material == "B", 2.0, np.where(material == "C", -1.5, 0.0))
     strength = 50 + 0.20 * (temp - 180) - 0.55 * (time - 15) + material_effect
     strength += 0.02 * (temp - 180) * (time - 15) + rng.normal(0, 0.8, len(table))
     defects = 3.0 - 0.035 * (temp - 180) + 0.08 * (time - 15) - 0.4 * material_effect
     defects = np.clip(defects + rng.normal(0, 0.3, len(table)), 0, None)
-    table.data["Strength"] = np.round(strength, 3)
-    table.data["Defects"] = np.round(defects, 2)
+    table.replace_column("Strength", np.round(strength, 3).tolist())
+    table.replace_column("Defects", np.round(defects, 2).tolist())
     for name in ("Strength", "Defects"):
         table.specs[name].modeling_type = "continuous"
     table.name = "Custom DOE"

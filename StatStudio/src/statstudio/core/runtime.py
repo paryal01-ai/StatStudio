@@ -6,7 +6,7 @@ import traceback
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 from statstudio import stats
 from statstudio.core import transform
@@ -63,7 +63,7 @@ class HeadlessSDK:
             self._tables = None
 
     def new_dataset(self, name: str = "Dataset") -> DataTable:
-        table = DataTable(pd.DataFrame({"Column 1": []}), name)
+        table = DataTable(pl.DataFrame({"Column 1": []}), name)
         table = self.project.add_table(table)
         if self._tables is not None:
             self._tables[table.name] = table
@@ -83,7 +83,7 @@ def build_namespace(
         "tables": lambda: project.tables,
         "stats": stats,
         "plots": __import__("statstudio.plots", fromlist=["build_figure", "save_figure"]),
-        "pd": pd,
+        "pl": pl,
         "np": np,
         "sdk": sdk,
         "transform": transform,
@@ -256,7 +256,7 @@ class AutomationSession:
         return save_table(self.project.get_table(name), path)
 
     def new_table(self, name: str = "Dataset") -> TableHandle:
-        table = self.project.add_table(DataTable(pd.DataFrame(), name))
+        table = self.project.add_table(DataTable(pl.DataFrame(), name))
         return TableHandle(self, table.name)
 
     def apply(
@@ -329,7 +329,7 @@ class AutomationSession:
     def plot(self, table_name: str, kind: str, params: dict, title: str = ""):
         table = self.project.get_table(table_name)
         frame = table.plot_df()
-        spec = PlotSpec(kind, dict(params or {}), title=title, data=frame, row_ids=list(frame.index))
+        spec = PlotSpec(kind, dict(params or {}), title=title, data=frame, row_ids=list(range(frame.height)))
         from statstudio.plots.registry import build_figure
 
         return build_figure(spec)

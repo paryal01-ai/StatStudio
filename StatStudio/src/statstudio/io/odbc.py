@@ -7,7 +7,7 @@ from decimal import Decimal
 from datetime import date, datetime
 from typing import Any, Callable
 
-import pandas as pd
+import polars as pl
 
 from statstudio.core.table import DataTable
 
@@ -273,26 +273,39 @@ def _require_pyodbc() -> None:
         raise OdbcError("pyodbc is not installed. Install it with: pip install pyodbc")
 
 
-def _coerce_frame(frame: pd.DataFrame) -> pd.DataFrame:
-    """Convert driver-native scalar types (Decimal, date) into pandas-friendly types."""
+def _frame_from_rows(rows: Any, columns: list[str]) -> pl.DataFrame:
+    if not rows:
+        return pl.DataFrame({name: [] for name in columns})
+    data = {name: [row[index] for row in rows] for index, name in enumerate(columns)}
+    try:
+        return pl.DataFrame(data, infer_schema_length=None)
+    except Exception:
+        return pl.DataFrame(
+            {name: [None if value is None else str(value) for value in values] for name, values in data.items()}
+        )
+
+
+def _coerce_frame(frame: pl.DataFrame) -> pl.DataFrame:
+    """Convert driver-native scalar types (Decimal, date) into polars-friendly types."""
     for column in frame.columns:
-        series = frame[column]
-        if series.dtype != object:
+        if frame.schema[column] != pl.Object:
             continue
-        non_missing = series.dropna()
-        if non_missing.empty:
+        values = frame[column].to_list()
+        non_missing = [value for value in values if value is not None]
+        if not non_missing:
             continue
-        sample = non_missing.iloc[:100]
+        sample = non_missing[:100]
         if all(isinstance(value, Decimal) for value in sample):
-            decimals = list(non_missing)
-            if all(isinstance(value, Decimal) for value in decimals) and all(
-                Decimal.from_float(float(value)) == value for value in decimals
-            ):
-                frame[column] = pd.to_numeric(series, errors="coerce")
+            try:
+                converted = [float(value) if value is not None else None for value in values]
+                frame = frame.with_columns(pl.Series(column, converted, dtype=pl.Float64))
+            except Exception:
+                pass
         elif all(isinstance(value, (date, datetime)) for value in sample):
-            converted = pd.to_datetime(series, errors="coerce")
-            if converted.notna().sum() == len(non_missing):
-                frame[column] = converted
+            try:
+                frame = frame.with_columns(pl.Series(column, values).cast(pl.Datetime, strict=False))
+            except Exception:
+                pass
     return frame
 
 
@@ -384,7 +397,7 @@ def preview_query(
     query: str,
     limit: int = 100,
     cancel: Callable[[], bool] | None = None,
-) -> pd.DataFrame:
+) -> pl.DataFrame:
     query = validate_read_query(query)
     try:
         limit_value = int(limit)
@@ -402,12 +415,12 @@ def preview_query(
         if cancel is not None and cancel():
             raise OdbcError("Query cancelled.")
         if cursor.description is None:
-            return pd.DataFrame()
+            return pl.DataFrame()
         columns = [item[0] for item in cursor.description]
         if limit_value == 0:
-            return pd.DataFrame(columns=columns)
+            return pl.DataFrame({name: [] for name in columns})
         rows = cursor.fetchmany(limit_value)
-        return _coerce_frame(pd.DataFrame.from_records(rows, columns=columns))
+        return _coerce_frame(_frame_from_rows(rows, columns))
     except OdbcError:
         raise
     except Exception as exc:
@@ -445,7 +458,7 @@ def import_query(
     if cancel is not None and cancel():
         raise OdbcError("Query cancelled.")
     connection = connect(profile)
-    frames: list[pd.DataFrame] = []
+    frames: list[pl.DataFrame] = []
     cursor = None
     try:
         cursor = connection.cursor()
@@ -463,12 +476,12 @@ def import_query(
             rows = cursor.fetchmany(batch_size)
             if not rows:
                 break
-            frames.append(pd.DataFrame.from_records(rows, columns=columns))
+            frames.append(_frame_from_rows(rows, columns))
             if remaining is not None:
                 remaining -= len(rows)
-            if sum(len(f) for f in frames) > 20_000_000:
+            if sum(f.height for f in frames) > 20_000_000:
                 raise OdbcError("Result set is too large to load into memory.")
-        frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
+        frame = pl.concat(frames, how="vertical_relaxed") if frames else pl.DataFrame({name: [] for name in columns})
         frame = _coerce_frame(frame)
     except OdbcError:
         raise

@@ -8,7 +8,6 @@ from datetime import date, datetime
 from typing import Any, Sequence
 
 import numpy as np
-import pandas as pd
 
 
 @dataclass(frozen=True)
@@ -125,8 +124,6 @@ ANALYSIS_SPECS: dict[str, AnalysisSpec] = {
 
 
 def literal(value: Any) -> str:
-    if value is pd.NA:
-        return "pd.NA"
     if isinstance(value, np.generic):
         value = value.item()
     if isinstance(value, float) and not math.isfinite(value):
@@ -140,8 +137,10 @@ def literal(value: Any) -> str:
         if isinstance(value, set):
             return "{" + items + "}"
         return "[" + items + "]"
-    if isinstance(value, (datetime, date, pd.Timestamp)):
-        return f"pd.Timestamp({value.isoformat()!r})"
+    if isinstance(value, (datetime, date)):
+        if isinstance(value, datetime):
+            return f"datetime.fromisoformat({value.isoformat()!r})"
+        return f"date.fromisoformat({value.isoformat()!r})"
     return repr(value)
 
 
@@ -183,16 +182,13 @@ def analysis_code(result, table_expression: str = "table") -> str:
                 "    _facet = _item.get('facet')\n"
                 "    if _facet:\n"
                 "        _value = _item.get('facet_value')\n"
-                "        if pd.isna(_value):\n"
-                "            _data = _data[_data[_facet].isna()]\n"
+                "        if _value is None or (isinstance(_value, float) and _value != _value):\n"
+                "            _data = _data.filter(pl.col(_facet).is_null())\n"
                 "        else:\n"
-                "            _data = _data[_data[_facet] == _value]\n"
+                "            _data = _data.filter(pl.col(_facet) == _value)\n"
                 "    if _item.get('data') is not None:\n"
-                "        _data = pd.DataFrame.from_records(_item.get('data'), columns=_item.get('columns'))\n"
-                "        _replay_ids = _item.get('row_ids')\n"
-                "        if _replay_ids is not None and len(_replay_ids) == len(_data):\n"
-                "            _data.index = pd.Index(_replay_ids)\n"
-                "    _ids = list(_data.index)\n"
+                "        _data = pl.DataFrame(_item.get('data'), schema=_item.get('columns'), orient='row', strict=False)\n"
+                "    _ids = _item.get('row_ids') or list(range(_data.height))\n"
                 "    result.plots.append(PlotSpec(kind=_item.get('kind', 'histogram'), "
                 "params=dict(_item.get('params') or {}), title=_item.get('title', ''), data=_data, row_ids=_ids))\n"
             )
@@ -200,7 +196,7 @@ def analysis_code(result, table_expression: str = "table") -> str:
             f"_plot_data = {table_expression}.plot_df()\n"
             f"figure = plots.build_figure(PlotSpec(kind={literal(kind)}, "
             f"params={literal(params)}, title={literal(title)}, "
-            f"data=_plot_data, row_ids=list(_plot_data.index)))"
+            f"data=_plot_data, row_ids=list(range(_plot_data.height))))"
         )
     if analysis_type == "multi_response_optimization":
         responses = list(params.get("responses") or [])
@@ -260,7 +256,7 @@ def operation_code(
     target = target_expression if target_expression is not None else _table(result_table)
     source = source_expression if source_expression is not None else (_table(sources[0]) if sources else target)
     if operation == "new_table":
-        return f'{target} = DataTable(pd.DataFrame({{"Column 1": []}}), {literal(result_table)})'
+        return f'{target} = DataTable(pl.DataFrame({{"Column 1": []}}), {literal(result_table)})'
     if operation == "sample":
         name = params.get("sample", result_table)
         return f'{target} = load_sample({literal(name)}); {target}.name = {literal(result_table)}'
@@ -489,7 +485,7 @@ def operation_code(
         start_col = int(params.get("start_col", 0) or 0)
         use_names = bool(params.get("use_names", False))
         return (
-            f"_paste_frame = pd.DataFrame.from_records({literal(records)}, columns={literal(columns)})\n"
+            f"_paste_frame = pl.DataFrame({literal(records)}, schema={literal(columns)}, orient='row', strict=False)\n"
             f"transform.paste_frame({source}, _paste_frame, {start_row}, {start_col}, {use_names})"
         )
     if operation == "assign_blocks":
@@ -558,7 +554,9 @@ INPLACE_OPERATIONS = {
 def import_prelude() -> str:
     return "\n".join(
         [
-            "import pandas as pd",
+            "import polars as pl",
+            "import numpy as np",
+            "from datetime import date, datetime",
             "from statstudio import plots, stats",
             "from statstudio.core.table import DataTable, add_rows",
             "from statstudio.core import transform",

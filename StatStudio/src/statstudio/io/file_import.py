@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import io
 import re
-import warnings
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
+import polars as pl
 
+from statstudio.core import dtypes
 from statstudio.core.table import DataTable
 
 
@@ -17,6 +18,11 @@ class FileImportError(ValueError):
 
 MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024
 MAX_CLIPBOARD_CHARS = 512 * 1024 * 1024
+
+_DATE_SHAPE = re.compile(
+    r"\d{1,4}[-/]\d{1,2}[-/]\d{1,4}"
+    r"|\d{1,2}[-/][A-Za-z]{3,}[-/]\d{2,4}"
+)
 
 
 @dataclass
@@ -29,10 +35,10 @@ class CSVOptions:
     na_values: list[str] | None = None
 
 
-def _clean_frame(frame: pd.DataFrame) -> pd.DataFrame:
-    frame = frame.copy()
+def _clean_frame(frame: pl.DataFrame) -> pl.DataFrame:
     names: list[str] = []
     used: set[str] = set()
+    renames: dict[str, str] = {}
     for index, column in enumerate(frame.columns):
         name = str(column).strip()
         if not name or name.lower().startswith("unnamed:"):
@@ -45,48 +51,55 @@ def _clean_frame(frame: pd.DataFrame) -> pd.DataFrame:
             name = f"{base}_{suffix}"
         used.add(name)
         names.append(name)
-    frame.columns = names
+        if name != column:
+            renames[column] = name
+    if renames:
+        frame = frame.rename(renames)
     return frame
 
 
 def _is_blank(value: Any) -> bool:
-    if pd.isna(value):
+    if value is None or dtypes.is_missing(value):
         return True
     return isinstance(value, str) and value.strip() == ""
 
 
-def _trim_empty_edges(frame: pd.DataFrame) -> pd.DataFrame:
+def _trim_empty_edges(frame: pl.DataFrame) -> pl.DataFrame:
     """Drop fully empty trailing rows and columns from clipboard-style data."""
-    if frame.empty:
+    if frame.height == 0:
         return frame
-    while len(frame.columns) and frame.iloc[:, -1].map(_is_blank).all():
-        frame = frame.iloc[:, :-1]
-    while len(frame.index) and frame.iloc[-1].map(_is_blank).all():
-        frame = frame.iloc[:-1]
+    while frame.width:
+        last = frame.columns[-1]
+        if all(_is_blank(value) for value in frame[last].to_list()):
+            frame = frame.drop(last)
+        else:
+            break
+    while frame.height:
+        last_row = frame.tail(1).rows()[0]
+        if all(_is_blank(value) for value in last_row):
+            frame = frame.slice(0, frame.height - 1)
+        else:
+            break
     return frame
 
 
-def _convert_date_columns(frame: pd.DataFrame) -> pd.DataFrame:
+def _convert_date_columns(frame: pl.DataFrame) -> pl.DataFrame:
     """Best-effort date detection for text columns."""
+    expressions = []
     for column in frame.columns:
-        series = frame[column]
-        if series.dtype != object:
+        if not dtypes.is_string(frame.schema[column]):
             continue
-        non_missing = series.dropna()
-        if non_missing.empty:
+        values = [value for value in frame[column].to_list() if value is not None and str(value).strip() != ""]
+        if not values:
             continue
-        sample = non_missing.head(200).astype(str)
-        date_shape = (
-            r"\d{1,4}[-/]\d{1,2}[-/]\d{1,4}"
-            r"|\d{1,2}[-/][A-Za-z]{3,}[-/]\d{2,4}"
-        )
-        if not sample.str.contains(r"[-/]", regex=True).all():
+        sample = [str(value) for value in values[:200]]
+        if not all(_DATE_SHAPE.search(value) for value in sample):
             continue
-        if not sample.str.contains(date_shape, regex=True).all():
-            continue
-        parsed = pd.to_datetime(series, errors="coerce")
-        if parsed.notna().sum() == len(non_missing):
-            frame[column] = parsed
+        parsed = frame[column].cast(pl.Utf8).str.to_datetime(strict=False)
+        if parsed.null_count() == frame[column].null_count():
+            expressions.append(parsed.alias(column))
+    if expressions:
+        return frame.with_columns(expressions)
     return frame
 
 
@@ -103,52 +116,131 @@ def _detect_encoding(path: Path) -> str | None:
     return None
 
 
-def _read_csv(path: Path, options: CSVOptions) -> pd.DataFrame:
-    if options.encoding:
-        encodings = [options.encoding]
-    else:
-        detected = _detect_encoding(path)
-        encodings = [detected] if detected else ["utf-8-sig", "utf-8", "cp1252"]
-    last_error: Exception | None = None
-    for index, encoding in enumerate(encodings):
-        if encoding is None:
-            continue
+def _read_csv_frame(source: Any, options: CSVOptions, separator: str, encoding: str | None) -> pl.DataFrame:
+    kwargs: dict[str, Any] = {
+        "separator": separator,
+        "has_header": options.header is not None,
+        "infer_schema_length": 10000,
+        "decimal_comma": options.decimal == ",",
+    }
+    if options.header:
+        kwargs["skip_rows"] = int(options.header)
+    if options.na_values:
+        kwargs["null_values"] = list(options.na_values)
+    if encoding is not None:
+        kwargs["encoding"] = encoding
+    frame = pl.read_csv(source, **kwargs)
+    if options.header is None:
+        frame = frame.rename({column: f"Column {index + 1}" for index, column in enumerate(frame.columns)})
+    return _convert_date_columns(frame)
+
+
+def _read_csv(path: Path, options: CSVOptions) -> pl.DataFrame:
+    separator = options.delimiter or guess_delimiter(path)
+    if len(separator) != 1:
+        separator = separator[0] if separator else ","
+    if options.encoding and options.encoding.lower().replace("-", "") not in {"utf8", "utf8sig"}:
         try:
-            kwargs: dict[str, Any] = {
-                "encoding": encoding,
-                "decimal": options.decimal,
-                "thousands": options.thousands,
-            }
-            if options.delimiter:
-                kwargs["sep"] = options.delimiter
-            else:
-                kwargs["sep"] = None
-                kwargs["engine"] = "python"
-            if options.header is None:
-                kwargs["header"] = None
-                kwargs["names"] = None
-            else:
-                kwargs["header"] = options.header
-            if options.na_values:
-                kwargs["na_values"] = options.na_values
-            if options.header is None:
-                frame = pd.read_csv(path, **kwargs)
-                frame.columns = [f"Column {i + 1}" for i in range(frame.shape[1])]
-            else:
-                frame = pd.read_csv(path, **kwargs)
-            if index:
-                warnings.warn(
-                    f"Could not decode {path.name} as UTF-8; falling back to {encoding}.",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-            return _convert_date_columns(frame)
-        except UnicodeError as exc:
-            last_error = exc
-            continue
-        except Exception as exc:
-            raise FileImportError(f"Could not read {path.name}: {exc}") from exc
-    raise FileImportError(f"Could not decode {path.name}: {last_error}")
+            text = path.read_text(encoding=options.encoding, errors="strict")
+        except (UnicodeError, LookupError) as exc:
+            raise FileImportError(f"Could not decode {path.name}: {exc}") from exc
+        return _read_csv_frame(io.StringIO(text), options, separator, None)
+    try:
+        return _read_csv_frame(path, options, separator, "utf8-lossy")
+    except UnicodeError as first_error:
+        detected = _detect_encoding(path)
+        fallbacks = [detected] if detected else []
+        fallbacks += ["utf-8-sig", "utf-8", "cp1252"]
+        last_error: Exception | None = first_error
+        for encoding in fallbacks:
+            if encoding is None:
+                continue
+            try:
+                text = path.read_text(encoding=encoding)
+            except (UnicodeError, LookupError) as exc:
+                last_error = exc
+                continue
+            return _read_csv_frame(io.StringIO(text), options, separator, None)
+        raise FileImportError(f"Could not decode {path.name}: {last_error}") from last_error
+    except Exception as exc:
+        raise FileImportError(f"Could not read {path.name}: {exc}") from exc
+
+
+def _read_xlsx(path: Path, sheet_name: str | int) -> pl.DataFrame:
+    try:
+        from openpyxl import load_workbook
+    except Exception as exc:  # pragma: no cover
+        raise FileImportError("Reading Excel files requires the 'openpyxl' package.") from exc
+    workbook = load_workbook(path, read_only=True, data_only=True)
+    try:
+        if isinstance(sheet_name, int):
+            names = workbook.sheetnames
+            workbook_sheet = workbook[names[sheet_name]]
+        elif sheet_name in workbook.sheetnames:
+            workbook_sheet = workbook[sheet_name]
+        else:
+            workbook_sheet = workbook[workbook.sheetnames[0]]
+        rows = list(workbook_sheet.iter_rows(values_only=True))
+    finally:
+        workbook.close()
+    if not rows:
+        return pl.DataFrame()
+    header = [f"Column {index + 1}" if value is None else str(value) for index, value in enumerate(rows[0])]
+    data = rows[1:]
+    columns = {
+        name: [row[index] if index < len(row) else None for row in data]
+        for index, name in enumerate(header)
+    }
+    return pl.DataFrame(columns, infer_schema_length=None)
+
+
+def _read_xls(path: Path, sheet_name: str | int) -> pl.DataFrame:
+    try:
+        import xlrd
+    except Exception as exc:
+        raise FileImportError("Reading legacy .xls files requires the 'xlrd' package.") from exc
+    book = xlrd.open_workbook(path)
+    if isinstance(sheet_name, int):
+        sheet = book.sheet_by_index(sheet_name)
+    elif sheet_name in book.sheet_names():
+        sheet = book.sheet_by_name(sheet_name)
+    else:
+        sheet = book.sheet_by_index(0)
+    rows = [sheet.row_values(index) for index in range(sheet.nrows)]
+    if not rows:
+        return pl.DataFrame()
+    header = [f"Column {index + 1}" if value in (None, "") else str(value) for index, value in enumerate(rows[0])]
+    data = rows[1:]
+    columns = {
+        name: [row[index] if index < len(row) else None for row in data]
+        for index, name in enumerate(header)
+    }
+    return pl.DataFrame(columns, infer_schema_length=None)
+
+
+def _read_stat(path: Path, suffix: str) -> pl.DataFrame:
+    try:
+        import pyreadstat
+    except Exception as exc:
+        raise FileImportError("Reading SPSS/SAS/Stata files requires the 'pyreadstat' package.") from exc
+    if suffix == ".dta":
+        frame, _ = pyreadstat.read_dta(str(path))
+    elif suffix == ".sav":
+        frame, _ = pyreadstat.read_sav(str(path))
+    elif suffix == ".sas7bdat":
+        frame, _ = pyreadstat.read_sas7bdat(str(path))
+    else:
+        frame, _ = pyreadstat.read_xport(str(path))
+    for candidate in ("index", ""):
+        if candidate in frame.columns:
+            try:
+                values = frame[candidate].tolist()
+            except Exception:
+                continue
+            if values == list(range(len(values))):
+                frame = frame.drop(columns=[candidate])
+                break
+    return pl.from_pandas(frame)
 
 
 def read_file(path: str | Path, options: CSVOptions | None = None, sheet_name: str | int = 0) -> DataTable:
@@ -173,26 +265,18 @@ def _read_file(path: Path, options: CSVOptions | None = None, sheet_name: str | 
         if suffix == ".tsv" and (options is None or not options.delimiter):
             options = replace(options, delimiter="\t") if options else CSVOptions(delimiter="\t")
         frame = _read_csv(path, options or CSVOptions())
-    elif suffix in {".xlsx", ".xlsm", ".xls"}:
-        frame = pd.read_excel(path, sheet_name=sheet_name)
+    elif suffix in {".xlsx", ".xlsm"}:
+        frame = _read_xlsx(path, sheet_name)
+    elif suffix == ".xls":
+        frame = _read_xls(path, sheet_name)
     elif suffix in {".parquet", ".pq"}:
-        frame = pd.read_parquet(path)
-    elif suffix in {".json", ".jsonl"}:
-        frame = pd.read_json(path, lines=suffix == ".jsonl")
-    elif suffix == ".dta":
-        frame = pd.read_stata(path)
-        for candidate in ("index", ""):
-            if candidate in frame.columns and pd.api.types.is_integer_dtype(frame[candidate]):
-                if frame[candidate].tolist() == list(range(len(frame))):
-                    frame = frame.drop(columns=[candidate])
-                    break
-    elif suffix == ".sav":
-        try:
-            frame = pd.read_spss(path)
-        except Exception as exc:
-            raise FileImportError("Reading SPSS files requires the 'pyreadstat' package.") from exc
-    elif suffix in {".sas7bdat", ".xpt"}:
-        frame = pd.read_sas(path)
+        frame = pl.read_parquet(path)
+    elif suffix == ".json":
+        frame = pl.read_json(path)
+    elif suffix == ".jsonl":
+        frame = pl.read_ndjson(path)
+    elif suffix in {".dta", ".sav", ".sas7bdat", ".xpt"}:
+        frame = _read_stat(path, suffix)
     else:
         raise FileImportError(f"Unsupported file type: {suffix or 'unknown'}")
     frame = _clean_frame(frame)
@@ -201,41 +285,71 @@ def _read_file(path: Path, options: CSVOptions | None = None, sheet_name: str | 
     return table
 
 
-def parse_clipboard_frame(text: str, delimiter: str | None = None, header: bool = True) -> pd.DataFrame:
+def parse_clipboard_frame(text: str, delimiter: str | None = None, header: bool = True) -> pl.DataFrame:
     if not text or not text.strip():
         raise FileImportError("The clipboard is empty.")
     if len(text) > MAX_CLIPBOARD_CHARS:
         raise FileImportError("Clipboard data is too large to import safely.")
-    kwargs: dict[str, Any] = {"sep": delimiter, "engine": "python"}
-    if delimiter is None:
-        kwargs["sep"] = None
-    if header:
-        kwargs["header"] = 0
-    else:
-        kwargs["header"] = None
+    separator = delimiter or guess_delimiter_text(text)
+    if len(separator) != 1:
+        separator = separator[0] if separator else ","
     try:
-        frame = pd.read_csv(pd.io.common.StringIO(text), **kwargs)
+        frame = pl.read_csv(
+            io.StringIO(text),
+            separator=separator,
+            has_header=header,
+            infer_schema_length=10000,
+        )
     except Exception as exc:
         raise FileImportError(f"Could not parse clipboard data: {exc}") from exc
     if not header:
-        frame.columns = [f"Column {i + 1}" for i in range(frame.shape[1])]
+        frame = frame.rename({column: f"Column {index + 1}" for index, column in enumerate(frame.columns)})
     return _clean_frame(_trim_empty_edges(frame))
 
 
 def read_clipboard() -> DataTable:
+    text: str | None = None
     try:
-        frame = pd.read_clipboard()
-    except Exception as exc:
-        raise FileImportError(f"Could not read the clipboard: {exc}") from exc
-    return DataTable(_clean_frame(frame), name="Clipboard", source="Clipboard")
+        import pyperclip
+
+        text = pyperclip.paste()
+    except Exception:
+        try:
+            import tkinter
+
+            root = tkinter.Tk()
+            root.withdraw()
+            text = root.clipboard_get()
+            root.destroy()
+        except Exception as exc:
+            raise FileImportError(f"Could not read the clipboard: {exc}") from exc
+    return DataTable(parse_clipboard_frame(text), name="Clipboard", source="Clipboard")
 
 
 def excel_sheet_names(path: str | Path) -> list[str]:
+    path = Path(path)
+    suffix = path.suffix.lower()
     try:
-        with pd.ExcelFile(path) as excel:
-            return list(excel.sheet_names)
+        if suffix in {".xlsx", ".xlsm"}:
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(path, read_only=True)
+            try:
+                return list(workbook.sheetnames)
+            finally:
+                workbook.close()
+        if suffix == ".xls":
+            import xlrd
+
+            return list(xlrd.open_workbook(path).sheet_names())
     except Exception:
         return []
+    return []
+
+
+def guess_delimiter_text(sample: str) -> str:
+    counts = {sep: sample.count(sep) for sep in [",", "\t", ";", "|"]}
+    return max(counts, key=counts.get) if any(counts.values()) else ","
 
 
 def guess_delimiter(path: str | Path) -> str:
@@ -244,8 +358,7 @@ def guess_delimiter(path: str | Path) -> str:
         sample = path.read_text(encoding="utf-8", errors="replace")[:8192]
     except Exception:
         return ","
-    counts = {sep: sample.count(sep) for sep in [",", "\t", ";", "|"]}
-    return max(counts, key=counts.get) if any(counts.values()) else ","
+    return guess_delimiter_text(sample)
 
 
 def safe_column_names(columns: list[str]) -> list[str]:

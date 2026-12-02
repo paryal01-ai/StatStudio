@@ -12,7 +12,9 @@ from typing import Any, Iterable
 from xml.sax.saxutils import escape
 
 import numpy as np
-import pandas as pd
+import polars as pl
+
+from statstudio.core import dtypes
 
 _ILLEGAL_XML_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
@@ -24,7 +26,7 @@ def _xml_text(value: Any) -> str:
 def _cell_text(value: Any) -> str:
     if isinstance(value, (list, tuple, np.ndarray, set)):
         return str(list(value))
-    if pd.isna(value):
+    if value is None or dtypes.is_missing(value):
         return ""
     if isinstance(value, (float, np.floating)):
         return f"{value:.6g}"
@@ -66,16 +68,16 @@ def _paragraph(text: str, bold: bool = False, size: int | None = None) -> str:
     return f"<w:p><w:r>{run_props}<w:t xml:space=\"preserve\">{_xml_text(text)}</w:t></w:r></w:p>"
 
 
-def _table(frame: pd.DataFrame, max_rows: int = 500) -> str:
-    if frame is None or frame.empty:
+def _table(frame: pl.DataFrame, max_rows: int = 500) -> str:
+    if frame is None or frame.height == 0:
         return _paragraph("(no rows)")
     display = frame.head(max_rows)
-    truncated = len(frame) > max_rows
+    truncated = frame.height > max_rows
     border = '<w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:left w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:right w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/></w:tblBorders>'
     rows = []
     header = "".join(f"<w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>{_xml_text(c)}</w:t></w:r></w:p></w:tc>" for c in display.columns)
     rows.append(f"<w:tr>{header}</w:tr>")
-    for _, row in display.iterrows():
+    for row in display.iter_rows():
         cells = []
         for value in row:
             text = _cell_text(value)
@@ -83,7 +85,7 @@ def _table(frame: pd.DataFrame, max_rows: int = 500) -> str:
         rows.append(f"<w:tr>{''.join(cells)}</w:tr>")
     table_xml = f"<w:tbl><w:tblPr>{border}</w:tblPr>{''.join(rows)}</w:tbl>"
     if truncated:
-        table_xml += _paragraph(f"Showing the first {max_rows} of {len(frame)} rows; the on-screen report shows the same limit.")
+        table_xml += _paragraph(f"Showing the first {max_rows} of {frame.height} rows; the on-screen report shows the same limit.")
     return table_xml
 
 
