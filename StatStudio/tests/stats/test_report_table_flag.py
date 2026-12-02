@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 
 from statstudio.stats import multivariate, quality, timeseries
 from statstudio.stats.results import AnalysisResult
@@ -36,6 +36,6 @@ def test_decomposition_components_table_is_hidden_from_report(sample_frame):
 
 def test_tables_are_visible_in_reports_by_default():
     result = AnalysisResult(title="Summary")
-    result.add_table("Summary", pd.DataFrame({"a": [1, 2]}))
+    result.add_table("Summary", pl.DataFrame({"a": [1, 2]}))
     assert result.tables[0].include_in_report is True
     assert "Summary" in result.to_html(include_plots=False)

@@ -64,11 +64,18 @@ def _clean(df: pl.DataFrame, response: str, predictors: Sequence[str]) -> pl.Dat
     missing = [c for c in columns if c not in df.columns]
     if missing:
         raise KeyError(f"Missing columns: {', '.join(missing)}")
-    return (
-        df.select(columns)
-        .with_columns(pl.col(response).cast(pl.Float64, strict=False))
-        .drop_nulls()
+    frame = df.select(columns).with_columns(
+        [
+            pl.col(column).cast(pl.Float64, strict=False)
+            if dtypes.is_numeric(df.schema[column])
+            else pl.col(column).alias(column)
+            for column in columns
+        ]
     )
+    frame = frame.with_columns(
+        [pl.col(column).fill_nan(None) for column in columns if dtypes.is_float(frame.schema[column])]
+    )
+    return frame.drop_nulls()
 
 
 def _constant_predictors(frame: pl.DataFrame, predictors: Sequence[str]) -> list[str]:
@@ -254,7 +261,13 @@ def _baseline_value(series: pl.Series) -> Any:
     if len(values) == 0:
         return None
     modes = values.mode()
-    return modes[0] if len(modes) else values[0]
+    if len(modes):
+        try:
+            modes = modes.sort()
+        except Exception:
+            pass
+        return modes[0]
+    return values[0]
 
 
 def _profiler_session(fitted: FittedRegression, points: int = 9) -> ProfilerSession:

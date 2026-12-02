@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.core import scripting
@@ -106,7 +106,7 @@ def test_predictive_replay_preserves_model_parameters(analysis_type, params, fra
 
 def test_automl_result_and_replay_preserve_all_candidate_parameters():
     rng = np.random.default_rng(7)
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": rng.normal(size=40),
             "z": rng.normal(size=40),

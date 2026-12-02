@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication, QSizePolicy
 
@@ -23,7 +23,7 @@ def app():
 
 
 def _histogram_view(app, changes=None):
-    frame = pd.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]})
+    frame = pl.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]})
     table = DataTable(frame, "T")
     result = AnalysisResult(title="Hist", analysis_type="plot", source_table="T")
     result.plots.append(PlotSpec("histogram", {"column": "v"}, title="Hist", data=frame, row_ids=list(frame.index)))
@@ -83,7 +83,7 @@ def test_scroll_wheel_changes_bins(app):
 
 
 def test_edit_dialog_returns_all_settings(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]})
     plot = PlotSpec("scatter", {"x": "x", "y": "y"}, title="Old", data=frame, row_ids=[0, 1])
     dialog = PlotEditDialog(plot)
     try:
@@ -140,7 +140,7 @@ def test_report_defers_extra_plots_and_adds_on_demand(app, sample_table, monkeyp
 
 
 def test_3d_plot_has_no_brush_and_reset_view(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0], "z": [5.0, 6.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0], "z": [5.0, 6.0]})
     result = AnalysisResult(title="3D", analysis_type="plot")
     result.plots.append(PlotSpec("scatter3d", {"x": "x", "y": "y", "z": "z"}, data=frame, row_ids=[0, 1]))
     view = ReportView(
@@ -210,7 +210,7 @@ def test_multi_y_generates_one_plot_per_column(app, sample_table):
 
 
 def test_box_shows_all_points_with_row_ids(app):
-    frame = pd.DataFrame({"v": [1.0, 2.0, 3.0, float("nan"), 5.0]}, index=[10, 20, 30, 40, 50])
+    frame = pl.DataFrame({"v": [1.0, 2.0, 3.0, float("nan"), 5.0]}, index=[10, 20, 30, 40, 50])
     spec = PlotSpec("box", {"column": "v"}, data=frame, row_ids=list(frame.index))
     figure = build_figure(spec)
     collections = [
@@ -225,7 +225,7 @@ def test_box_shows_all_points_with_row_ids(app):
 
 
 def test_box_points_can_be_disabled_from_editor(app):
-    frame = pd.DataFrame({"v": [1.0, 2.0, 3.0]})
+    frame = pl.DataFrame({"v": [1.0, 2.0, 3.0]})
     plot = PlotSpec("box", {"column": "v", "show_points": False}, data=frame, row_ids=[0, 1, 2])
     dialog = PlotEditDialog(plot)
     try:
@@ -238,7 +238,7 @@ def test_box_points_can_be_disabled_from_editor(app):
 
 
 def test_subset_button_keeps_fixed_width(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]})
     table = DataTable(frame, "T")
     result = AnalysisResult(title="Scatter", analysis_type="plot", source_table="T")
     result.plots.append(PlotSpec("scatter", {"x": "x", "y": "y"}, data=frame, row_ids=[0, 1]))
@@ -257,7 +257,7 @@ def test_subset_button_keeps_fixed_width(app):
 
 
 def test_brush_uses_pixels_and_survives_rebuild(app):
-    frame = pd.DataFrame({"x": [0.001, 0.002, 0.003], "y": [0.001, 0.002, 0.003]})
+    frame = pl.DataFrame({"x": [0.001, 0.002, 0.003], "y": [0.001, 0.002, 0.003]})
     result = AnalysisResult(title="Scatter", analysis_type="plot", source_table="T")
     plot = PlotSpec("scatter", {"x": "x", "y": "y"}, data=frame, row_ids=[0, 1, 2])
     result.plots.append(plot)
@@ -286,7 +286,7 @@ def test_brush_uses_pixels_and_survives_rebuild(app):
 
 
 def test_control_chart_keeps_paired_range_plot_visible(app):
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "Subgroup": [f"S{i // 3}" for i in range(12)],
             "Measure": [10, 11, 9, 10, 12, 10, 9, 10, 11, 11, 13, 10],
@@ -306,7 +306,7 @@ def test_control_chart_keeps_paired_range_plot_visible(app):
 
 
 def test_defer_extra_plots_keeps_preferred_primary():
-    frame = pd.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]})
     result = AnalysisResult(title="Fit", analysis_type="fit_y_by_x")
     for kind in ("residual_order", "actual_predicted", "scatter", "qq"):
         result.plots.append(PlotSpec(kind, {}, data=frame))
@@ -399,7 +399,7 @@ def test_graph_builder_bubble_supports_color_and_size(app, sample_table):
 
 
 def test_bubble_slider_updates_scale_and_reports_change(app):
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": [1.0, 2.0, 3.0],
             "y": [2.0, 3.0, 4.0],
@@ -426,7 +426,7 @@ def test_bubble_slider_updates_scale_and_reports_change(app):
 
 
 def test_edit_dialog_manages_bubble_scale_and_y2_modes(app):
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": [1.0, 2.0, 3.0],
             "y": [2.0, 3.0, 4.0],
@@ -459,7 +459,7 @@ def test_edit_dialog_manages_bubble_scale_and_y2_modes(app):
 
 
 def test_report_y2_controls_toggle_points(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 3.0, 4.0], "z": [3.0, 4.0, 5.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 3.0, 4.0], "z": [3.0, 4.0, 5.0]})
     table = DataTable(frame, "T")
     result = AnalysisResult(title="Scatter", analysis_type="plot", source_table="T")
     plot = PlotSpec("scatter", {"x": "x", "y": "y", "y2": "z"}, data=frame)
@@ -477,7 +477,7 @@ def test_report_y2_controls_toggle_points(app):
 
 
 def test_report_y1_controls_toggle_line(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 3.0, 4.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 3.0, 4.0]})
     table = DataTable(frame, "T")
     result = AnalysisResult(title="Scatter", analysis_type="plot", source_table="T")
     plot = PlotSpec("scatter", {"x": "x", "y": "y"}, data=frame)
@@ -494,7 +494,7 @@ def test_report_y1_controls_toggle_line(app):
 
 
 def test_edit_dialog_manages_y1_series_and_label_sizes(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 3.0, 4.0], "z": [3.0, 4.0, 5.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 3.0, 4.0], "z": [3.0, 4.0, 5.0]})
     dialog = PlotEditDialog(PlotSpec("scatter", {"x": "x", "y": "y", "y2": "z"}, data=frame))
     try:
         assert not dialog.y1_points_check.isHidden()
@@ -515,7 +515,7 @@ def test_edit_dialog_manages_y1_series_and_label_sizes(app):
 
 
 def test_edit_dialog_manages_tick_sizes_and_rotation(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 3.0, 4.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 3.0, 4.0]})
     dialog = PlotEditDialog(
         PlotSpec("scatter", {"x": "x", "y": "y", "x_tick_rotation": 45}, data=frame)
     )
@@ -663,7 +663,7 @@ def test_more_variable_roles_are_under_plot(app, sample_table):
 
 
 def test_edit_dialog_preserves_bar_error_column(app):
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {"group": ["A", "A", "B", "B"], "y": [1.0, 2.0, 3.0, 4.0], "error": [0.1, 0.2, 0.3, 0.4]}
     )
     dialog = PlotEditDialog(PlotSpec("bar", {"x": "group", "y": "y", "error": "error"}, data=frame))
@@ -679,7 +679,7 @@ def test_edit_dialog_preserves_bar_error_column(app):
 
 
 def test_edit_dialog_manages_kind_specific_controls(app):
-    hist = pd.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]})
+    hist = pl.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]})
     hist_dialog = PlotEditDialog(PlotSpec("histogram", {"column": "v"}, data=hist))
     try:
         assert not hist_dialog.distribution_combo.isHidden()
@@ -691,7 +691,7 @@ def test_edit_dialog_manages_kind_specific_controls(app):
     finally:
         hist_dialog.deleteLater()
 
-    corr = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [2.0, 4.0, 5.0]})
+    corr = pl.DataFrame({"a": [1.0, 2.0, 3.0], "b": [2.0, 4.0, 5.0]})
     corr_dialog = PlotEditDialog(PlotSpec("correlation_heatmap", {"columns": ["a", "b"]}, data=corr))
     try:
         assert not corr_dialog.method_combo.isHidden()
@@ -701,7 +701,7 @@ def test_edit_dialog_manages_kind_specific_controls(app):
     finally:
         corr_dialog.deleteLater()
 
-    var = pd.DataFrame({"x": [1.0, 2.0, 3.0], "g": ["A", "A", "B"]})
+    var = pl.DataFrame({"x": [1.0, 2.0, 3.0], "g": ["A", "A", "B"]})
     var_dialog = PlotEditDialog(PlotSpec("variability", {"x": ["g"], "y": "x"}, data=var))
     try:
         assert not var_dialog.variability_error_combo.isHidden()
@@ -729,7 +729,7 @@ def test_scatter_plot_page_shows_brush_button(app, sample_table):
 
 
 def test_legacy_spc_plot_params_still_include_paired_range_chart(app):
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "Subgroup": [f"S{i // 3}" for i in range(12)],
             "Measure": [10, 11, 9, 10, 12, 10, 9, 10, 11, 11, 13, 10],
@@ -764,7 +764,7 @@ def test_legacy_spc_plot_params_still_include_paired_range_chart(app):
 
 
 def test_rebuild_plot_clears_stale_png_cache(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]})
     result = AnalysisResult(title="Scatter", analysis_type="plot", source_table="T")
     plot = PlotSpec("scatter", {"x": "x", "y": "y"}, data=frame, row_ids=[0, 1, 2])
     plot.png_cache = "stale"

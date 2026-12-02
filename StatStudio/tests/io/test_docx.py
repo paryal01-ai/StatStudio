@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import zipfile
 
-import pandas as pd
+import polars as pl
 
 from statstudio.io.docx import write_docx
 
@@ -14,7 +14,7 @@ def test_write_docx(tmp_path):
         [
             ("heading", "Section"),
             ("paragraph", "Some text about the analysis."),
-            ("table", pd.DataFrame({"A": [1, 2], "B": ["x", "y"]})),
+            ("table", pl.DataFrame({"A": [1, 2], "B": ["x", "y"]})),
         ],
         author="Analyst",
         subtitle="Subtitle",
@@ -35,7 +35,7 @@ def test_write_docx_strips_illegal_xml_control_characters(tmp_path):
     path = write_docx(
         tmp_path / "control.docx",
         "Title\x00\x08\x0b",
-        [("paragraph", "bad\x01text"), ("table", pd.DataFrame({"A": ["x\x02y"]}))],
+        [("paragraph", "bad\x01text"), ("table", pl.DataFrame({"A": ["x\x02y"]}))],
     )
     with zipfile.ZipFile(path) as archive:
         document = archive.read("word/document.xml")

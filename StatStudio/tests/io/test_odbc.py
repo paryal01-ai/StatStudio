@@ -1,6 +1,7 @@
 from __future__ import annotations
+from statstudio.core import dtypes
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.io import odbc
@@ -103,25 +104,25 @@ def test_coerce_frame_preserves_high_precision_decimals():
     from decimal import Decimal
 
     precise = Decimal("1234567890123456789012345678.9012345678")
-    frame = pd.DataFrame({"amount": [precise, Decimal("1.5")]})
+    frame = pl.DataFrame({"amount": [precise, Decimal("1.5")]})
     converted = odbc._coerce_frame(frame)
-    assert converted["amount"].iloc[0] == precise
-    assert not pd.api.types.is_float_dtype(converted["amount"])
+    assert converted["amount"].to_list()[0] == precise
+    assert not dtypes.is_float(converted["amount"].dtype)
 
 
 def test_coerce_frame_converts_lossless_decimals():
     from decimal import Decimal
 
-    frame = pd.DataFrame({"amount": [Decimal("1.25"), Decimal("2.5")]})
+    frame = pl.DataFrame({"amount": [Decimal("1.25"), Decimal("2.5")]})
     converted = odbc._coerce_frame(frame)
-    assert pd.api.types.is_float_dtype(converted["amount"])
+    assert dtypes.is_float(converted["amount"].dtype)
     assert converted["amount"].tolist() == [1.25, 2.5]
 
 
 def test_coerce_frame_does_not_drop_late_non_dates():
     from datetime import date
 
-    frame = pd.DataFrame({"when": [date(2024, 1, 1), date(2024, 1, 2), "not a date"]})
+    frame = pl.DataFrame({"when": pl.Series([date(2024, 1, 1), date(2024, 1, 2), "not a date"], dtype=pl.Object)})
     converted = odbc._coerce_frame(frame)
     assert converted["when"].tolist() == [date(2024, 1, 1), date(2024, 1, 2), "not a date"]
 

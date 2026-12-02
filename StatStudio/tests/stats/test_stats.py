@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.stats import correlation, descriptive, distributions, hypothesis, multivariate, power, quality, regression, survival, timeseries
@@ -75,10 +75,10 @@ def test_regression_summary_displays_plain_formula_names(sample_frame):
     assert 'Q("' not in result.summary
     coefficients = next(table.frame for table in result.tables if table.title == "Coefficients")
     anova = next(table.frame for table in result.tables if table.title == "ANOVA")
-    assert not coefficients["Term"].astype(str).str.contains("Q(", regex=False).any()
-    assert not anova["Source"].astype(str).str.contains("Q(", regex=False).any()
+    assert not coefficients["Term"].astype(str).str.contains("Q(", literal=True).any()
+    assert not anova["Source"].astype(str).str.contains("Q(", literal=True).any()
 
-    spaced = sample_frame.rename(columns={"x": "my x"})
+    spaced = sample_frame.rename({"x": "my x"})
     spaced_result = regression.linear_regression(spaced, "y", ["my x"])
     assert 'Formula: y ~ Q("my x")' in spaced_result.summary
 
@@ -86,11 +86,11 @@ def test_regression_summary_displays_plain_formula_names(sample_frame):
 def test_anova_source_labels_use_plain_names(sample_frame):
     result = hypothesis.anova_oneway(sample_frame, "x", "group")
     anova = next(table.frame for table in result.tables if "Source" in table.frame.columns)
-    assert not anova["Source"].astype(str).str.contains("Q(", regex=False).any()
+    assert not anova["Source"].astype(str).str.contains("Q(", literal=True).any()
 
 
 def test_anova_tukey_grouping_letters():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "value": [
                 10.0, 10.2, 9.8, 10.1, 9.9, 10.05, 9.95,
@@ -133,7 +133,7 @@ def test_tukey_posthoc_adds_grouping_table(sample_frame):
     result = hypothesis.posthoc_test(sample_frame, "x", "group", "tukey")
     grouping = next(table.frame for table in result.tables if table.title == "Tukey Grouping")
     assert "Tukey Grouping" in grouping.columns
-    assert grouping["Mean"].is_monotonic_decreasing
+    assert grouping["Mean"].is_sorted(descending=True)
     other = hypothesis.posthoc_test(sample_frame, "x", "group", "bonferroni")
     assert "Tukey Grouping" not in [table.title for table in other.tables]
 
@@ -148,7 +148,7 @@ def test_multivariate(sample_frame):
 
 
 def test_timeseries(sample_frame):
-    frame = sample_frame.assign(date=pd.date_range("2024-01-01", periods=len(sample_frame), freq="D")).set_index("date")
+    frame = sample_frame
     assert timeseries.time_series_summary(frame, "x", 7).tables
     assert timeseries.acf_pacf(frame, "x", 8).tables
     assert timeseries.stationarity_tests(frame, "x").tables

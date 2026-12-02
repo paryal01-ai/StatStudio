@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import zipfile
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.core import joins, scripting, transform
@@ -19,20 +19,20 @@ from statstudio.stats.results import AnalysisResult, PlotSpec
 
 def test_sdk_dataset_mutation_is_synced_to_project():
     project = Project()
-    project.add_table(DataTable(pd.DataFrame({"x": [1, 2]}), "T"))
+    project.add_table(DataTable(pl.DataFrame({"x": [1, 2]}), "T"))
     namespace = build_namespace(project)
     output, ok = execute_code(
-        'sdk.dataset("T").data.loc[0, "x"] = 99',
+        'sdk.dataset("T").set_cells([(0, "x", 99)], parse=False)',
         namespace,
         capture_errors=True,
     )
     assert ok, output
     sync_tables(project, namespace)
-    assert project.find_table("T").data.loc[0, "x"] == 99
+    assert project.find_table("T").data["x"].to_list()[0] == 99
 
 
 def test_replace_column_recomputes_dependent_formulas():
-    table = DataTable(pd.DataFrame({"a": [1.0, 2.0]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1.0, 2.0]}), "T")
     table.add_column("b", [0.0, 0.0], spec=ColumnSpec("b", formula='col("a") + 1'))
     table.recompute_formulas()
     table.replace_column("a", [5.0, 6.0])
@@ -73,12 +73,12 @@ def test_project_save_sanitizes_raw_connection_payloads(tmp_path):
 
 def test_joins_preserve_column_specs():
     left = DataTable(
-        pd.DataFrame({"key": [1], "x": [2.0]}),
+        pl.DataFrame({"key": [1], "x": [2.0]}),
         "Left",
         specs={"x": ColumnSpec("x", units="mm", notes="left x")},
     )
     right = DataTable(
-        pd.DataFrame({"key": [1], "y": [3.0]}),
+        pl.DataFrame({"key": [1], "y": [3.0]}),
         "Right",
         specs={"y": ColumnSpec("y", units="s", notes="right y")},
     )
@@ -91,7 +91,7 @@ def test_joins_preserve_column_specs():
 
 
 def test_subset_drops_formulas_that_reference_removed_columns():
-    table = DataTable(pd.DataFrame({"a": [1.0], "b": [2.0], "c": [0.0]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1.0], "b": [2.0], "c": [0.0]}), "T")
     table.specs["c"] = ColumnSpec("c", formula='col("a") + 1')
     subset = table.subset(columns=["b", "c"])
     assert subset.specs["c"].formula is None
@@ -107,19 +107,19 @@ def test_formula_dependencies_keep_columns_named_like_functions():
 
 
 def test_interval_censored_missing_lower_bounds_are_rejected():
-    frame = pd.DataFrame({"lower": [None, None], "upper": [1.0, 2.0]})
+    frame = pl.DataFrame({"lower": [None, None], "upper": [1.0, 2.0]})
     with pytest.raises(ValueError, match="No valid interval"):
         survival.interval_censored_weibull(frame, "lower", "upper")
 
 
 def test_kaplan_meier_summary_excludes_negative_times():
-    frame = pd.DataFrame({"time": [-1, 1, 2], "event": [1, 1, 0]})
+    frame = pl.DataFrame({"time": [-1, 1, 2], "event": [1, 1, 0]})
     result = survival.kaplan_meier(frame, "time", "event")
     assert result.summary.startswith("2 subjects")
 
 
 def test_linear_regression_rejects_expanded_design_without_enough_rows():
-    frame = pd.DataFrame({"y": [1.0, 2.0, 3.0], "group": ["a", "b", "c"]})
+    frame = pl.DataFrame({"y": [1.0, 2.0, 3.0], "group": ["a", "b", "c"]})
     with pytest.raises(ValueError, match="expanded model"):
         regression.linear_regression(frame, "y", ["group"])
 
@@ -128,11 +128,11 @@ def test_power_and_pca_reject_invalid_inputs():
     with pytest.raises(ValueError, match="Alpha"):
         power.sample_size_t_test(alpha=0)
     with pytest.raises(ValueError, match="components"):
-        multivariate.pca(pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [3.0, 2.0, 1.0]}), n_components=0)
+        multivariate.pca(pl.DataFrame({"a": [1.0, 2.0, 3.0], "b": [3.0, 2.0, 1.0]}), n_components=0)
 
 
 def test_plotly_row_ids_survive_duplicate_indexes():
-    data = pd.DataFrame({"x": [1.0, 2.0, 3.0]}, index=[0, 0, 1])
+    data = pl.DataFrame({"x": [1.0, 2.0, 3.0]})
     spec = PlotSpec("scatter", {}, data=data, row_ids=[10, 11, 12])
     assert _ids_for(spec, data, data.index) == [10, 11, 12]
 
@@ -151,11 +151,11 @@ def test_plotly_histogram_ranges_honor_explicit_limits():
 
 def test_join_rewrites_formula_references_for_suffixes():
     left = DataTable(
-        pd.DataFrame({"key": [1], "a": [2.0], "b": [3.0]}),
+        pl.DataFrame({"key": [1], "a": [2.0], "b": [3.0]}),
         "Left",
         specs={"b": ColumnSpec("b", formula='col("a") + 1')},
     )
-    right = DataTable(pd.DataFrame({"key": [1], "a": [5.0]}), "Right")
+    right = DataTable(pl.DataFrame({"key": [1], "a": [5.0]}), "Right")
     merged = joins.merge_tables(left, right, on=["key"])
     assert formula_references_column(merged.specs["b"].formula, "a_x")
     assert not formula_references_column(merged.specs["b"].formula, "a")
@@ -163,12 +163,12 @@ def test_join_rewrites_formula_references_for_suffixes():
 
 def test_append_clears_incompatible_formulas():
     first = DataTable(
-        pd.DataFrame({"a": [1.0], "b": [2.0]}),
+        pl.DataFrame({"a": [1.0], "b": [2.0]}),
         "First",
         specs={"b": ColumnSpec("b", formula='col("a") + 1')},
     )
     second = DataTable(
-        pd.DataFrame({"a": [2.0], "b": [4.0]}),
+        pl.DataFrame({"a": [2.0], "b": [4.0]}),
         "Second",
         specs={"b": ColumnSpec("b", formula='col("a") + 2')},
     )
@@ -207,7 +207,7 @@ def test_odbc_import_table_uses_client_side_limit(monkeypatch):
 
 
 def test_cox_rejects_all_negative_survival_times():
-    frame = pd.DataFrame({"time": [-1, -2], "event": [1, 0], "x": [1.0, 2.0]})
+    frame = pl.DataFrame({"time": [-1, -2], "event": [1, 0], "x": [1.0, 2.0]})
     with pytest.raises(ValueError, match="non-negative"):
         survival.cox_regression(frame, "time", "event", ["x"])
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -24,7 +24,7 @@ def _app():
 
 def _table() -> DataTable:
     return DataTable(
-        pd.DataFrame(
+        pl.DataFrame(
             {
                 "a": [1, 2, 3, 4, 5, 6],
                 "b": [2, 3, 4, 5, 6, 7],
@@ -132,7 +132,7 @@ def test_base_apply_params_resets_optional_combo_to_none():
 def test_linked_data_prep_script_targets_live_table():
     _app()
     window = MainWindow(Project())
-    table = DataTable(pd.DataFrame({"a": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1, 2]}), "T")
     window._add_table(table)
     assert window._mutate_table(
         table,
@@ -151,7 +151,7 @@ def test_linked_data_prep_script_targets_live_table():
 def test_run_script_with_table_applies_rebound_result():
     _app()
     window = MainWindow(Project())
-    table = DataTable(pd.DataFrame({"a": [1, 2, 3]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1, 2, 3]}), "T")
     window._add_table(table)
     window.console.run_script_with_table(
         "table = transform.recode_column(table, 'a', {1: 10}, keep_unmapped=True)",
@@ -166,8 +166,8 @@ def test_delete_table_closes_plot_page_and_removes_record(monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *args, **kwargs: QMessageBox.StandardButton.Yes))
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *args, **kwargs: None))
     window = MainWindow(Project())
-    first = DataTable(pd.DataFrame({"x": [1, 2, 3, 4]}), "A")
-    second = DataTable(pd.DataFrame({"x": [5, 6, 7, 8]}), "B")
+    first = DataTable(pl.DataFrame({"x": [1, 2, 3, 4]}), "A")
+    second = DataTable(pl.DataFrame({"x": [5, 6, 7, 8]}), "B")
     window._add_table(first)
     window._add_table(second)
     result = AnalysisResult(title="Graph", analysis_type="plot", source_table="A")
@@ -187,7 +187,7 @@ def test_delete_table_closes_plot_page_and_removes_record(monkeypatch):
 def test_plot_page_recompute_persists_fresh_specs():
     _app()
     window = MainWindow(Project())
-    table = DataTable(pd.DataFrame({"x": [1, 2, 3, 4, 5]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2, 3, 4, 5]}), "T")
     window._add_table(table)
     record = ReportRecord(
         title="Graph — T",

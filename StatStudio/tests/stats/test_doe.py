@@ -1,9 +1,17 @@
 from __future__ import annotations
 
 import numpy as np
+import polars as pl
 import pytest
 
 from statstudio.stats import doe
+
+
+def _put(table, name, values):
+    if name in table.columns:
+        table.replace_column(name, values)
+    else:
+        table.add_column(name, values)
 
 
 @pytest.fixture
@@ -13,11 +21,13 @@ def factors():
 
 def _with_response(table):
     rng = np.random.default_rng(3)
-    table.data["Response"] = (
+    _put(
+        table,
+        "Response",
         10
         + 0.5 * table.data["Temp"]
         + 2 * table.data["Time"]
-        + rng.normal(0, 2, len(table))
+        + pl.Series(rng.normal(0, 2, len(table))),
     )
     return table
 
@@ -73,7 +83,7 @@ def test_two_level_design_skips_aliased_quadratics(factors):
     table = _with_response(doe.full_factorial(factors, replicates=1, center_points=0))
     result = doe.analyze_design(table, "Response", order=2)
     coefficients = next(item.frame for item in result.tables if item.title == "Model Coefficients")
-    assert not coefficients["Term"].str.contains(r"\*\*2", regex=True).any()
+    assert not coefficients["Term"].str.contains(r"\*\*2").any()
 
 
 def test_block_effect_is_not_reported(factors):
@@ -81,6 +91,6 @@ def test_block_effect_is_not_reported(factors):
     table = doe.assign_blocks(table, 2)
     result = doe.analyze_design(table, "Response", order=1)
     coefficients = next(item.frame for item in result.tables if item.title == "Model Coefficients")
-    block = coefficients[coefficients["Term"].str.contains("Block")]
+    block = coefficients.filter(coefficients["Term"].str.contains("Block"))
     if not block.empty:
         assert block["Effect"].isna().all()

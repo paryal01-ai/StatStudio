@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.io.export import atomic_write, export_table
@@ -20,18 +20,18 @@ def test_atomic_write_preserves_existing_file_on_failure(tmp_path):
 def test_export_failure_preserves_existing_file(tmp_path, sample_table, monkeypatch):
     target = tmp_path / "data.csv"
     target.write_text("old")
-    original = pd.DataFrame.to_csv
+    original = pl.DataFrame.write_csv
 
     def fail(self, path, *args, **kwargs):
         Path(path).write_text("partial")
         raise RuntimeError("disk full")
 
-    monkeypatch.setattr(pd.DataFrame, "to_csv", fail)
+    monkeypatch.setattr(pl.DataFrame, "write_csv", fail)
     try:
         with pytest.raises(RuntimeError):
             export_table(sample_table, target)
     finally:
-        monkeypatch.setattr(pd.DataFrame, "to_csv", original)
+        monkeypatch.setattr(pl.DataFrame, "write_csv", original)
     assert target.read_text() == "old"
     assert not list(tmp_path.glob(".data-*.csv"))
 

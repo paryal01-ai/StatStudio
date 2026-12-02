@@ -1,20 +1,20 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.stats import predictive
 
 
-def _regression_frame(n: int = 100) -> pd.DataFrame:
+def _regression_frame(n: int = 100) -> pl.DataFrame:
     rng = np.random.default_rng(11)
-    frame = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(size=n)})
+    frame = pl.DataFrame({"x": rng.normal(size=n), "z": rng.normal(size=n)})
     frame["y"] = 2.0 * frame["x"] - frame["z"] + rng.normal(scale=0.1, size=n)
     return frame
 
 
-def _classification_frame(n: int = 20) -> pd.DataFrame:
+def _classification_frame(n: int = 20) -> pl.DataFrame:
     frame = _regression_frame(n)
     frame["group"] = np.where(np.arange(n) % 2, "b", "a")
     return frame

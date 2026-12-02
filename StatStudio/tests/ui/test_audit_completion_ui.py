@@ -4,7 +4,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -25,7 +25,7 @@ def app():
 @pytest.fixture()
 def table():
     return DataTable(
-        pd.DataFrame(
+        pl.DataFrame(
             {
                 "x": [1, 2, 3, 4, 5, 6],
                 "y": [2, 3, 4, 5, 6, 7],
@@ -78,12 +78,12 @@ def test_saved_report_word_blocks_include_tables_and_narrative(app):
     assert ("paragraph", "Summary") in blocks
     assert ("paragraph", "End") in blocks
     tables = [payload for kind, payload in blocks if kind == "table"]
-    assert tables and tables[0].to_dict(orient="records") == [{"A": "1", "B": "2"}]
+    assert tables and tables[0].to_dicts() == [{"A": "1", "B": "2"}]
 
 
 def test_table_hash_tracks_missing_value_declarations(app):
     window = MainWindow(Project())
-    table = DataTable(pd.DataFrame({"x": ["1", "NA"]}), "Hash")
+    table = DataTable(pl.DataFrame({"x": ["1", "NA"]}), "Hash")
     first = window._table_hash(table)
     table.set_missing_values("x", ["NA"])
     window._hash_cache.clear()

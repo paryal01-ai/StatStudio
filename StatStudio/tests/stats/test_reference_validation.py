@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.stats import doe, optimal_doe, regression, survival, timeseries
@@ -18,7 +18,7 @@ def _metric(result, name):
 def test_exponential_aft_reference_scale_matches_mle():
     rng = np.random.default_rng(11)
     values = rng.exponential(scale=5.0, size=5000)
-    frame = pd.DataFrame({"duration": values, "event": 1})
+    frame = pl.DataFrame({"duration": values, "event": 1})
     result = survival.weibull_aft(frame, "duration", "event", distribution="exponential")
     observed = float(_metric(result, "Scale (reference)"))
     expected = float(values.mean())
@@ -67,7 +67,7 @@ def test_mixed_model_reports_icc_and_blups():
         for _ in range(8):
             x = rng.normal()
             rows.append({"group": f"g{group}", "x": x, "y": 1 + 0.5 * x + effect + rng.normal(0, 0.5)})
-    result = regression.mixed_model(pd.DataFrame(rows), "y", ["x"], "group")
+    result = regression.mixed_model(pl.DataFrame(rows), "y", ["x"], "group")
     assert any(table.title == "Variance Components" for table in result.tables)
     assert any(table.title == "Random Effects BLUPs" for table in result.tables)
     assert "Wald z" in result.notes
@@ -75,7 +75,7 @@ def test_mixed_model_reports_icc_and_blups():
 
 def test_forecast_intervals_widen_for_naive_and_are_constant_for_mean():
     rng = np.random.default_rng(9)
-    frame = pd.DataFrame({"v": rng.normal(size=200)})
+    frame = pl.DataFrame({"v": rng.normal(size=200)})
     naive = timeseries.forecast(frame, "v", method="naive", horizon=6)
     mean = timeseries.forecast(frame, "v", method="mean", horizon=6)
     naive_table = next(table.frame for table in naive.tables if table.title == "Forecast")
@@ -91,7 +91,7 @@ def test_mean_forecast_interval_uses_t_quantile():
 
     rng = np.random.default_rng(12)
     values = rng.normal(size=25)
-    frame = pd.DataFrame({"v": values})
+    frame = pl.DataFrame({"v": values})
     result = timeseries.forecast(frame, "v", method="mean", horizon=3, level=95)
     table = next(table.frame for table in result.tables if table.title == "Forecast")
     n = len(values)
@@ -105,7 +105,7 @@ def test_drift_forecast_interval_uses_estimated_drift_variance():
 
     rng = np.random.default_rng(14)
     values = np.cumsum(rng.normal(loc=0.5, size=30))
-    frame = pd.DataFrame({"v": values})
+    frame = pl.DataFrame({"v": values})
     result = timeseries.forecast(frame, "v", method="drift", horizon=5, level=95)
     table = next(table.frame for table in result.tables if table.title == "Forecast")
     steps = np.arange(1, 6, dtype=float)
@@ -118,7 +118,7 @@ def test_drift_forecast_interval_uses_estimated_drift_variance():
 
 def test_auto_backtest_uses_requested_auto_method(monkeypatch):
     rng = np.random.default_rng(13)
-    frame = pd.DataFrame({"v": np.cumsum(rng.normal(size=30)) + 50})
+    frame = pl.DataFrame({"v": np.cumsum(rng.normal(size=30)) + 50})
     calls = []
 
     def fake_backtest(series, method, *args, **kwargs):
@@ -135,7 +135,7 @@ def test_auto_backtest_uses_requested_auto_method(monkeypatch):
 def test_optimal_design_allows_replicated_runs():
     table = optimal_doe.optimal_design([doe.Factor("A")], runs=4, criterion="D", seed=3)
     assert len(table.data) == 4
-    assert table.data["A"].duplicated().any()
+    assert table.data["A"].is_duplicated().any()
     assert table.metadata["design"]["rank"] == 2
     assert table.metadata["design"]["replicate"] == 2
 

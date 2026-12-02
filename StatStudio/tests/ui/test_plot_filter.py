@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -21,7 +21,7 @@ def _view(frame, row_ids, **kwargs):
 
 
 def test_report_local_filter_subsets_plot(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [10.0, 20.0, 30.0]}, index=[4, 5, 6])
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [10.0, 20.0, 30.0]}, index=[4, 5, 6])
     view, result = _view(frame, [4, 5, 6])
     try:
         assert view.set_local_filter('col("x") > 1.5')
@@ -35,7 +35,7 @@ def test_report_local_filter_subsets_plot(app):
 
 
 def test_report_local_filter_rejects_invalid_expression(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [10.0, 20.0, 30.0]}, index=[4, 5, 6])
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [10.0, 20.0, 30.0]}, index=[4, 5, 6])
     view, result = _view(frame, [4, 5, 6])
     try:
         assert not view.set_local_filter('col("missing") > 1', silent=True)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -21,7 +21,7 @@ def app():
 
 def test_table_hash_is_cached_and_invalidated(app):
     window = MainWindow(Project())
-    table = DataTable(pd.DataFrame({"x": [1.0, 2.0]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1.0, 2.0]}), "T")
     window._add_table(table)
     first = window._table_hash(table)
     assert window._table_hash(table) == first

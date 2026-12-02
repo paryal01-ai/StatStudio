@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.core import scripting
@@ -10,10 +10,10 @@ from statstudio.stats import regression
 
 
 @pytest.fixture
-def profile_frame() -> pd.DataFrame:
+def profile_frame() -> pl.DataFrame:
     rng = np.random.default_rng(11)
     n = 72
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": rng.normal(size=n),
             "z": rng.normal(size=n),
@@ -21,10 +21,18 @@ def profile_frame() -> pd.DataFrame:
             "subject": np.repeat(np.arange(24), 3),
         }
     )
-    frame["y"] = 1.5 + 2.0 * frame["x"] - 0.7 * frame["z"] + (frame["group"] == "B") * 1.8
-    frame["y"] = frame["y"] + rng.normal(scale=0.2, size=n)
-    frame["binary"] = rng.random(n) < 1 / (1 + np.exp(-(0.3 + 0.8 * frame["x"])))
-    frame["count"] = rng.poisson(np.exp(0.4 + 0.3 * frame["x"]))
+    b = (pl.col("group") == "B").cast(pl.Float64)
+    frame = frame.with_columns(
+        (
+            1.5 + 2.0 * pl.col("x") - 0.7 * pl.col("z") + b * 1.8
+            + pl.Series(rng.normal(scale=0.2, size=n))
+        ).alias("y"),
+        (
+            pl.Series(rng.random(n))
+            < 1.0 / (1.0 + (-(0.3 + 0.8 * pl.col("x"))).exp())
+        ).cast(pl.Int64).alias("binary"),
+        pl.Series(rng.poisson(np.exp(0.4 + 0.3 * frame["x"].to_numpy()))).alias("count"),
+    )
     return frame
 
 
@@ -66,7 +74,7 @@ def test_logistic_profiler_predicts_probabilities(profile_frame):
     result = regression.logistic_regression(profile_frame, "binary", ["x", "group"], interactions=True)
     values = profiler_grid(result)["Predicted"]
     assert values.notna().all()
-    assert values.between(0, 1).all()
+    assert values.is_between(0, 1).all()
 
 
 def test_glm_and_polynomial_profilers(profile_frame):

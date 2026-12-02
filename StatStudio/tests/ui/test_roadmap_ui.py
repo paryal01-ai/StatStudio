@@ -2,7 +2,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -133,7 +133,7 @@ def test_main_window_exposes_new_actions(app):
 
 
 def test_spc_dialog_restores_limits_x_columns_and_sample_size(app):
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "Defects": [2, 3, 1, 4, 2, 3],
             "N": [50, 60, 55, 70, 50, 65],
@@ -202,7 +202,7 @@ def test_capability_and_pareto_dialogs_restore_params(app, sample_table):
 
 
 def test_measurement_system_dialogs_restore_and_compute(app):
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "Measurement": [10.0, 10.2, 10.1, 10.3, 10.4, 10.6, 10.5, 10.7],
             "Part": ["P1", "P2", "P1", "P2", "P1", "P2", "P1", "P2"],

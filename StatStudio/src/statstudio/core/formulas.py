@@ -487,6 +487,10 @@ class _Evaluator:
     def visit_BoolOp(self, node: ast.BoolOp) -> Any:
         result = self.visit(node.values[0])
         for operand in node.values[1:]:
+            if isinstance(node.op, ast.And) and result is False:
+                return False
+            if isinstance(node.op, ast.Or) and result is True:
+                return True
             value = self.visit(operand)
             if isinstance(node.op, ast.And):
                 result = _logical_and(result, value)

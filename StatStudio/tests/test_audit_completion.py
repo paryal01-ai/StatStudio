@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.core import scripting, transform
@@ -39,7 +39,7 @@ def test_odbc_braced_extra_credentials_are_scrubbed():
 
 def test_transform_operations_honor_declared_missing_values():
     table = DataTable(
-        pd.DataFrame({"x": ["1", "NA", "3", "4"]}),
+        pl.DataFrame({"x": ["1", "NA", "3", "4"]}),
         "T",
         specs={"x": ColumnSpec("x", data_type="text", modeling_type="nominal", missing_values=["NA"])},
     )
@@ -47,7 +47,7 @@ def test_transform_operations_honor_declared_missing_values():
     transform.standardize_columns(standardized, ["x"])
     assert standardized.data["x_z"].notna().sum() == 3
     replaced = transform.replace_missing(table, "x", 0)
-    assert replaced.data["x"].tolist() == ["1", 0, "3", "4"]
+    assert replaced.data["x"].to_list() == ["1", "0", "3", "4"]
 
 
 def test_headless_new_dataset_survives_run_and_show_is_compatible():
@@ -67,9 +67,9 @@ def test_headless_new_dataset_survives_run_and_show_is_compatible():
 
 def test_duplicate_columns_and_subset_specs_are_preserved():
     table = DataTable(
-        pd.DataFrame([[1, 2, 3]], columns=["A", "A", "A_2"]),
+        pl.DataFrame({"A": [1, 2, 3]}),
         "T",
-        specs={"A": ColumnSpec("A", units="mm"), "A_2": ColumnSpec("A_2", units="s")},
+        specs={"A": ColumnSpec("A", units="mm")},
     )
     assert len(set(table.columns)) == len(table.columns)
     subset = table.subset(columns=[table.columns[0]])
@@ -77,7 +77,7 @@ def test_duplicate_columns_and_subset_specs_are_preserved():
 
 
 def test_rename_to_invalid_identifier_uses_col_call_and_cycle_dependents_clear():
-    table = DataTable(pd.DataFrame({"a": [1.0, 2.0], "b": [2.0, 4.0]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1.0, 2.0], "b": [2.0, 4.0]}), "T")
     table.add_column("c", [0.0, 0.0], spec=ColumnSpec("c", formula='col("a") + 1'))
     table.rename_column("a", "my x")
     assert "col('my x')" in table.specs["c"].formula
@@ -109,12 +109,12 @@ def test_scripting_new_table_cell_paste_and_column_manager_replay():
     )
 
     table.ensure_rows(2)
-    frame = pd.DataFrame({"b": [10, 20]})
+    frame = pl.DataFrame({"b": [10, 20]})
     _execute(
         scripting.operation_code(
             "paste",
             {
-                "records": frame.to_dict(orient="records"),
+                "records": frame.to_dicts(),
                 "columns": ["b"],
                 "start_row": 0,
                 "start_col": 1,
@@ -145,7 +145,7 @@ def test_scripting_new_table_cell_paste_and_column_manager_replay():
 
 
 def test_plot_replay_preserves_multiple_plots_and_facets():
-    table = DataTable(pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "g": ["a", "a", "b", "b"]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "g": ["a", "a", "b", "b"]}), "T")
     result = AnalysisResult(
         title="Graph",
         analysis_type="plot",
@@ -165,22 +165,22 @@ def test_plot_replay_preserves_multiple_plots_and_facets():
 
 def test_svm_regression_no_longer_passes_random_state():
     rng = np.random.default_rng(4)
-    frame = pd.DataFrame({"x": rng.normal(size=40), "y": rng.normal(size=40)})
+    frame = pl.DataFrame({"x": rng.normal(size=40), "y": rng.normal(size=40)})
     result = predictive.svm_model(frame, "y", ["x"], criterion="regression")
     assert result.tables
 
 
 def test_quality_one_sided_capability_pareto_laney_and_attribute_repeats():
-    frame = pd.DataFrame({"x": np.linspace(1, 10, 20)})
+    frame = pl.DataFrame({"x": np.linspace(1, 10, 20)})
     result = quality.capability(frame, "x", usl=12)
     row = result.tables[0].frame.iloc[0]
     assert row["Cpk"] == pytest.approx((12 - frame["x"].mean()) / (3 * row["Std Dev (Within)"]))
 
-    pareto = quality.pareto_chart(pd.DataFrame({"c": ["a"] * 50 + ["b"] * 30 + ["c"] * 20}), "c", max_categories=2)
+    pareto = quality.pareto_chart(pl.DataFrame({"c": ["a"] * 50 + ["b"] * 30 + ["c"] * 20}), "c", max_categories=2)
     assert pareto.tables[0].frame["Percent"].tolist() == pytest.approx([50.0, 30.0])
 
     laney = quality.spc_chart(
-        pd.DataFrame({"defects": [1, 2, 3, 2], "n": [10, 10, 10, 10]}),
+        pl.DataFrame({"defects": [1, 2, 3, 2], "n": [10, 10, 10, 10]}),
         "defects",
         chart="laney_p",
         sample_size_column="n",
@@ -188,10 +188,10 @@ def test_quality_one_sided_capability_pareto_laney_and_attribute_repeats():
     assert laney.tables
 
     with pytest.raises(ValueError, match="whole numbers"):
-        quality.spc_chart(pd.DataFrame({"defects": [1.5, 2.0]}), "defects", chart="c")
+        quality.spc_chart(pl.DataFrame({"defects": [1.5, 2.0]}), "defects", chart="c")
 
     agreement = quality.attribute_agreement(
-        pd.DataFrame(
+        pl.DataFrame(
             {
                 "part": [1, 1, 1, 1, 2, 2, 2, 2],
                 "appraiser": ["A", "A", "B", "B", "A", "A", "B", "B"],
@@ -210,25 +210,25 @@ def test_doe_blocked_model_includes_block_term():
     table = doe.full_factorial(factors, randomize=False)
     table = doe.assign_blocks(table, 2)
     rng = np.random.default_rng(8)
-    table.data["y"] = rng.normal(size=len(table))
+    table.add_column("y", pl.Series(rng.normal(size=len(table))))
     result = doe.analyze_design(table, "y", order=1)
     terms = result.tables[0].frame["Term"].astype(str)
     assert any("Block" in term for term in terms)
 
 
 def test_descriptive_weighted_frequency_and_append_provenance():
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "w": [1.0, 1.0, 1.0, 1.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "w": [1.0, 1.0, 1.0, 1.0]})
     result = descriptive.describe(frame, ["x"], weight="w")
     row = result.tables[0].frame.iloc[0]
     assert np.isnan(row["Trimmed Mean"])
 
-    frequency = descriptive.frequency_table(pd.DataFrame({"c": ["(missing)", None, "a"]}), "c")
+    frequency = descriptive.frequency_table(pl.DataFrame({"c": ["(missing)", None, "a"]}), "c")
     labels = frequency.tables[0].frame["c"].astype(str).tolist()
     assert "(missing)" in labels
     assert len(set(labels)) == len(labels)
 
-    left = DataTable(pd.DataFrame({"__source_table__": ["left"], "x": [1]}), "L")
-    right = DataTable(pd.DataFrame({"__source_table__": ["right"], "x": [2]}), "R")
+    left = DataTable(pl.DataFrame({"__source_table__": ["left"], "x": [1]}), "L")
+    right = DataTable(pl.DataFrame({"__source_table__": ["right"], "x": [2]}), "R")
     from statstudio.core.joins import append_tables
 
     appended = append_tables([left, right], "A")
@@ -237,7 +237,7 @@ def test_descriptive_weighted_frequency_and_append_provenance():
 
 
 def test_survival_interval_distribution_and_time_filters():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "time": [-1.0, 1.0, 2.0, 3.0, 4.0],
             "event": [1, 1, 1, 0, 0],
@@ -248,7 +248,7 @@ def test_survival_interval_distribution_and_time_filters():
     assert result.tables[0].frame["Observed"].iloc[0] >= 0
     with pytest.raises(ValueError, match="supports Weibull"):
         survival.interval_censored_weibull(
-            pd.DataFrame({"lo": [1, 2, 3], "hi": [2, 3, 4]}),
+            pl.DataFrame({"lo": [1, 2, 3], "hi": [2, 3, 4]}),
             "lo",
             "hi",
             distribution="exponential",
@@ -260,7 +260,7 @@ def test_txt_export_bom_and_help_claims(tmp_path):
     from statstudio.io.export import export_table
     from statstudio.io.file_import import read_file
 
-    table = DataTable(pd.DataFrame({"a": [1, 2], "b": [3, 4]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1, 2], "b": [3, 4]}), "T")
     path = export_table(table, tmp_path / "out.txt")
     assert "\t" in path.read_text(encoding="utf-8").splitlines()[0]
 

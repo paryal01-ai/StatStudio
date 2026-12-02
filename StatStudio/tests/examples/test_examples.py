@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.core import runtime
@@ -43,7 +43,7 @@ PROJECT_SCRIPTS = {
 
 @pytest.mark.parametrize("slug", DATASETS)
 def test_example_data_pairs(slug):
-    frame = pd.read_csv(DATA / f"{slug}.csv")
+    frame = pl.read_csv(DATA / f"{slug}.csv")
     table = load_table(DATA / f"{slug}.stbl")
     assert list(frame.columns) == table.columns
     assert frame.shape == table.shape

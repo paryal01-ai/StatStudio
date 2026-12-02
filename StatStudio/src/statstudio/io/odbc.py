@@ -288,7 +288,9 @@ def _frame_from_rows(rows: Any, columns: list[str]) -> pl.DataFrame:
 def _coerce_frame(frame: pl.DataFrame) -> pl.DataFrame:
     """Convert driver-native scalar types (Decimal, date) into polars-friendly types."""
     for column in frame.columns:
-        if frame.schema[column] != pl.Object:
+        dtype = frame.schema[column]
+        is_decimal = dtype == pl.Object or str(dtype).lower().startswith("decimal")
+        if dtype != pl.Object and not is_decimal:
             continue
         values = frame[column].to_list()
         non_missing = [value for value in values if value is not None]
@@ -297,8 +299,9 @@ def _coerce_frame(frame: pl.DataFrame) -> pl.DataFrame:
         sample = non_missing[:100]
         if all(isinstance(value, Decimal) for value in sample):
             try:
-                converted = [float(value) if value is not None else None for value in values]
-                frame = frame.with_columns(pl.Series(column, converted, dtype=pl.Float64))
+                if all(float(value) == value for value in sample):
+                    converted = [float(value) if value is not None else None for value in values]
+                    frame = frame.with_columns(pl.Series(column, converted, dtype=pl.Float64))
             except Exception:
                 pass
         elif all(isinstance(value, (date, datetime)) for value in sample):

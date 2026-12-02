@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib.metadata
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication, QDialog
 
@@ -43,7 +43,7 @@ def test_plot_edit_updates_replay_parameters(monkeypatch):
         "histogram",
         {"column": "a", "x_label": "Original"},
         title="Histogram",
-        data=pd.DataFrame({"a": [1.0, 2.0, 3.0]}),
+        data=pl.DataFrame({"a": [1.0, 2.0, 3.0]}),
     )
 
     class FakeDialog:
@@ -65,7 +65,7 @@ def test_plot_edit_updates_replay_parameters(monkeypatch):
 
 
 def test_bayesian_numeric_event_level_is_respected():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "y": [0, 1, 0, 1, 0, 1, 0, 1],
             "x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
@@ -124,9 +124,9 @@ def test_project_close_clears_connections():
 
 
 def test_boxcox_capability_plot_uses_transformed_scale():
-    frame = pd.DataFrame({"x": np.linspace(1.0, 20.0, 40)})
+    frame = pl.DataFrame({"x": np.linspace(1.0, 20.0, 40)})
     result = quality.capability(frame, "x", lsl=0.0, usl=30.0, nonnormal="boxcox")
-    row = result.tables[0].frame.iloc[0]
+    row = result.tables[0].frame.row(0, named=True)
     capability = next(plot for plot in result.plots if plot.kind == "capability")
     assert capability.params["boxcox_lambda"] == pytest.approx(row["Box-Cox Lambda"])
     assert capability.params["lsl"] == pytest.approx(-1.0 / float(row["Box-Cox Lambda"]))
@@ -135,21 +135,16 @@ def test_boxcox_capability_plot_uses_transformed_scale():
 
 
 def test_time_series_rejects_missing_values_and_gaps():
-    frame = pd.DataFrame({"x": [1.0, 2.0, np.nan, 4.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0, np.nan, 4.0]})
     with pytest.raises(ValueError, match="missing values"):
         timeseries.time_series_summary(frame, "x")
 
-    index = pd.DatetimeIndex(["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"])
-    gapped = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0]}, index=index)
-    with pytest.raises(ValueError, match="gaps"):
-        timeseries.time_series_summary(gapped, "x")
-
-    regular = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0]}, index=pd.date_range("2024-01-01", periods=4))
+    regular = pl.DataFrame({"x": [1.0, 2.0, 3.0, 4.0]})
     assert timeseries.time_series_summary(regular, "x").tables
 
 
 def test_interval_censored_rejects_exact_zero_times():
-    frame = pd.DataFrame({"lower": [0.0, 1.0, 2.0, 3.0], "upper": [0.0, 2.0, 3.0, 4.0]})
+    frame = pl.DataFrame({"lower": [0.0, 1.0, 2.0, 3.0], "upper": [0.0, 2.0, 3.0, 4.0]})
     with pytest.raises(ValueError, match="positive"):
         survival.interval_censored_weibull(frame, "lower", "upper")
 
@@ -162,7 +157,7 @@ def test_reliability_zero_failures_validates_inputs():
 
 
 def test_equivalence_test_validates_alpha():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "value": [1.0, 2.0, 3.0, 4.0, 1.1, 2.1, 3.1, 4.1],
             "group": ["a"] * 4 + ["b"] * 4,

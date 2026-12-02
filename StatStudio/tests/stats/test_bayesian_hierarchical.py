@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 pytest.importorskip("pymc")
@@ -14,7 +14,7 @@ from statstudio.stats import bayesian
 DRAWS = {"draws": 100, "tune": 100, "chains": 1, "target_accept": 0.9, "seed": 7}
 
 
-def _grouped_frame(seed: int = 0, groups: int = 4, per_group: int = 12) -> pd.DataFrame:
+def _grouped_frame(seed: int = 0, groups: int = 4, per_group: int = 12) -> pl.DataFrame:
     rng = np.random.default_rng(seed)
     rows = []
     for index in range(groups):
@@ -22,7 +22,7 @@ def _grouped_frame(seed: int = 0, groups: int = 4, per_group: int = 12) -> pd.Da
         for _ in range(per_group):
             x = rng.normal(0.0, 1.0)
             rows.append((f"G{index}", x, base + 2.0 * x + rng.normal(0.0, 0.5)))
-    return pd.DataFrame(rows, columns=["group", "x", "y"])
+    return pl.DataFrame(rows, schema=["group", "x", "y"], orient="row")
 
 
 def test_bayesian_hierarchical_regression_recovers_group_means():
@@ -46,16 +46,17 @@ def test_bayesian_hierarchical_regression_recovers_group_means():
 
     group_frame = next(table.frame for table in result.tables if table.title == "Group Estimates")
     expected = {f"G{index}": 10.0 + 3.0 * index for index in range(4)}
-    for _, row in group_frame.iterrows():
+    for row in group_frame.iter_rows(named=True):
         assert row["Mean"] == pytest.approx(expected[row["Group"]], abs=3.0)
     assert group_frame["Group"].tolist() == ["G0", "G1", "G2", "G3"]
 
     variance = next(table.frame for table in result.tables if table.title == "Variance Components").set_index("Component")
-    assert 0.0 < variance.loc["Intraclass correlation", "Mean"] < 1.0
-    assert variance.loc["Intraclass correlation", "Mean"] > 0.5
+    icc = float(variance.filter(pl.col("Component") == "Intraclass correlation")["Mean"][0])
+    assert 0.0 < icc < 1.0
+    assert icc > 0.5
 
     coefficients = next(table.frame for table in result.tables if table.title == "Fixed Coefficients")
-    slope = coefficients.loc[coefficients["Term"] == "x"].iloc[0]
+    slope = coefficients.filter(pl.col("Term") == "x").row(0, named=True)
     assert slope["Mean"] == pytest.approx(2.0, abs=0.75)
 
 
@@ -78,9 +79,11 @@ def test_bayesian_hierarchical_regression_matches_direct_pymc():
         frame, "y", ["x"], "group", draws=200, tune=200, chains=1, seed=11
     )
     coefficients = next(table.frame for table in result.tables if table.title == "Fixed Coefficients")
-    ours = float(coefficients.loc[coefficients["Term"] == "x", "Mean"].iloc[0])
+    ours = float(coefficients.filter(pl.col("Term") == "x")["Mean"][0])
 
-    codes, levels = pd.factorize(frame["group"], sort=True)
+    levels = sorted(frame["group"].cast(pl.Utf8).unique().to_list())
+    mapping = {level: index for index, level in enumerate(levels)}
+    codes = np.array([mapping[value] for value in frame["group"].cast(pl.Utf8).to_list()])
     x = frame["x"].to_numpy(dtype=float)
     y = frame["y"].to_numpy(dtype=float)
     with pm.Model():
@@ -110,11 +113,10 @@ def test_bayesian_hierarchical_regression_rejects_invalid_inputs():
     with pytest.raises(ValueError, match="at least one predictor"):
         bayesian.bayesian_hierarchical_regression(frame, "y", [], "group", **DRAWS)
     with pytest.raises(ValueError, match="at least two levels"):
-        bayesian.bayesian_hierarchical_regression(frame.assign(group="A"), "y", ["x"], "group", **DRAWS)
+        bayesian.bayesian_hierarchical_regression(frame.with_columns(pl.lit("A").alias("group")), "y", ["x"], "group", **DRAWS)
 
-    thin = pd.concat(
-        [frame[frame["group"] == "G0"].head(7), frame[frame["group"] == "G1"].head(1)],
-        ignore_index=True,
+    thin = pl.concat(
+        [frame.filter(frame["group"] == "G0").head(7), frame.filter(frame["group"] == "G1").head(1)]
     )
     with pytest.raises(ValueError, match="at least two complete observations"):
         bayesian.bayesian_hierarchical_regression(thin, "y", ["x"], "group", **DRAWS)

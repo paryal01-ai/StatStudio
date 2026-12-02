@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import io
+import warnings
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import polars as pl
 
@@ -35,11 +36,10 @@ class CSVOptions:
     na_values: list[str] | None = None
 
 
-def _clean_frame(frame: pl.DataFrame) -> pl.DataFrame:
+def _unique_columns(columns: Iterable[Any]) -> list[str]:
     names: list[str] = []
     used: set[str] = set()
-    renames: dict[str, str] = {}
-    for index, column in enumerate(frame.columns):
+    for index, column in enumerate(columns):
         name = str(column).strip()
         if not name or name.lower().startswith("unnamed:"):
             name = f"Column {index + 1}"
@@ -51,8 +51,16 @@ def _clean_frame(frame: pl.DataFrame) -> pl.DataFrame:
             name = f"{base}_{suffix}"
         used.add(name)
         names.append(name)
-        if name != column:
-            renames[column] = name
+    return names
+
+
+def _clean_frame(frame: pl.DataFrame) -> pl.DataFrame:
+    names = _unique_columns(frame.columns)
+    renames = {
+        original: name
+        for original, name in zip(frame.columns, names)
+        if name != original
+    }
     if renames:
         frame = frame.rename(renames)
     return frame
@@ -145,25 +153,26 @@ def _read_csv(path: Path, options: CSVOptions) -> pl.DataFrame:
         except (UnicodeError, LookupError) as exc:
             raise FileImportError(f"Could not decode {path.name}: {exc}") from exc
         return _read_csv_frame(io.StringIO(text), options, separator, None)
+    detected = _detect_encoding(path)
+    if detected:
+        try:
+            text = path.read_text(encoding=detected)
+        except (UnicodeError, LookupError) as exc:
+            raise FileImportError(f"Could not decode {path.name}: {exc}") from exc
+        return _read_csv_frame(io.StringIO(text), options, separator, None)
     try:
-        return _read_csv_frame(path, options, separator, "utf8-lossy")
-    except UnicodeError as first_error:
-        detected = _detect_encoding(path)
-        fallbacks = [detected] if detected else []
-        fallbacks += ["utf-8-sig", "utf-8", "cp1252"]
-        last_error: Exception | None = first_error
-        for encoding in fallbacks:
-            if encoding is None:
-                continue
-            try:
-                text = path.read_text(encoding=encoding)
-            except (UnicodeError, LookupError) as exc:
-                last_error = exc
-                continue
-            return _read_csv_frame(io.StringIO(text), options, separator, None)
-        raise FileImportError(f"Could not decode {path.name}: {last_error}") from last_error
+        text = path.read_text(encoding="utf-8")
+        return _read_csv_frame(io.StringIO(text), options, separator, None)
+    except UnicodeError:
+        pass
     except Exception as exc:
         raise FileImportError(f"Could not read {path.name}: {exc}") from exc
+    try:
+        text = path.read_text(encoding="cp1252")
+    except (UnicodeError, LookupError) as exc:
+        raise FileImportError(f"Could not decode {path.name}: {exc}") from exc
+    warnings.warn(f"Falling back to cp1252 decoding for {path.name}.", RuntimeWarning)
+    return _read_csv_frame(io.StringIO(text), options, separator, None)
 
 
 def _read_xlsx(path: Path, sheet_name: str | int) -> pl.DataFrame:
@@ -307,12 +316,11 @@ def parse_clipboard_frame(text: str, delimiter: str | None = None, header: bool 
     return _clean_frame(_trim_empty_edges(frame))
 
 
-def read_clipboard() -> DataTable:
-    text: str | None = None
+def _clipboard_text() -> str:
     try:
         import pyperclip
 
-        text = pyperclip.paste()
+        return pyperclip.paste()
     except Exception:
         try:
             import tkinter
@@ -321,8 +329,16 @@ def read_clipboard() -> DataTable:
             root.withdraw()
             text = root.clipboard_get()
             root.destroy()
+            return text
         except Exception as exc:
-            raise FileImportError(f"Could not read the clipboard: {exc}") from exc
+            raise OSError(str(exc)) from exc
+
+
+def read_clipboard() -> DataTable:
+    try:
+        text = _clipboard_text()
+    except Exception as exc:
+        raise FileImportError(f"Could not read the clipboard: {exc}") from exc
     return DataTable(parse_clipboard_frame(text), name="Clipboard", source="Clipboard")
 
 

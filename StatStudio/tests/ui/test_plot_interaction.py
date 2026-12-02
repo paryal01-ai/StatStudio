@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -26,7 +26,7 @@ def _scatter_view(app, frame, row_ids, linked=None):
 
 
 def test_describe_row_uses_label_and_coordinates():
-    frame = pd.DataFrame({"x": [1.0], "y": [2.0]}, index=[7])
+    frame = pl.DataFrame({"x": [1.0], "y": [2.0]}, index=[7])
     spec = PlotSpec(
         "scatter",
         {"x": "x", "y": "y"},
@@ -41,7 +41,7 @@ def test_describe_row_uses_label_and_coordinates():
 
 
 def test_ids_in_rect_uses_artist_row_ids(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]}, index=[4, 5, 6])
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]}, index=[4, 5, 6])
     view, result = _scatter_view(app, frame, [4, 5, 6])
     try:
         figure = view._figures[0][0]
@@ -51,7 +51,7 @@ def test_ids_in_rect_uses_artist_row_ids(app):
 
 
 def test_brush_selected_reports_rows(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]}, index=[4, 5, 6])
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]}, index=[4, 5, 6])
     selected: list = []
     view, result = _scatter_view(app, frame, [4, 5, 6], selected.extend)
     try:
@@ -65,7 +65,7 @@ def test_brush_selected_reports_rows(app):
 
 
 def test_hit_test_finds_point_under_cursor(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]}, index=[4, 5, 6])
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]}, index=[4, 5, 6])
     view, result = _scatter_view(app, frame, [4, 5, 6])
     try:
         figure = view._figures[0][0]
@@ -80,7 +80,7 @@ def test_hit_test_finds_point_under_cursor(app):
 
 
 def test_apply_selection_dims_unselected_points(app):
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]}, index=[4, 5, 6])
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]}, index=[4, 5, 6])
     view, result = _scatter_view(app, frame, [4, 5, 6])
     try:
         figure = view._figures[0][0]
@@ -147,7 +147,7 @@ def test_brush_keeps_plot_active_and_selects_rows(app, sample_table):
 
 
 def test_selection_overlays_histogram(app):
-    frame = pd.DataFrame({"v": [1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0]}, index=[10, 11, 12, 13, 14, 15, 16, 17])
+    frame = pl.DataFrame({"v": [1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0]}, index=[10, 11, 12, 13, 14, 15, 16, 17])
     result = AnalysisResult(title="Hist", analysis_type="plot")
     result.plots.append(PlotSpec("histogram", {"column": "v", "bins": 4}, data=frame, row_ids=list(frame.index)))
     view = ReportView(result, linked_selection=lambda rows: None)

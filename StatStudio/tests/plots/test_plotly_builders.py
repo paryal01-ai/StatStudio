@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import polars as pl
 import pytest
 
 pytest.importorskip("plotly")
@@ -47,12 +48,12 @@ def test_heatmap_interactive_html_is_not_blank(sample_frame):
 
 
 def test_box_plotly_shows_all_points_with_row_labels(sample_frame):
-    first = sample_frame.index[0]
+    first = 0
     spec = PlotSpec(
         "box",
         {"column": "y", "group": "group"},
         data=sample_frame,
-        row_ids=list(sample_frame.index),
+        row_ids=list(range(sample_frame.height)),
         row_styles={first: {"label": "First row"}},
     )
     figure = build_plotly_figure(spec)
@@ -87,12 +88,12 @@ def test_bar_plotly_supports_secondary_axis_and_error_values(sample_frame):
 
 
 def test_scatter_hover_carries_row_labels(sample_frame):
-    first = sample_frame.index[0]
+    first = 0
     spec = PlotSpec(
         "scatter",
         {"x": "x", "y": "y"},
         data=sample_frame,
-        row_ids=list(sample_frame.index),
+        row_ids=list(range(sample_frame.height)),
         row_styles={first: {"label": "First row"}},
     )
     figure = build_plotly_figure(spec)
@@ -244,8 +245,9 @@ def test_plotly_area_respects_grouping(sample_frame):
 
 
 def test_plotly_heatmap_coerces_numeric_strings(sample_frame):
-    frame = sample_frame.copy()
-    frame["z_text"] = frame["y"].round(2).astype(str)
+    frame = sample_frame.with_columns(
+        pl.col("y").round(2).cast(pl.String).alias("z_text")
+    )
     figure = build_plotly_figure(
         PlotSpec("heatmap", {"x": "group", "y": "flag", "z": "z_text"}, data=frame)
     )

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 from PySide6.QtWidgets import QApplication, QLabel, QTableWidgetSelectionRange
 
 from statstudio.core.project import Project
@@ -16,7 +16,7 @@ def _app():
 
 
 def _make_report(window: MainWindow):
-    table = DataTable(pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6], "g": ["a", "b", "a"]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6], "g": ["a", "b", "a"]}), "T")
     window._add_table(table)
     result = descriptive.describe(table.data, ["x", "y"], "g")
     result.source_table = table.name
@@ -62,7 +62,7 @@ def test_report_minimize_closes_view_keeps_report():
 
 def test_summary_table_context_menu_copies_full_table():
     _app()
-    frame = pd.DataFrame({"a": range(600), "b": ["x"] * 600})
+    frame = pl.DataFrame({"a": range(600), "b": ["x"] * 600})
     result = AnalysisResult(title="Summary", analysis_type="summary")
     result.add_table("Descriptive", frame)
     view = ReportView(result)
@@ -102,8 +102,8 @@ def test_summary_formula_can_be_copied_from_context_menu():
 def test_all_result_tables_are_visible_by_default():
     _app()
     result = AnalysisResult(title="Summary", analysis_type="summary")
-    result.add_table("Descriptive", pd.DataFrame({"a": range(20), "b": ["x"] * 20}))
-    result.add_table("Second", pd.DataFrame({"c": [1, 2]}))
+    result.add_table("Descriptive", pl.DataFrame({"a": range(20), "b": ["x"] * 20}))
+    result.add_table("Second", pl.DataFrame({"c": [1, 2]}))
     view = ReportView(result)
     try:
         tables = view.findChildren(CopyableTableWidget)
@@ -124,7 +124,7 @@ def test_all_result_tables_are_visible_by_default():
 
 def test_table_export_uses_full_frame(monkeypatch, tmp_path):
     _app()
-    frame = pd.DataFrame({"a": range(600), "b": ["x"] * 600})
+    frame = pl.DataFrame({"a": range(600), "b": ["x"] * 600})
     result = AnalysisResult(title="Summary", analysis_type="summary")
     result.add_table("Descriptive", frame)
     view = ReportView(result)
@@ -187,7 +187,7 @@ def test_opening_already_open_report_activates_existing_view():
 
 def test_summary_table_selection_can_be_copied():
     _app()
-    frame = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": ["x", "y", "z"]})
+    frame = pl.DataFrame({"a": [1.0, 2.0, 3.0], "b": ["x", "y", "z"]})
     result = AnalysisResult(title="Summary", analysis_type="summary")
     result.add_table("Descriptive", frame)
     view = ReportView(result)

@@ -52,7 +52,7 @@ def column(frame: pl.DataFrame, name: str) -> pl.Series:
 
 
 def numeric(frame: pl.DataFrame, name: str) -> pl.Series:
-    return frame[name].cast(pl.Float64, strict=False)
+    return frame[name].cast(pl.Float64, strict=False).fill_nan(None)
 
 
 def error_column_name(params: dict, frame: pl.DataFrame) -> str | None:

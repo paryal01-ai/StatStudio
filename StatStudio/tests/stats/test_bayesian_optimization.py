@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.plots.registry import build_figure
 from statstudio.stats import bayesian_optimization
 
 
-def _continuous_frame(seed: int = 7) -> pd.DataFrame:
+def _continuous_frame(seed: int = 7) -> pl.DataFrame:
     rng = np.random.default_rng(seed)
     x = rng.uniform(0.0, 10.0, 18)
     y = -((x - 2.5) ** 2) + rng.normal(0.0, 0.01, len(x))
-    return pd.DataFrame({"x": x, "y": y})
+    return pl.DataFrame({"x": x, "y": y})
 
 
 def test_bayesian_optimization_continuous_maximize():
@@ -44,7 +44,7 @@ def test_bayesian_optimization_categorical_and_minimize():
     x = rng.uniform(0.0, 10.0, 24)
     category = rng.choice(["A", "B", "C"], len(x))
     y = ((x - 7.0) ** 2) - np.where(category == "B", 2.0, 0.0) + rng.normal(0.0, 0.01, len(x))
-    frame = pd.DataFrame({"x": x, "category": category, "y": y})
+    frame = pl.DataFrame({"x": x, "category": category, "y": y})
     result = bayesian_optimization.bayesian_optimize(
         frame,
         "y",
@@ -83,7 +83,7 @@ def test_bayesian_optimization_validation():
             bounds={"x": [1.0, 1.0]},
         )
     with pytest.raises(ValueError, match="combinations"):
-        wide = pd.DataFrame(
+        wide = pl.DataFrame(
             {
                 "a": np.tile(np.arange(10), 10),
                 "b": np.repeat(np.arange(10), 10),
@@ -116,7 +116,7 @@ def test_bayesian_optimization_allows_search_bounds_inside_training_range():
 
 def test_bayesian_optimization_explicit_levels_filter_training_rows():
     rng = np.random.default_rng(21)
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "category": rng.choice(["A", "B", "C"], 18),
             "y": rng.normal(size=18),

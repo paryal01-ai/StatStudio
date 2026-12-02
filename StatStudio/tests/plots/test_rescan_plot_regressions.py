@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 from matplotlib.colors import to_rgba
 
@@ -9,9 +9,9 @@ from statstudio.plots.registry import build_figure
 from statstudio.stats.results import PlotSpec
 
 
-def _frame() -> pd.DataFrame:
+def _frame() -> pl.DataFrame:
     rng = np.random.default_rng(11)
-    return pd.DataFrame(
+    return pl.DataFrame(
         {
             "x": rng.normal(size=40),
             "y": rng.normal(size=40),
@@ -23,13 +23,13 @@ def _frame() -> pd.DataFrame:
 
 
 def test_density_constant_values_falls_back_without_error():
-    frame = pd.DataFrame({"x": [5.0] * 10, "group": ["a"] * 5 + ["b"] * 5})
+    frame = pl.DataFrame({"x": [5.0] * 10, "group": ["a"] * 5 + ["b"] * 5})
     assert build_figure(PlotSpec("density", {"column": "x", "group": "group"}, data=frame)) is not None
     assert build_figure(PlotSpec("density", {"column": "x"}, data=frame)) is not None
 
 
 def test_doe_contour_rejects_non_numeric_factors():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {"x": ["Low", "High", "Low", "High"], "y": ["Low", "Low", "High", "High"], "z": [1, 2, 3, 4]}
     )
     with pytest.raises(ValueError):
@@ -37,7 +37,7 @@ def test_doe_contour_rejects_non_numeric_factors():
 
 
 def test_doe_contour_renders_numeric_grid():
-    frame = pd.DataFrame({"x": [1, 1, 2, 2], "y": [1, 2, 1, 2], "z": [1.0, 2.0, 3.0, 4.0]})
+    frame = pl.DataFrame({"x": [1, 1, 2, 2], "y": [1, 2, 1, 2], "z": [1.0, 2.0, 3.0, 4.0]})
     assert build_figure(PlotSpec("doe_contour", {"x": "x", "y": "y", "z": "z"}, data=frame)) is not None
 
 
@@ -50,7 +50,7 @@ def test_bubble_uses_shape_role_in_legend():
 
 
 def test_bubble_scale_changes_sizes_and_numeric_color_adds_colorbar():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": np.arange(20, dtype=float),
             "y": np.arange(20, dtype=float),
@@ -80,7 +80,7 @@ def test_bubble_scale_changes_sizes_and_numeric_color_adds_colorbar():
     [(True, True), (True, False), (False, True), (False, False)],
 )
 def test_scatter_secondary_axis_supports_points_and_line(show_points, show_line):
-    frame = pd.DataFrame({"x": np.arange(6), "y": np.arange(6), "y2": np.arange(6) * 10})
+    frame = pl.DataFrame({"x": np.arange(6), "y": np.arange(6), "y2": np.arange(6) * 10})
     figure = build_figure(
         PlotSpec(
             "scatter",
@@ -108,7 +108,7 @@ def test_scatter_secondary_axis_supports_points_and_line(show_points, show_line)
     [(True, True), (True, False), (False, True), (False, False)],
 )
 def test_line_primary_series_supports_points_and_line(show_points, show_line):
-    frame = pd.DataFrame({"x": np.arange(6), "y": np.arange(6) ** 2})
+    frame = pl.DataFrame({"x": np.arange(6), "y": np.arange(6) ** 2})
     figure = build_figure(
         PlotSpec(
             "line",
@@ -130,7 +130,7 @@ def test_line_primary_series_supports_points_and_line(show_points, show_line):
 
 
 def test_scatter_y1_line_keeps_brushable_collection_and_custom_color():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {"x": np.arange(6), "y": np.arange(6) ** 2, "group": ["A", "A", "B", "B", "C", "C"]}
     )
     figure = build_figure(
@@ -144,7 +144,7 @@ def test_scatter_y1_line_keeps_brushable_collection_and_custom_color():
                 "y1_color": "#123456",
             },
             data=frame,
-            row_ids=list(frame.index),
+            row_ids=list(range(frame.height)),
         )
     )
     collections = [
@@ -153,7 +153,7 @@ def test_scatter_y1_line_keeps_brushable_collection_and_custom_color():
         if getattr(collection, "_statstudio_row_ids", None)
     ]
     assert collections
-    assert sum(len(collection.get_offsets()) for collection in collections) == len(frame)
+    assert sum(len(collection.get_offsets()) for collection in collections) == frame.height
     expected = to_rgba("#123456")[:3]
     for collection in collections:
         assert all(np.allclose(rgba[:3], expected) for rgba in collection.get_facecolor())
@@ -162,7 +162,7 @@ def test_scatter_y1_line_keeps_brushable_collection_and_custom_color():
 
 
 def test_y2_styles_are_applied():
-    frame = pd.DataFrame({"x": np.arange(4), "y": np.arange(4), "y2": np.arange(4) * 2})
+    frame = pl.DataFrame({"x": np.arange(4), "y": np.arange(4), "y2": np.arange(4) * 2})
     figure = build_figure(
         PlotSpec(
             "scatter",
@@ -184,7 +184,7 @@ def test_y2_styles_are_applied():
 
 
 def test_axis_title_sizes_apply_to_primary_and_secondary():
-    frame = pd.DataFrame({"x": np.arange(4), "y": np.arange(4), "y2": np.arange(4) * 2})
+    frame = pl.DataFrame({"x": np.arange(4), "y": np.arange(4), "y2": np.arange(4) * 2})
     figure = build_figure(
         PlotSpec(
             "scatter",
@@ -204,7 +204,7 @@ def test_axis_title_sizes_apply_to_primary_and_secondary():
 
 
 def test_tick_label_sizes_and_rotation_apply_to_all_axes():
-    frame = pd.DataFrame({"x": np.arange(4), "y": np.arange(4), "y2": np.arange(4) * 2})
+    frame = pl.DataFrame({"x": np.arange(4), "y": np.arange(4), "y2": np.arange(4) * 2})
     figure = build_figure(
         PlotSpec(
             "scatter",
@@ -228,7 +228,7 @@ def test_tick_label_sizes_and_rotation_apply_to_all_axes():
 
 
 def test_explicit_zero_tick_rotation_overrides_plot_default():
-    frame = pd.DataFrame({"y": np.arange(6), "group": ["a", "b"] * 3})
+    frame = pl.DataFrame({"y": np.arange(6), "group": ["a", "b"] * 3})
     default = build_figure(PlotSpec("box", {"column": "y", "group": "group"}, data=frame))
     assert all(label.get_rotation() == 45 for label in default.axes[0].get_xticklabels())
     override = build_figure(
@@ -250,7 +250,7 @@ def test_bar_with_error_column_and_outside_legend_renders():
 
 
 def test_secondary_axis_label_is_not_overwritten():
-    frame = pd.DataFrame({"x": np.arange(6), "y": np.arange(6), "y2": np.arange(6) * 10})
+    frame = pl.DataFrame({"x": np.arange(6), "y": np.arange(6), "y2": np.arange(6) * 10})
     figure = build_figure(
         PlotSpec("line", {"x": "x", "y": "y", "y2": "y2", "y_label": "Primary"}, data=frame)
     )
@@ -273,18 +273,17 @@ def test_acf_pacf_plot_without_values_is_graceful():
 
 
 def test_bayes_forest_missing_columns_is_graceful():
-    assert build_figure(PlotSpec("bayes_forest", {}, data=pd.DataFrame({"Term": ["a"]}))) is not None
+    assert build_figure(PlotSpec("bayes_forest", {}, data=pl.DataFrame({"Term": ["a"]}))) is not None
 
-def _gapped_frame() -> pd.DataFrame:
-    frame = pd.DataFrame(
+def _gapped_frame() -> pl.DataFrame:
+    frame = pl.DataFrame(
         {
             "x": np.arange(6, dtype=float),
             "y": np.arange(6, dtype=float) * 10,
             "level": ["a", "b", "a", "b", "a", "b"],
             "group": ["g1", "g2", "g1", "g2", "g1", "g2"],
             "z": np.arange(6, dtype=float) * 100,
-        },
-        index=[0, 2, 5, 7, 8, 9],
+        }
     )
     return frame
 
@@ -301,7 +300,7 @@ def test_dotplot_keeps_rows_with_non_contiguous_index():
     frame = _gapped_frame()
     figure = build_figure(PlotSpec("dotplot", {"x": "level", "y": "y"}, data=frame))
     offsets = figure.axes[0].collections[0].get_offsets()
-    assert len(offsets) == len(frame)
+    assert len(offsets) == frame.height
 
 
 def test_scatter3d_group_alignment_with_non_contiguous_index():
@@ -313,10 +312,10 @@ def test_scatter3d_group_alignment_with_non_contiguous_index():
     for collection in figure.axes[0].collections:
         label = collection.get_label()
         x_values = np.asarray(collection._offsets3d[0])
-        expected = frame.loc[frame["group"] == label, "x"].to_numpy()
+        expected = frame.filter(pl.col("group") == label)["x"].to_numpy()
         np.testing.assert_allclose(np.sort(x_values), np.sort(expected))
         total += len(x_values)
-    assert total == len(frame)
+    assert total == frame.height
 
 
 def test_line3d_group_alignment_with_non_contiguous_index():
@@ -328,7 +327,7 @@ def test_line3d_group_alignment_with_non_contiguous_index():
     for line in figure.axes[0].lines:
         label = line.get_label()
         x_values, _, _ = line.get_data_3d()
-        expected = frame.loc[frame["group"] == label, "x"].to_numpy()
+        expected = frame.filter(pl.col("group") == label)["x"].to_numpy()
         np.testing.assert_allclose(np.sort(x_values), np.sort(expected))
         total += len(x_values)
-    assert total == len(frame)
+    assert total == frame.height

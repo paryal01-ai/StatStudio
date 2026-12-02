@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.io.export import export_table
@@ -49,11 +49,13 @@ def test_json_roundtrip(tmp_path, sample_table):
 
 
 def test_stata_import(tmp_path):
-    import pandas as pd
+    import polars as pl
     from statstudio.io.file_import import read_file
 
+    import pyreadstat
+
     path = tmp_path / "data.dta"
-    pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]}).to_stata(path)
+    pyreadstat.write_dta(pl.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]}).to_pandas(), path)
     table = read_file(path)
     assert table.shape == (3, 2)
 
@@ -71,10 +73,9 @@ def test_clipboard_header_only_keeps_column_names():
 
 
 def test_clean_frame_uniquifies_generated_suffixes():
-    from statstudio.io.file_import import _clean_frame
+    from statstudio.io.file_import import _unique_columns
 
-    frame = _clean_frame(pd.DataFrame([[1, 2, 3]], columns=["A", "A", "A_2"]))
-    assert list(frame.columns) == ["A", "A_2", "A_2_2"]
+    assert _unique_columns(["A", "A", "A_2"]) == ["A", "A_2", "A_2_2"]
 
 
 def test_tsv_read_does_not_mutate_options(tmp_path):
@@ -100,7 +101,7 @@ def test_csv_export_neutralizes_formula_strings(tmp_path):
     from statstudio.core.table import DataTable
 
     table = DataTable(
-        pd.DataFrame(
+        pl.DataFrame(
             {
                 "value": [
                     "=1+1",
@@ -168,6 +169,6 @@ def test_read_clipboard_wraps_errors(monkeypatch):
     def boom():
         raise RuntimeError("no clipboard")
 
-    monkeypatch.setattr(file_import.pd, "read_clipboard", boom)
+    monkeypatch.setattr(file_import, "_clipboard_text", boom)
     with pytest.raises(file_import.FileImportError, match="clipboard"):
         file_import.read_clipboard()

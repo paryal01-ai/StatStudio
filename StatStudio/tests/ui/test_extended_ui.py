@@ -242,7 +242,7 @@ def test_new_feature_menu_entries(app):
 
 
 def test_repeated_measures_dialog_computes(app):
-    import pandas as pd
+    import polars as pl
 
     from statstudio.core.table import DataTable
     from statstudio.ui.dialogs.extended_dialogs import RepeatedMeasuresANOVADialog
@@ -250,7 +250,7 @@ def test_repeated_measures_dialog_computes(app):
     rng = np.random.default_rng(4)
     condition_effect = np.tile([0.0, 1.0], 12)
     subject_effect = np.repeat(np.arange(12, dtype=float) * 0.1, 2)
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "subject": np.repeat(np.arange(12), 2),
             "condition": np.tile(["pre", "post"], 12),
@@ -549,7 +549,7 @@ def test_plot_dialog_variability_nests_multiple_x(app, sample_table):
         figure = build_figure(plot)
         assert figure.axes[0].get_xlabel() == "group / flag"
         assert len(figure.axes[0].get_xticklabels()) == len(
-            sample_table.plot_df()[["group", "flag"]].drop_duplicates()
+            sample_table.plot_df()[["group", "flag"]].unique()
         )
     finally:
         dialog.deleteLater()

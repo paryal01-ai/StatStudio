@@ -5,7 +5,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -35,7 +35,7 @@ def table():
                         "Batch": f"b{batch}",
                     }
                 )
-    return DataTable(pd.DataFrame(rows), "Manufacturing")
+    return DataTable(pl.DataFrame(rows), "Manufacturing")
 
 
 def test_variance_components_dialog_computes_balanced_crossed_design(app, table):
@@ -53,7 +53,7 @@ def test_variance_components_dialog_computes_balanced_crossed_design(app, table)
 
 
 def test_variance_components_dialog_rebuilds_factor_choices_for_response(app):
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "Response A": np.arange(18, dtype=float),
             "Response B": np.arange(18, dtype=float) * 2,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.core import scripting
@@ -9,10 +9,10 @@ from statstudio.stats import regression
 
 
 @pytest.fixture
-def response_frame() -> pd.DataFrame:
+def response_frame() -> pl.DataFrame:
     rng = np.random.default_rng(23)
     n = 60
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": rng.normal(10, 2, n),
             "z": rng.normal(size=n),
@@ -20,20 +20,26 @@ def response_frame() -> pd.DataFrame:
             "subject": np.repeat(np.arange(20), 3),
         }
     )
-    frame["y1"] = 2.0 * frame["x"] + (frame["group"] == "C") * 4.0 + rng.normal(scale=0.1, size=n)
-    frame["y2"] = 30.0 - frame["x"] + (frame["group"] == "A") * 2.0 + rng.normal(scale=0.1, size=n)
-    frame["binary1"] = (
-        rng.random(n) < 1 / (1 + np.exp(-(0.4 * (frame["x"] - 10) + (frame["group"] == "C"))))
-    ).astype(int)
-    frame["binary2"] = (
-        rng.random(n) < 1 / (1 + np.exp(-(-0.3 * (frame["x"] - 10) + (frame["group"] == "A"))))
-    ).astype(int)
-    frame["count1"] = rng.poisson(np.exp(0.5 + 0.05 * frame["x"]))
-    frame["count2"] = rng.poisson(np.exp(0.8 + 0.03 * frame["x"]))
+    c = (pl.col("group") == "C").cast(pl.Float64)
+    a = (pl.col("group") == "A").cast(pl.Float64)
+    frame = frame.with_columns(
+        (2.0 * pl.col("x") + c * 4.0 + pl.Series(rng.normal(scale=0.1, size=n))).alias("y1"),
+        (30.0 - pl.col("x") + a * 2.0 + pl.Series(rng.normal(scale=0.1, size=n))).alias("y2"),
+        (
+            pl.Series(rng.random(n))
+            < 1.0 / (1.0 + (-(0.4 * (pl.col("x") - 10.0) + c)).exp())
+        ).cast(pl.Int64).alias("binary1"),
+        (
+            pl.Series(rng.random(n))
+            < 1.0 / (1.0 + (-(-0.3 * (pl.col("x") - 10.0) + a)).exp())
+        ).cast(pl.Int64).alias("binary2"),
+        pl.Series(rng.poisson(np.exp(0.5 + 0.05 * frame["x"].to_numpy()))).alias("count1"),
+        pl.Series(rng.poisson(np.exp(0.8 + 0.03 * frame["x"].to_numpy()))).alias("count2"),
+    )
     return frame
 
 
-def _goals(frame: pd.DataFrame, responses: list[str], goal: str = "maximize") -> dict:
+def _goals(frame: pl.DataFrame, responses: list[str], goal: str = "maximize") -> dict:
     result = {}
     for response in responses:
         values = frame[response]
@@ -75,8 +81,8 @@ def test_linear_multi_response_optimization_and_replay(response_frame):
 
 def test_categorical_predictors_are_enumerated(response_frame):
     frame = response_frame.copy()
-    frame["y1"] = frame["group"].map({"A": 1.0, "B": 2.0, "C": 3.0})
-    frame["y2"] = frame["group"].map({"A": 3.0, "B": 2.0, "C": 1.0})
+    frame = frame.with_columns(frame["group"].replace_strict({"A": 1.0, "B": 2.0, "C": 3.0}).alias("y1"))
+    frame = frame.with_columns(frame["group"].replace_strict({"A": 3.0, "B": 2.0, "C": 1.0}).alias("y2"))
     result = regression.multi_response_optimize(
         frame,
         ["y1", "y2"],

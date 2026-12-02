@@ -12,8 +12,8 @@ from statstudio.core.project import Project
 def test_cli_runs_script_without_gui(tmp_path, capsys):
     script = tmp_path / "script.py"
     script.write_text(
-        "import pandas as pd\n"
-        "_tables['Created'] = DataTable(pd.DataFrame({'a': [1, 2]}), 'Created')\n"
+        "import polars as pl\n"
+        "_tables['Created'] = DataTable(pl.DataFrame({'a': [1, 2]}), 'Created')\n"
         "print('created', len(_tables['Created']))\n",
         encoding="utf-8",
     )
@@ -47,24 +47,24 @@ def test_module_entrypoint_runs_headless(tmp_path):
 
 
 def test_cli_replay_requires_trust(tmp_path, capsys):
-    import pandas as pd
+    import polars as pl
 
     from statstudio.core.table import DataTable
 
     project = Project(name="Replay")
-    project.add_table(DataTable(pd.DataFrame({"x": [1.0, 2.0]}), "T"))
+    project.add_table(DataTable(pl.DataFrame({"x": [1.0, 2.0]}), "T"))
     path = project.save(tmp_path / "untrusted.sst")
     assert main(["replay", str(path), "--headless"]) == 2
     assert "--trust" in capsys.readouterr().err
 
 
 def test_cli_replays_project_journal(tmp_path):
-    import pandas as pd
+    import polars as pl
 
     from statstudio.core.table import DataTable
 
     project = Project(name="Replay")
-    project.add_table(DataTable(pd.DataFrame({"x": [1.0, 2.0]}), "T"))
+    project.add_table(DataTable(pl.DataFrame({"x": [1.0, 2.0]}), "T"))
     path = project.save(tmp_path / "replay.sst")
     out = tmp_path / "replayed.sst"
     assert main(["replay", str(path), "--headless", "--trust", "--save-project", str(out)]) == 0

@@ -385,10 +385,13 @@ class Project:
                         raise ProjectFileError("The project contains a table without a data payload or with an invalid payload name.")
                     try:
                         frame = pl.read_parquet(io.BytesIO(archive.read(data_file)))
-                    except (KeyError, OSError, ValueError) as exc:
+                    except Exception as exc:
                         raise ProjectFileError(
                             f"Could not read table data {data_file!r}: {exc}"
                         ) from exc
+                    legacy_index = [column for column in frame.columns if column.startswith("__index_level_")]
+                    if legacy_index:
+                        frame = frame.drop(legacy_index)
                     try:
                         tables.append(DataTable.from_payload(frame, item))
                     except (TypeError, ValueError, KeyError, AttributeError, IndexError) as exc:

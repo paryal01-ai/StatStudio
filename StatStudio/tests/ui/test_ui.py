@@ -33,7 +33,7 @@ def test_table_cell_editing(app, sample_table):
     model = DataFrameModel(sample_table)
     index = model.index(0, model._columns.index("x"))
     assert model.setData(index, "123.5")
-    assert float(sample_table.data["x"].iloc[0]) == 123.5
+    assert float(sample_table.data["x"][0]) == 123.5
 
 
 def test_report_view(app, sample_table):

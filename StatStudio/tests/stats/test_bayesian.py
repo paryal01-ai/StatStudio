@@ -6,6 +6,7 @@ import pytest
 pytest.importorskip("pymc")
 pytest.importorskip("arviz")
 
+from statstudio.core import dtypes
 from statstudio.plots.registry import build_figure
 from statstudio.stats import bayesian
 
@@ -29,7 +30,7 @@ def test_bayesian_logistic_regression(sample_frame):
     result = bayesian.bayesian_logistic_regression(frame, "flag", ["x", "z"], **DRAWS)
     coefficients = result.tables[0].frame
     assert "Odds Ratio" in coefficients.columns
-    assert np.isnan(coefficients.loc[coefficients["Term"] == "Intercept", "Odds Ratio"].iloc[0])
+    assert dtypes.is_missing(coefficients.loc[coefficients["Term"] == "Intercept", "Odds Ratio"].iloc[0])
     assert result.analysis_type == "bayesian_logistic_regression"
     assert "idata" in result.models
     fit = result.tables[1].frame.set_index("Metric")["Value"]

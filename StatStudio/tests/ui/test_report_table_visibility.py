@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 from PySide6.QtWidgets import QApplication
 
 from statstudio.stats.results import AnalysisResult
@@ -14,8 +14,8 @@ def _app():
 def test_report_view_skips_tables_hidden_from_report():
     _app()
     result = AnalysisResult(title="Visibility")
-    result.add_table("Shown", pd.DataFrame({"a": [1, 2]}))
-    result.add_table("Hidden", pd.DataFrame({"a": range(2000)}), include_in_report=False)
+    result.add_table("Shown", pl.DataFrame({"a": [1, 2]}))
+    result.add_table("Hidden", pl.DataFrame({"a": range(2000)}), include_in_report=False)
     view = ReportView(result)
     try:
         assert len(view.findChildren(CopyableTableWidget)) == 1

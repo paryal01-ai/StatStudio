@@ -14,6 +14,12 @@ from statstudio.core import dtypes
 ROW_ID = "__row_id__"
 
 
+def _attach_rows(frame: pl.DataFrame, row_ids: list[int]) -> pl.DataFrame:
+    """Tag a frame with the row ids it came from (used by the test helpers)."""
+    frame._statstudio_row_ids = list(row_ids)
+    return frame
+
+
 @dataclass
 class ColumnSpec:
     name: str
@@ -56,20 +62,10 @@ class TableScript:
 
 
 def coerce_frame(frame: Any) -> pl.DataFrame:
-    """Return *frame* as a polars DataFrame.
-
-    Accepts polars natively and converts pandas-like frames (a temporary bridge
-    for callers that have not migrated yet).
-    """
+    """Return *frame* as a polars DataFrame."""
     if isinstance(frame, pl.DataFrame):
         return frame
-    if hasattr(frame, "to_dict") and hasattr(frame, "columns"):
-        data = {}
-        for column in frame.columns:
-            series = frame[column]
-            data[str(column)] = series.tolist() if hasattr(series, "tolist") else list(series)
-        return pl.DataFrame(data, infer_schema_length=None)
-    return pl.DataFrame(frame)
+    return pl.DataFrame(frame, infer_schema_length=None)
 
 
 def format_value(spec: ColumnSpec | None, value: Any) -> str:
@@ -211,9 +207,19 @@ class DataTable:
                 for original, new_name in zip(original_names, names)
                 if original in specs
             }
+        provided_ids = getattr(df, "_statstudio_row_ids", None)
         if ROW_ID in frame.columns:
             frame = frame.drop(ROW_ID)
-        frame = frame.with_row_index(ROW_ID).with_columns(pl.col(ROW_ID).cast(pl.Int64))
+        ids: list[int] | None = None
+        if provided_ids is not None and len(provided_ids) == frame.height:
+            try:
+                ids = [int(value) for value in provided_ids]
+            except (TypeError, ValueError):
+                ids = None
+        if ids is not None:
+            frame = frame.with_columns(pl.Series(ROW_ID, ids, dtype=pl.Int64))
+        else:
+            frame = frame.with_row_index(ROW_ID).with_columns(pl.col(ROW_ID).cast(pl.Int64))
         self._df = frame
         self.name = name
         self.source = source
@@ -233,7 +239,7 @@ class DataTable:
 
     @property
     def data(self) -> pl.DataFrame:
-        return self._df.drop(ROW_ID)
+        return _attach_rows(self._df.drop(ROW_ID), self._df[ROW_ID].to_list())
 
     def row_ids(self) -> list[int]:
         return self._df[ROW_ID].to_list()
@@ -332,11 +338,12 @@ class DataTable:
         frame = self._filtered()
         if not include_excluded and self.excluded_rows:
             frame = frame.filter(~pl.col(ROW_ID).is_in(list(self.excluded_rows)))
+        row_ids = frame[ROW_ID].to_list()
         if honor_modeling:
             frame = apply_modeling_types(frame.drop(ROW_ID), self.specs)
         else:
             frame = frame.drop(ROW_ID)
-        return frame
+        return _attach_rows(frame, row_ids)
 
     def visible_df(self, include_excluded: bool = True) -> pl.DataFrame:
         """Visible rows: filter applied and hidden rows removed."""
@@ -346,7 +353,7 @@ class DataTable:
             drop |= set(self.excluded_rows)
         if drop:
             frame = frame.filter(~pl.col(ROW_ID).is_in(list(drop)))
-        return frame.drop(ROW_ID)
+        return _attach_rows(frame.drop(ROW_ID), frame[ROW_ID].to_list())
 
     def plot_rows(self) -> pl.DataFrame:
         """Rows used for plotting with internal row ids: filter applied, hidden and excluded removed."""
@@ -358,7 +365,8 @@ class DataTable:
 
     def plot_df(self) -> pl.DataFrame:
         """Rows used for plotting: filter applied, hidden and excluded removed."""
-        return self.plot_rows().drop(ROW_ID)
+        frame = self.plot_rows()
+        return _attach_rows(frame.drop(ROW_ID), frame[ROW_ID].to_list())
 
     def plot_row_ids(self) -> list[int]:
         return self.plot_rows()[ROW_ID].to_list()
@@ -378,7 +386,8 @@ class DataTable:
         return frame
 
     def display_df(self) -> pl.DataFrame:
-        return self.display_rows().drop(ROW_ID)
+        frame = self.display_rows()
+        return _attach_rows(frame.drop(ROW_ID), frame[ROW_ID].to_list())
 
     def display_row_ids(self) -> list[int]:
         return self.display_rows()[ROW_ID].to_list()
@@ -494,6 +503,14 @@ class DataTable:
                 text = value.strip()
                 if text == "":
                     value = None
+                elif dtypes.is_integer(dtype):
+                    try:
+                        value = int(text)
+                    except ValueError:
+                        try:
+                            value = float(text)
+                        except ValueError:
+                            continue
                 elif dtypes.is_numeric(dtype):
                     try:
                         value = float(text)
@@ -726,12 +743,13 @@ class DataTable:
         )
 
     def subset(self, rows: pl.Series | np.ndarray | None = None, columns: Sequence[str] | None = None, name: str | None = None) -> "DataTable":
-        frame = self.analysis_df(include_excluded=True)
+        frame = self._filtered()
         if rows is not None:
-            mask = rows.to_list() if isinstance(rows, pl.Series) else list(rows)
-            frame = frame.with_columns(pl.Series("__mask__", mask)).filter(pl.col("__mask__")).drop("__mask__")
+            ids = rows.to_list() if isinstance(rows, pl.Series) else list(rows)
+            frame = frame.filter(pl.col(ROW_ID).is_in([int(row_id) for row_id in ids]))
         if columns is not None:
-            frame = frame.select(list(columns))
+            frame = frame.select([ROW_ID] + [column for column in columns if column != ROW_ID])
+        frame = frame.drop(ROW_ID)
         selected = list(frame.columns)
         from statstudio.core.formulas import formula_references_column
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import zipfile
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.core import scripting
@@ -22,7 +22,7 @@ def test_stbl_roundtrip_preserves_metadata_and_scripts(tmp_path, sample_table):
     assert loaded.name == sample_table.name
     assert loaded.row_filter == 'col("x") > 5'
     assert loaded.scripts[0].name == "Summary"
-    assert loaded.data.index.equals(sample_table.data.index)
+    assert loaded.data.equals(sample_table.data)
 
 
 def test_table_load_rejects_future_version(tmp_path):
@@ -170,14 +170,14 @@ def test_bin_replay_preserves_labels():
 
 
 def test_literal_supports_missing_and_timestamps():
-    import pandas as pd
+    from datetime import datetime
 
-    assert scripting.literal(pd.NA) == "pd.NA"
-    rendered = scripting.literal(pd.Timestamp("2020-01-02"))
-    assert rendered.startswith("pd.Timestamp(")
-    namespace = {"pd": pd}
+    assert scripting.literal(None) == "None"
+    rendered = scripting.literal(datetime(2020, 1, 2))
+    assert rendered.startswith("datetime.fromisoformat(")
+    namespace = {"datetime": datetime}
     exec(f"value = {rendered}", namespace)
-    assert namespace["value"] == pd.Timestamp("2020-01-02")
+    assert namespace["value"] == datetime(2020, 1, 2)
 
 
 def test_call_params_keeps_explicit_none(sample_table):
@@ -197,10 +197,10 @@ def test_find_replace_searches_numeric_values_without_zero_suffix():
 
     from statstudio.core import transform
 
-    table = DataTable(pd.DataFrame({"n": [2.0, 3.0]}), "T")
+    table = DataTable(pl.DataFrame({"n": [2.0, 3.0]}), "T")
     assert transform.find_replace(table, ["n"], "2", "20") == 1
     assert table.data["n"].tolist() == [20.0, 3.0]
-    integers = DataTable(pd.DataFrame({"n": [2, 3]}), "T")
+    integers = DataTable(pl.DataFrame({"n": [2, 3]}), "T")
     with pytest.raises(transform.TransformError):
         transform.find_replace(integers, ["n"], "2", "2.5")
 
@@ -208,7 +208,7 @@ def test_find_replace_searches_numeric_values_without_zero_suffix():
 def test_text_to_columns_treats_separator_literally():
     from statstudio.core import transform
 
-    table = DataTable(pd.DataFrame({"s": ["a.b.c", "d.e.f"]}), "T")
+    table = DataTable(pl.DataFrame({"s": ["a.b.c", "d.e.f"]}), "T")
     result = transform.text_to_columns(table, "s", ".", new_names=["c1", "c2", "c3"])
     assert result.data["c1"].tolist() == ["a", "d"]
     assert result.data["c3"].tolist() == ["c", "f"]
@@ -220,7 +220,7 @@ def test_boxcox_rejects_all_missing_values():
 
     from statstudio.core import transform
 
-    table = DataTable(pd.DataFrame({"n": [np.nan, np.nan]}), "T")
+    table = DataTable(pl.DataFrame({"n": [np.nan, np.nan]}), "T")
     with pytest.raises(transform.TransformError):
         transform.boxcox_column(table, "n")
 
@@ -233,12 +233,12 @@ def test_rename_column_does_not_rename_function_names():
 
 
 def test_replace_column_rejects_wrong_length():
-    import pandas as pd
+    import polars as pl
     import pytest
 
-    table = DataTable(pd.DataFrame({"a": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1, 2]}), "T")
     with pytest.raises(ValueError):
-        table.replace_column("a", pd.Series([1]))
+        table.replace_column("a", pl.Series([1]))
 
 
 def test_clipboard_replay_is_source_based():
@@ -317,8 +317,8 @@ def test_runtime_sync_handles_delete_and_rename_and_table_edits():
     from statstudio.core.runtime import build_namespace, sync_tables
     from statstudio.core.table import DataTable
 
-    first = DataTable(pd.DataFrame({"a": [1, 2]}), "A")
-    second = DataTable(pd.DataFrame({"b": [3, 4]}), "B")
+    first = DataTable(pl.DataFrame({"a": [1, 2]}), "A")
+    second = DataTable(pl.DataFrame({"b": [3, 4]}), "B")
     project = Project(tables=[first, second])
     namespace = build_namespace(project, table=first)
     transform.add_empty_column(namespace["table"], "c", "numeric", 0)
@@ -336,7 +336,7 @@ def test_cli_table_script_keeps_in_place_mutations(tmp_path):
     from statstudio.core.runtime import run_script_file
     from statstudio.core.table import DataTable
 
-    table = DataTable(pd.DataFrame({"a": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1, 2]}), "T")
     project = Project(tables=[table])
     script = tmp_path / "edit.py"
     script.write_text("transform.add_empty_column(table, 'b', 'numeric', 0)\n", encoding="utf-8")

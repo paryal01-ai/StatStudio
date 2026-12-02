@@ -4,7 +4,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication
@@ -157,7 +157,7 @@ def test_home_hub_and_workspace_navigation(app, clean_settings):
         finally:
             dialog.close()
 
-        table = DataTable(pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]}), "Shell")
+        table = DataTable(pl.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]}), "Shell")
         window._add_table(table)
         assert window.central_stack.currentWidget() is window.workspace
         window._close_all_views()
@@ -175,7 +175,7 @@ def test_theme_change_refreshes_home_and_documents(app, clean_settings):
         assert window.home.drop_zone.icon_label.pixmap() is not None
         for card in window.home._action_cards:
             assert card.image_label.pixmap() is not None
-        table = DataTable(pd.DataFrame({"x": [1, 2, 3]}), "Theme")
+        table = DataTable(pl.DataFrame({"x": [1, 2, 3]}), "Theme")
         window._add_table(table)
         assert not window._theme_button.icon().isNull()
         window._toggle_theme()

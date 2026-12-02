@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 
 from statstudio.plots.registry import build_figure
 from statstudio.stats.results import PlotSpec
@@ -20,7 +20,7 @@ def test_predictive_diagnostic_builders():
         PlotSpec(
             "tree",
             {},
-            data=pd.DataFrame(
+            data=pl.DataFrame(
                 [
                     {"Id": 0, "Parent": None, "X": 1.0, "Y": 0.0, "Label": "x <= 0.5", "Leaf": 0, "Class": -1},
                     {"Id": 1, "Parent": 0, "X": 0.0, "Y": -1.0, "Label": "a", "Leaf": 1, "Class": 0},
@@ -31,7 +31,7 @@ def test_predictive_diagnostic_builders():
         PlotSpec(
             "learning_curve",
             {"score_label": "Accuracy"},
-            data=pd.DataFrame(
+            data=pl.DataFrame(
                 {
                     "Training Size": [10, 20],
                     "Train": [0.8, 0.9],
@@ -44,12 +44,12 @@ def test_predictive_diagnostic_builders():
         PlotSpec(
             "partial_dependence",
             {"feature": "x"},
-            data=pd.DataFrame({"Value": [1.0, 2.0], "Average": [0.3, 0.4]}),
+            data=pl.DataFrame({"Value": [1.0, 2.0], "Average": [0.3, 0.4]}),
         ),
         PlotSpec(
             "cv_scores",
             {"x": "Fold", "y": "Score"},
-            data=pd.DataFrame({"Fold": ["Fold 1", "Fold 2"], "Score": [0.8, 0.9]}),
+            data=pl.DataFrame({"Fold": ["Fold 1", "Fold 2"], "Score": [0.8, 0.9]}),
         ),
     ]
     for spec in specs:

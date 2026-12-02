@@ -248,7 +248,7 @@ def test_deferred_same_kind_plots_do_not_compare_dataframes(sample_table):
     result = AnalysisResult(title="Graph", analysis_type="plot", source_table=sample_table.name)
     data = sample_table.plot_df()
     result.plots.append(PlotSpec("histogram", {"column": "x"}, title="Same", data=data))
-    result.plots.append(PlotSpec("histogram", {"column": "x"}, title="Same", data=data.iloc[:30]))
+    result.plots.append(PlotSpec("histogram", {"column": "x"}, title="Same", data=data.head(30)))
     window = MainWindow(Project())
     try:
         window._add_table(sample_table)

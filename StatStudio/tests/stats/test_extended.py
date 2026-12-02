@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.stats import (
@@ -96,13 +96,13 @@ def test_survival_extensions(sample_frame):
 def test_cause_specific_logrank_uses_requested_time_column(sample_frame):
     frame = sample_frame.copy()
     frame["competing"] = np.where(frame["event"] == 1, 1, np.where(frame["x"] > 10, 2, 0))
-    frame = frame.rename(columns={"time": "duration", "competing": "status"})
+    frame = frame.rename({"time": "duration", "competing": "status"})
     result = survival.cumulative_incidence(frame, "duration", "status", 1, 2, group="flag")
     assert any(table.title == "Cause-Specific Log-Rank" for table in result.tables)
 
 
 def test_timeseries_extensions(sample_frame):
-    frame = sample_frame.assign(date=pd.date_range("2024-01-01", periods=len(sample_frame), freq="D")).set_index("date")
+    frame = sample_frame
     assert timeseries.stl_decomposition(frame, "x", 7, 7).tables
     assert timeseries.forecast(frame, "x", method="mean", horizon=5).tables
     assert timeseries.forecast(frame, "x", method="arima", order=(1, 0, 0), horizon=5).tables
@@ -130,7 +130,7 @@ def test_phase_limits(sample_frame):
 
 
 def test_gage_nested(sample_frame):
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "measure": sample_frame["x"].to_numpy()[:24],
             "part": np.repeat(np.arange(8), 3),
@@ -149,7 +149,7 @@ def test_multilevel_factorial():
 
 
 def test_predictive_classification_labels(sample_frame):
-    frame = sample_frame.assign(label=(sample_frame["y"] > sample_frame["y"].median()).map({True: "high", False: "low"}))
+    frame = sample_frame.assign(label=(sample_frame["y"] > sample_frame["y"].median()).replace_strict({True: "high", False: "low"}))
     result = predictive.random_forest(frame, "label", ["x", "z"], criterion="classification", trees=25, validation=20)
     confusion = [table for table in result.tables if table.title == "Confusion Matrix"][0].frame
     labels = set(confusion.columns) - {"Actual"}
@@ -159,7 +159,7 @@ def test_predictive_classification_labels(sample_frame):
 
 
 def test_predictive_label_map_includes_all_training_classes():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": np.arange(12, dtype=float),
             "label": ["a"] * 4 + ["b"] * 4 + ["c"] * 4,
@@ -197,7 +197,7 @@ def test_expanded_gage_rr():
                         "replicate": replicate,
                     }
                 )
-    frame = pd.DataFrame(rows)
+    frame = pl.DataFrame(rows)
     result = quality.gage_rr(frame, "m", "part", "op", "expanded", True, "batch")
     assert any("Variance Components" in table.title for table in result.tables)
 
@@ -219,23 +219,23 @@ def test_explicit_ets_failure_is_not_silently_replaced(sample_frame, monkeypatch
 
 
 def test_competing_risk_without_explicit_event_excludes_competing_code():
-    values = pd.Series([0, 1, 2, 2, 1])
+    values = pl.Series([0, 1, 2, 2, 1])
     codes = survival._cause_code(values, None, 2)
     assert codes.tolist() == [0.0, 1.0, 2.0, 2.0, 1.0]
 
 
 def test_proportion_matching_handles_numeric_values():
-    values = pd.Series([1.0, 1.0, 0.0])
+    values = pl.Series([1.0, 1.0, 0.0])
     assert hypothesis._matches_value(values, 1).tolist() == [True, True, False]
     assert hypothesis._matches_value(values, "1").tolist() == [True, True, False]
 
 
 def test_float_binary_response_is_classification():
-    assert predictive._is_classification(pd.Series([0.0, 1.0, 1.0, 0.0]))
+    assert predictive._is_classification(pl.Series([0.0, 1.0, 1.0, 0.0]))
 
 
 def test_gage_rr_rejects_unbalanced_crossed_design():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "measure": [1.0, 1.1, 1.2, 1.0, 1.0, 1.0, 1.0, 1.0],
             "part": ["p1", "p1", "p1", "p1", "p2", "p2", "p2", "p2"],
@@ -249,7 +249,7 @@ def test_gage_rr_rejects_unbalanced_crossed_design():
 def test_spc_phase_missing_values_do_not_misalign_limits(sample_frame):
     frame = sample_frame.head(12).copy()
     frame["phase"] = ["A"] * 6 + ["B"] * 6
-    frame.loc[frame.index[0], "phase"] = np.nan
+    frame.loc[frame.index[0], "phase"] = None
     result = quality.spc_chart(frame, "x", "imr", phase="phase")
     table = result.tables[0].frame
     assert len(table) == len(frame)

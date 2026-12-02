@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 from statstudio.plots.registry import BUILDERS, build_figure
 from statstudio.stats.results import PlotSpec
 
 
 def test_bayesian_plot_builders():
-    trace = pd.DataFrame(
+    trace = pl.DataFrame(
         {
             "Parameter": ["Mean"] * 40,
             "Chain": [0] * 20 + [1] * 20,
@@ -16,11 +16,11 @@ def test_bayesian_plot_builders():
             "Value": np.r_[np.linspace(0, 1, 20), np.linspace(1, 0, 20)],
         }
     )
-    forest = pd.DataFrame({"Term": ["A", "B"], "Mean": [1.0, 2.0], "HDI Low": [0.5, 1.2], "HDI High": [1.5, 2.8]})
-    caterpillar = pd.DataFrame(
+    forest = pl.DataFrame({"Term": ["A", "B"], "Mean": [1.0, 2.0], "HDI Low": [0.5, 1.2], "HDI High": [1.5, 2.8]})
+    caterpillar = pl.DataFrame(
         {"Group": ["A", "B", "C"], "Mean": [2.0, 1.0, 3.0], "HDI Low": [1.5, 0.4, 2.4], "HDI High": [2.6, 1.5, 3.7]}
     )
-    ppc = pd.DataFrame(
+    ppc = pl.DataFrame(
         {
             "Index": [1, 2, 3, 4],
             "Observed": [1.0, 2.0, 2.5, 3.0],

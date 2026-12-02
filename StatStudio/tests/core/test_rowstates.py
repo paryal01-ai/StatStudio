@@ -1,6 +1,7 @@
 from __future__ import annotations
+from statstudio.core import dtypes
 
-import pandas as pd
+import polars as pl
 
 from statstudio.core.project import Project
 from statstudio.core.table import DataTable
@@ -38,22 +39,22 @@ def test_formula_recompute(sample_table):
     sample_table.add_column("double_x", sample_table.data["x"] * 2)
     add_formula_column(sample_table, "triple", 'col("x") * 3')
     row = sample_table.data.index[0]
-    sample_table.data.at[row, "x"] = 100.0
+    sample_table.set_cells([(row, "x", 100.0)], parse=False)
     sample_table.recompute_formulas()
     assert sample_table.data.at[row, "triple"] == 300.0
 
 
 def test_modeling_types():
-    frame = pd.DataFrame({"code": [1, 2, 3, 4], "value": [1.0, 2.0, 3.0, 4.0]})
+    frame = pl.DataFrame({"code": [1, 2, 3, 4], "value": [1.0, 2.0, 3.0, 4.0]})
     table = DataTable(frame, "Coded")
     table.set_modeling_type("code", "nominal")
     typed = table.analysis_df(honor_modeling=True)
-    assert not pd.api.types.is_numeric_dtype(typed["code"])
-    assert pd.api.types.is_numeric_dtype(typed["value"])
+    assert not dtypes.is_numeric(typed["code"].dtype)
+    assert dtypes.is_numeric(typed["value"].dtype)
 
 
 def test_table_duplicate_and_rename():
-    frame = pd.DataFrame({"a": [1, 2, 3]})
+    frame = pl.DataFrame({"a": [1, 2, 3]})
     project = Project(tables=[DataTable(frame, "One")])
     clone = project.duplicate_table(project.tables[0], "One Copy")
     assert clone.name == "One Copy"
@@ -62,11 +63,11 @@ def test_table_duplicate_and_rename():
 
 
 def test_convert_column():
-    frame = pd.DataFrame({"code": ["1", "2", "bad", None]})
+    frame = pl.DataFrame({"code": ["1", "2", "bad", None]})
     table = DataTable(frame, "Convert")
     lost = table.convert_column("code", "numeric")
     assert lost == 1
-    assert pd.api.types.is_numeric_dtype(table.data["code"])
+    assert dtypes.is_numeric(table.data["code"].dtype)
     assert table.specs["code"].modeling_type == "continuous"
     table.convert_column("code", "text")
     assert table.specs["code"].modeling_type == "nominal"

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-import pandas as pd
+import polars as pl
 
 from statstudio.core.formulas import find_formula_cycles, formula_evaluation_order
 from statstudio.core.table import ColumnSpec, DataTable, format_value
@@ -15,7 +15,7 @@ def test_format_value_numeric_and_date_and_bad_format():
 
 
 def test_missing_values_apply_to_all_views():
-    table = DataTable(pd.DataFrame({"x": [1.0, -999.0, 3.0]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1.0, -999.0, 3.0]}), "T")
     table.set_missing_values("x", [-999.0])
     assert table.data["x"].tolist()[1] == -999.0
     assert table.display_df()["x"].isna().tolist() == [False, True, False]
@@ -40,7 +40,7 @@ def test_formula_dag_orders_dependencies_and_detects_cycles():
 
 
 def test_cycle_recompute_marks_errors_and_stops_oscillation():
-    table = DataTable(pd.DataFrame({"a": [1.0], "b": [1.0]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1.0], "b": [1.0]}), "T")
     table.specs["a"].formula = 'col("b") + 1'
     table.specs["b"].formula = 'col("a") + 1'
     table.recompute_formulas()

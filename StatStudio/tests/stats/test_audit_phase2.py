@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 from scipy import stats as scipy_stats
 
@@ -9,7 +9,7 @@ from statstudio.stats import custom_doe, descriptive, doe, hypothesis, quality, 
 
 
 def test_nonparametric_tolerance_uses_widest_valid_order_statistics():
-    frame = pd.DataFrame({"x": np.linspace(0.0, 1.0, 100)})
+    frame = pl.DataFrame({"x": np.linspace(0.0, 1.0, 100)})
     result = tolerance.tolerance_interval(frame, "x", method="nonparametric")
     row = result.tables[0].frame.iloc[0]
     assert row["Order Statistics"] == "X(1) and X(100)"
@@ -18,7 +18,7 @@ def test_nonparametric_tolerance_uses_widest_valid_order_statistics():
 
 
 def test_nonparametric_tolerance_reports_unattainable_confidence():
-    frame = pd.DataFrame({"x": np.linspace(0.0, 1.0, 60)})
+    frame = pl.DataFrame({"x": np.linspace(0.0, 1.0, 60)})
     result = tolerance.tolerance_interval(frame, "x", method="nonparametric")
     row = result.tables[0].frame.iloc[0]
     assert row["Order Statistics"] == "X(1) and X(60)"
@@ -30,7 +30,7 @@ def test_axial_points_use_factor_centers():
     factors = [doe.Factor("A", 10.0, 20.0), doe.Factor("B", 100.0, 200.0)]
     table = doe.full_factorial(factors, randomize=False)
     augmented = doe.add_axial_points(table, alpha=2.0)
-    axial = augmented.data[augmented.data["Point Type"] == "Axial"].reset_index(drop=True)
+    axial = augmented.data.filter(augmented.data["Point Type"] == "Axial")
     assert axial.loc[0, "A"] == pytest.approx(5.0)
     assert axial.loc[0, "B"] == pytest.approx(150.0)
     assert axial.loc[1, "A"] == pytest.approx(25.0)
@@ -42,10 +42,10 @@ def test_axial_points_use_factor_centers():
 
 
 def test_missing_survival_event_is_not_silently_censored():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "time": [1.0, 2.0, 3.0, 4.0, 5.0],
-            "event": [1, np.nan, 0, 1, 0],
+            "event": [1.0, None, 0.0, 1.0, 0.0],
         }
     )
     result = survival.kaplan_meier(frame, "time", "event")
@@ -54,13 +54,13 @@ def test_missing_survival_event_is_not_silently_censored():
 
 
 def test_numeric_event_values_match_string_labels():
-    frame = pd.DataFrame({"time": [1.0, 2.0, 3.0], "event": [1, 0, 1]})
+    frame = pl.DataFrame({"time": [1.0, 2.0, 3.0], "event": [1, 0, 1]})
     result = survival.kaplan_meier(frame, "time", "event", event_value="1")
     assert "2 events" in result.summary
 
 
 def test_grouped_descriptives_keep_missing_groups_and_missing_counts():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": [1.0, 2.0, np.nan, 4.0],
             "group": ["A", None, "A", "B"],
@@ -69,21 +69,21 @@ def test_grouped_descriptives_keep_missing_groups_and_missing_counts():
     result = descriptive.describe(frame, ["x"], "group")
     table = result.tables[0].frame
     assert "Missing" in set(table["Group"])
-    assert table.loc[table["Group"] == "A", "Missing"].iloc[0] == 1
+    assert table.filter(pl.col("Group") == "A")["Missing"][0] == 1
     assert table["N"].sum() == 3
 
 
 def test_chi_square_reports_uncorrected_pearson_statistic():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "row": ["a"] * 30 + ["b"] * 30,
             "col": ["x"] * 10 + ["y"] * 20 + ["x"] * 20 + ["y"] * 10,
         }
     )
     result = hypothesis.chi_square_test(frame, "row", "col")
-    table = pd.crosstab(frame["row"], frame["col"])
-    expected = scipy_stats.chi2_contingency(table, correction=False)[0]
-    tested = result.tables[2].frame.iloc[0]
+    counts = frame.group_by(["row", "col"]).len().pivot(index="row", on="col", values="len", aggregate_function="sum").drop("row")
+    expected = scipy_stats.chi2_contingency(counts.to_numpy(), correction=False)[0]
+    tested = result.tables[2].frame.row(0, named=True)
     assert tested["Chi-Square"] == pytest.approx(expected)
     alternatives = result.tables[3].frame
     assert "Yates-corrected Pearson" in set(alternatives["Test"])
@@ -92,7 +92,7 @@ def test_chi_square_reports_uncorrected_pearson_statistic():
 
 def test_stepwise_selection_and_final_model_use_same_complete_cases():
     rng = np.random.default_rng(4)
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "y": rng.normal(size=40),
             "a": rng.normal(size=40),
@@ -110,7 +110,7 @@ def test_stepwise_backward_elimination_removes_redundant_predictor():
     rng = np.random.default_rng(19)
     n = 25
     base = rng.normal(size=n)
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x1": base + rng.normal(scale=0.8, size=n),
             "x2": base + rng.normal(scale=0.8, size=n),
@@ -132,7 +132,7 @@ def test_stepwise_backward_elimination_removes_redundant_predictor():
 
 
 def test_boxcox_capability_with_zero_lower_limit_has_no_lower_tail():
-    frame = pd.DataFrame({"x": np.linspace(1.0, 20.0, 40)})
+    frame = pl.DataFrame({"x": np.linspace(1.0, 20.0, 40)})
     result = quality.capability(frame, "x", lsl=0.0, usl=30.0, nonnormal="boxcox")
     row = result.tables[0].frame.iloc[0]
     transformed_limit = -1.0 / float(row["Box-Cox Lambda"])
@@ -142,7 +142,7 @@ def test_boxcox_capability_with_zero_lower_limit_has_no_lower_tail():
 
 def test_boxcox_capability_uses_transformed_sigma():
     values = np.exp(np.linspace(0.0, 3.0, 30))
-    frame = pd.DataFrame({"x": values})
+    frame = pl.DataFrame({"x": values})
     result = quality.capability(
         frame,
         "x",
@@ -153,7 +153,7 @@ def test_boxcox_capability_uses_transformed_sigma():
     )
     row = result.tables[0].frame.iloc[0]
     transformed, lambda_value = scipy_stats.boxcox(values)
-    within = pd.Series(transformed).diff().abs().mean() / quality._D2[2]
+    within = pl.Series(transformed).diff().abs().mean() / quality._D2[2]
     mean = float(np.mean(transformed))
     lsl = float(scipy_stats.boxcox([0.1], lambda_value)[0])
     usl = float(scipy_stats.boxcox([20.0], lambda_value)[0])
@@ -168,17 +168,24 @@ def test_capability_unequal_subgroups_use_per_subgroup_constants():
     for group, size in [("a", 2), ("b", 4), ("c", 8)]:
         for value in rng.normal(10, 2, size):
             rows.append({"x": value, "group": group})
-    frame = pd.DataFrame(rows)
+    frame = pl.DataFrame(rows)
     result = quality.capability(frame, "x", lsl=0, usl=20, sigma_method="rbar", subgroup="group")
     row = result.tables[0].frame.iloc[0]
-    groups = frame.groupby("group")["x"]
-    sizes = groups.count()
-    expected = float(((groups.max() - groups.min()) / sizes.map(quality._D2)).dropna().mean())
+    agg = frame.group_by("group").agg(
+        pl.col("x").max().alias("max"),
+        pl.col("x").min().alias("min"),
+        pl.len().alias("size"),
+    )
+    expected = float(
+        ((agg["max"] - agg["min"]) / agg["size"].replace_strict(quality._D2, default=None))
+        .drop_nulls()
+        .mean()
+    )
     assert row["Std Dev (Within)"] == pytest.approx(expected)
 
 
 def test_np_chart_requires_explicit_sample_size():
-    frame = pd.DataFrame({"defects": [3, 5, 4, 6, 5]})
+    frame = pl.DataFrame({"defects": [3, 5, 4, 6, 5]})
     with pytest.raises(ValueError, match="sample size"):
         quality.spc_chart(frame, "defects", chart="np")
     with pytest.raises(ValueError, match="cannot exceed"):
@@ -202,14 +209,14 @@ def test_custom_response_simulation_respects_linear_constraints():
         )
     )
     rng = np.random.default_rng(7)
-    table.data["Y"] = 5.0 + 0.2 * table.data["A"] + 0.1 * table.data["B"] + rng.normal(0, 0.1, len(table))
+    table.replace_column("Y", 5.0 + 0.2 * table.data["A"] + 0.1 * table.data["B"] + pl.Series(rng.normal(0, 0.1, len(table))))
     result = custom_doe.simulate_response(table, "Y", simulations=100, seed=3)
     simulated = result.tables[1].frame
     assert ((simulated["A"] + simulated["B"]) <= 12 + 1e-9).all()
 
 
 def test_capability_rejects_invalid_historical_sigma():
-    frame = pd.DataFrame({"x": np.linspace(1.0, 20.0, 20)})
+    frame = pl.DataFrame({"x": np.linspace(1.0, 20.0, 20)})
     for value in (0.0, -1.0, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="Historical sigma"):
             quality.capability(frame, "x", lsl=0, usl=25, historical_sigma=value)
@@ -225,7 +232,7 @@ def test_capability_rejects_invalid_historical_sigma():
 
 
 def test_attribute_charts_reject_fractional_defect_counts():
-    frame = pd.DataFrame({"defects": [1.5, 2.0], "n": [10, 10]})
+    frame = pl.DataFrame({"defects": [1.5, 2.0], "n": [10, 10]})
     with pytest.raises(ValueError, match="whole numbers"):
         quality.spc_chart(frame, "defects", "p", sample_size_column="n")
     with pytest.raises(ValueError, match="whole numbers"):
@@ -233,7 +240,7 @@ def test_attribute_charts_reject_fractional_defect_counts():
 
 
 def test_xbar_limits_support_unequal_subgroup_sizes():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": [1.0, 2.0, 10.0, 11.0, 12.0, 9.0, 10.0, 11.0],
             "sg": ["a", "a", "b", "b", "b", "c", "c", "c"],

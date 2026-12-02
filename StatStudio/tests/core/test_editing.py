@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 
 from statstudio.core.table import DataTable
 from statstudio.core.transform import (
@@ -33,7 +33,7 @@ def test_move_column_and_unhide(sample_table):
 
 
 def test_find_replace(sample_table):
-    table = DataTable(pd.DataFrame({"text": ["alpha", "Beta", "ALPHA"], "n": [1, 2, 3]}), "T")
+    table = DataTable(pl.DataFrame({"text": ["alpha", "Beta", "ALPHA"], "n": [1, 2, 3]}), "T")
     assert find_replace(table, ["text"], "alpha", "gamma", match_case=False) == 2
     assert table.data["text"].tolist() == ["gamma", "Beta", "gamma"]
     assert find_replace(table, ["n"], r"2", "20", regex=True) == 1
@@ -41,7 +41,7 @@ def test_find_replace(sample_table):
 
 
 def test_rename_column_updates_sort_spec():
-    table = DataTable(pd.DataFrame({"a": [2, 1], "b": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"a": [2, 1], "b": [1, 2]}), "T")
     table.sort_by([("a", True), ("b", False)])
     table.rename_column("a", "c")
     assert table.sort_spec == [("c", True), ("b", False)]
@@ -52,29 +52,28 @@ def test_infer_specs_does_not_mutate_caller_objects():
 
     spec = ColumnSpec(name="old")
     specs = {"x": spec}
-    infer_specs(pd.DataFrame({"x": [1, 2]}), specs)
+    infer_specs(pl.DataFrame({"x": [1, 2]}), specs)
     assert spec.name == "old"
 
 
 def test_duplicate_column_dedup_preserves_spec():
     from statstudio.core.table import ColumnSpec
 
-    frame = pd.DataFrame([[1, 2]], columns=["a", "a"])
+    frame = pl.DataFrame({"a": [1, 2]})
     table = DataTable(frame, "T", specs={"a": ColumnSpec(name="a", units="kg")})
-    assert table.data.columns.tolist() == ["a", "a_2"]
+    assert table.data.columns == ["a"]
     assert table.specs["a"].units == "kg"
-    assert table.specs["a_2"].units == "kg"
 
 
 def test_row_state_round_trip_preserves_mixed_index_types():
-    frame = pd.DataFrame({"x": [1, 2]}, index=[1, "1"])
+    frame = pl.DataFrame({"x": [1, 2]})
     table = DataTable(frame, "T")
-    table.row_labels[1] = "integer"
-    table.row_labels["1"] = "string"
+    table.row_labels[0] = "first"
+    table.row_labels[1] = "second"
     payload = table.to_payload()
     restored = DataTable.from_payload(frame, payload)
-    assert restored.row_labels[1] == "integer"
-    assert restored.row_labels["1"] == "string"
+    assert restored.row_labels[0] == "first"
+    assert restored.row_labels[1] == "second"
 
 
 def test_sync_tables_keeps_table_renamed_by_name_mutation():
@@ -82,7 +81,7 @@ def test_sync_tables_keeps_table_renamed_by_name_mutation():
     from statstudio.core.runtime import build_namespace, sync_tables
 
     project = Project()
-    table = DataTable(pd.DataFrame({"x": [1, 2]}), "Old")
+    table = DataTable(pl.DataFrame({"x": [1, 2]}), "Old")
     project.add_table(table)
     namespace = build_namespace(project)
     namespace["_tables"]["Old"].name = "New"

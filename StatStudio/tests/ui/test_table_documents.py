@@ -1,4 +1,4 @@
-import pandas as pd
+import polars as pl
 from PySide6.QtWidgets import QApplication, QDialog
 from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
 from PySide6.QtTest import QTest
@@ -24,7 +24,7 @@ def test_new_table_defaults():
 
 def test_virtual_grid_grows_on_edit():
     _app()
-    table = DataTable(pd.DataFrame({"Column 1": pd.Series(dtype=float)}), "T")
+    table = DataTable(pl.DataFrame({"Column 1": pl.Series(dtype=float)}), "T")
     view = DataTableView(table)
     assert view.data_model.setData(view.data_model.index(0, 0), "42")
     assert table.shape == (1, 1)
@@ -33,7 +33,7 @@ def test_virtual_grid_grows_on_edit():
 
 def test_header_double_click_opens_properties_and_adds_virtual_column():
     _app()
-    table = DataTable(pd.DataFrame({"x": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2]}), "T")
     view = DataTableView(table)
     requested = []
     view.column_properties_requested.connect(requested.append)
@@ -47,7 +47,7 @@ def test_header_double_click_opens_properties_and_adds_virtual_column():
 def test_table_window_controls_exist():
     _app()
     window = MainWindow(Project())
-    table = DataTable(pd.DataFrame({"x": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2]}), "T")
     window._add_table(table)
     document = window._table_documents[table]
     controls = document.window_controls
@@ -61,7 +61,7 @@ def test_mdi_table_rename_and_minimize_closes_view():
     _app()
     window = MainWindow(Project())
     window.show()
-    table = DataTable(pd.DataFrame({"x": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2]}), "T")
     window._add_table(table)
     _app().processEvents()
     sub = window.mdi.subWindowList()[0]
@@ -83,8 +83,8 @@ def test_mdi_table_rename_and_minimize_closes_view():
 def test_delete_button_deletes_table_after_confirmation(monkeypatch):
     _app()
     window = MainWindow(Project())
-    first = DataTable(pd.DataFrame({"x": [1, 2]}), "First")
-    second = DataTable(pd.DataFrame({"y": [3, 4]}), "Second")
+    first = DataTable(pl.DataFrame({"x": [1, 2]}), "First")
+    second = DataTable(pl.DataFrame({"y": [3, 4]}), "Second")
     window._add_table(first)
     window._add_table(second)
     _app().processEvents()
@@ -107,7 +107,7 @@ def test_delete_button_deletes_table_after_confirmation(monkeypatch):
 def test_delete_last_table_is_blocked(monkeypatch):
     _app()
     window = MainWindow(Project())
-    table = DataTable(pd.DataFrame({"x": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2]}), "T")
     window._add_table(table)
     _app().processEvents()
     document = window._table_documents[table]
@@ -125,7 +125,7 @@ def test_maximize_toggle_updates_controls():
     _app()
     window = MainWindow(Project())
     window.show()
-    table = DataTable(pd.DataFrame({"x": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2]}), "T")
     window._add_table(table)
     _app().processEvents()
     sub = window.mdi.subWindowList()[0]
@@ -144,7 +144,7 @@ def test_maximize_toggle_updates_controls():
 def test_paste_honors_header_checkbox(monkeypatch):
     _app()
     window = MainWindow(Project())
-    table = DataTable(pd.DataFrame({"Column 1": pd.Series(dtype=float)}), "T")
+    table = DataTable(pl.DataFrame({"Column 1": pl.Series(dtype=float)}), "T")
     window._add_table(table)
 
     class HeaderCheck:
@@ -153,7 +153,7 @@ def test_paste_honors_header_checkbox(monkeypatch):
 
     class FakePasteDialog:
         def __init__(self, *args, **kwargs):
-            self.result = pd.DataFrame({"A": [1, 3], "B": [2, 4]})
+            self.result = pl.DataFrame({"A": [1, 3], "B": [2, 4]})
             self.header_check = HeaderCheck()
 
         def exec(self):
@@ -172,7 +172,7 @@ def test_paste_honors_header_checkbox(monkeypatch):
 
 def test_clicking_column_header_selects_column():
     app = _app()
-    table = DataTable(pd.DataFrame({"x": [3, 1, 2], "y": [5, 6, 7]}), "T")
+    table = DataTable(pl.DataFrame({"x": [3, 1, 2], "y": [5, 6, 7]}), "T")
     view = DataTableView(table)
     view.resize(400, 200)
     view.show()
@@ -200,12 +200,12 @@ def test_clicking_column_header_selects_column():
 def test_paste_with_column_names(monkeypatch):
     _app()
     window = MainWindow(Project())
-    table = DataTable(pd.DataFrame({"Column 1": pd.Series(dtype=float)}), "T")
+    table = DataTable(pl.DataFrame({"Column 1": pl.Series(dtype=float)}), "T")
     window._add_table(table)
 
     class FakePasteDialog:
         def __init__(self, *args, **kwargs):
-            self.result = pd.DataFrame({"A": [1, 3], "B": [2, 4]})
+            self.result = pl.DataFrame({"A": [1, 3], "B": [2, 4]})
 
         def exec(self):
             return QDialog.DialogCode.Accepted
@@ -223,7 +223,7 @@ def test_paste_with_column_names(monkeypatch):
 
 def test_document_filter_and_formula_bars_are_wired():
     _app()
-    table = DataTable(pd.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]}), "T")
     view = DataTableView(table)
     from statstudio.ui.table_document import TableDocument
 
@@ -246,7 +246,7 @@ def test_document_filter_and_formula_bars_are_wired():
 
 def test_inline_formula_bar_edits_selected_cell_without_formula():
     _app()
-    table = DataTable(pd.DataFrame({"x": [1.0, 2.0]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1.0, 2.0]}), "T")
     view = DataTableView(table)
     from statstudio.ui.table_document import TableDocument
 
@@ -261,7 +261,7 @@ def test_inline_formula_bar_edits_selected_cell_without_formula():
 
 def test_multi_column_sort_dialog_builds_ordered_spec():
     _app()
-    table = DataTable(pd.DataFrame({"x": [1, 2], "y": [3, 4]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2], "y": [3, 4]}), "T")
     from statstudio.ui.dialogs.table_dialogs import SortDialog
 
     dialog = SortDialog(table)
@@ -273,7 +273,7 @@ def test_multi_column_sort_dialog_builds_ordered_spec():
 
 def test_model_apply_sort_supports_multiple_keys():
     _app()
-    table = DataTable(pd.DataFrame({"x": [2, 1, 2], "y": [1, 2, 0]}), "T")
+    table = DataTable(pl.DataFrame({"x": [2, 1, 2], "y": [1, 2, 0]}), "T")
     view = DataTableView(table)
     seen = []
     view.sort_changed.connect(lambda old, new: seen.append((old, new)))
@@ -284,7 +284,7 @@ def test_model_apply_sort_supports_multiple_keys():
 
 def test_table_cell_selection_selects_one_cell_but_keeps_row_id():
     _app()
-    table = DataTable(pd.DataFrame({"x": [1, 2], "y": [3, 4]}, index=[10, 11]), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2], "y": [3, 4]}, index=[10, 11]), "T")
     view = DataTableView(table)
     position = list(view.data_model.frame().index).index(11)
     view.selectionModel().select(
@@ -299,7 +299,7 @@ def test_table_cell_selection_selects_one_cell_but_keeps_row_id():
 
 def test_table_matching_rows_replace_selection_and_emit_ids():
     _app()
-    frame = pd.DataFrame({"group": ["A", "B", "A", "C"]}, index=[10, 11, 12, 13])
+    frame = pl.DataFrame({"group": ["A", "B", "A", "C"]}, index=[10, 11, 12, 13])
     table = DataTable(frame, "T")
     view = DataTableView(table)
     view.selectionModel().select(
@@ -324,7 +324,7 @@ def test_context_menu_selects_rows_matching_clicked_cell(monkeypatch):
     import statstudio.ui.table_view as table_view_module
 
     _app()
-    frame = pd.DataFrame({"group": ["A", "B", "A"]}, index=[10, 11, 12])
+    frame = pl.DataFrame({"group": ["A", "B", "A"]}, index=[10, 11, 12])
     table = DataTable(frame, "T")
     view = DataTableView(table)
     view.resize(400, 300)
@@ -349,7 +349,7 @@ def test_create_subset_from_single_table_cell_selection():
     _app()
     window = MainWindow(Project())
     try:
-        table = DataTable(pd.DataFrame({"v": [1, 2, 3]}, index=[10, 11, 12]), "T")
+        table = DataTable(pl.DataFrame({"v": [1, 2, 3]}, index=[10, 11, 12]), "T")
         window._add_table(table)
         _app().processEvents()
         view = window.table_views[table]
@@ -373,7 +373,7 @@ def test_create_subset_from_matching_table_rows():
     _app()
     window = MainWindow(Project())
     try:
-        frame = pd.DataFrame({"group": ["A", "B", "A"], "v": [1, 2, 3]}, index=[10, 11, 12])
+        frame = pl.DataFrame({"group": ["A", "B", "A"], "v": [1, 2, 3]}, index=[10, 11, 12])
         table = DataTable(frame, "T")
         window._add_table(table)
         _app().processEvents()
@@ -396,7 +396,7 @@ def test_script_outcome_deletes_selected_table():
     from statstudio.ui.script_jobs import run_script_isolated
 
     project = Project()
-    table = DataTable(pd.DataFrame({"x": [1, 2]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1, 2]}), "T")
     project.add_table(table)
     window = MainWindow(project)
     outcome = run_script_isolated(project, '_tables.pop("T", None)', table)
@@ -409,7 +409,7 @@ def test_script_outcome_deletes_selected_table():
 def test_virtual_cell_materialization_is_undoable():
     _app()
     project = Project()
-    table = DataTable(pd.DataFrame({"Column 1": pd.Series(dtype=float)}), "T")
+    table = DataTable(pl.DataFrame({"Column 1": pl.Series(dtype=float)}), "T")
     project.add_table(table)
     window = MainWindow(project)
     window._add_table(table)

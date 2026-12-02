@@ -58,8 +58,8 @@ def test_distribution_identification_and_gage_tolerance(sample_frame):
     assert "Anderson-Darling" in result.tables[1].frame["Metric"].tolist()
     result = distributions.distribution_id(positive, "x")
     assert "AICc" in result.tables[0].frame.columns
-    balanced = sample_frame.groupby(["group", "flag"], group_keys=False).head(
-        int(sample_frame.groupby(["group", "flag"]).size().min())
+    balanced = sample_frame.group_by(["group", "flag"]).head(
+        int(sample_frame.group_by(["group", "flag"]).len()["len"].min())
     )
     result = quality.gage_rr(balanced, "x", "group", "flag", tolerance=10)
     assert "%Tolerance" in result.tables[-1].frame.columns

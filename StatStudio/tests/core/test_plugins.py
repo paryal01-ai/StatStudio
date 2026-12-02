@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 import pytest
 from matplotlib.figure import Figure
 
@@ -26,7 +26,7 @@ def test_plugin_registry_runs_analysis_and_plot():
     kind = "test.plot.registry"
     plugins.registry.plots.pop(kind, None)
     plugins.registry.register_plot(plugins.PlotPlugin(kind=kind, label="Test Plot", build=build))
-    table = DataTable(pd.DataFrame({"x": [1.0, 2.0]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1.0, 2.0]}), "T")
     try:
         result = registry.run_analysis("test.analysis", table, {"columns": ["x"]})
         assert result.analysis_type == "plugin.analysis"

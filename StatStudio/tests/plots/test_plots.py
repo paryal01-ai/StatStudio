@@ -11,7 +11,7 @@ def test_plot_builders(sample_frame):
         PlotSpec("histogram", {"column": "x"}, data=sample_frame),
         PlotSpec("box", {"column": "x", "group": "group"}, data=sample_frame),
         PlotSpec("scatter", {"x": "x", "y": "y", "group": "group"}, data=sample_frame),
-        PlotSpec("line", {"x": "x", "y": "y"}, data=sample_frame.sort_values("x")),
+        PlotSpec("line", {"x": "x", "y": "y"}, data=sample_frame.sort("x")),
         PlotSpec("correlation_heatmap", {"columns": ["x", "y", "z"]}, data=sample_frame),
         PlotSpec("pairplot", {"columns": ["x", "y", "z"]}, data=sample_frame),
         PlotSpec("mosaic", {"row": "group", "column": "flag"}, data=sample_frame),

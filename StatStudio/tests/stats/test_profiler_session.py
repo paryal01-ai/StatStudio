@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 from statstudio.plots.registry import build_figure
 from statstudio.stats import custom_doe, doe, regression
 from statstudio.stats.profiler import ProfilerFactor, ProfilerGoal, ProfilerSession
+def _put(table, name, values):
+    if name in table.columns:
+        table.replace_column(name, values)
+    else:
+        table.add_column(name, values)
 
 
-def _regression_frame() -> pd.DataFrame:
+def _regression_frame() -> pl.DataFrame:
     rng = np.random.default_rng(19)
     n = 48
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": rng.normal(size=n),
             "z": rng.normal(size=n),
@@ -23,7 +28,7 @@ def _regression_frame() -> pd.DataFrame:
     return frame
 
 
-def _profiler_grid(result) -> pd.DataFrame:
+def _profiler_grid(result) -> pl.DataFrame:
     return next(table.frame for table in result.tables if "Profiler" in table.title)
 
 
@@ -70,7 +75,7 @@ def test_regression_profiler_session_updates_predictions():
 def test_standard_doe_profiler_session_matches_static_grid():
     factors = [doe.Factor("A", 0, 10), doe.Factor("B", 0, 10)]
     table = doe.full_factorial(factors, replicates=2, randomize=False)
-    table.data["Y"] = 3 + 2 * table.data["A"] - table.data["B"] + 0.1 * table.data["A"] * table.data["B"]
+    _put(table, "Y", 3 + 2 * table.data["A"] - table.data["B"] + 0.1 * table.data["A"] * table.data["B"])
     result = doe.prediction_profiler(table, "Y", points=5)
     session = result.profiler_session
     assert session is not None
@@ -96,7 +101,7 @@ def test_custom_doe_profiler_session_supports_categorical_factors():
         starts=2,
     )
     table = custom_doe.build_custom_design(spec)
-    table.data["Y"] = 2 + 3 * table.data["A"] + (table.data["B"] == "y") * 4
+    _put(table, "Y", 2 + 3 * table.data["A"] + (table.data["B"] == "y").cast(pl.Int64) * 4)
     result = custom_doe.prediction_profiler(table, "Y", points=5)
     session = result.profiler_session
     assert session is not None
@@ -212,7 +217,7 @@ def test_custom_profiler_uses_saved_goal_and_optimizes_categorical_level():
         starts=2,
     )
     table = custom_doe.build_custom_design(spec)
-    table.data["Y"] = 2 + 3 * table.data["A"] + (table.data["B"] == "y") * 4
+    _put(table, "Y", 2 + 3 * table.data["A"] + (table.data["B"] == "y").cast(pl.Int64) * 4)
     result = custom_doe.prediction_profiler(table, "Y", points=5)
     session = result.profiler_session
     assert session.response_goal is not None

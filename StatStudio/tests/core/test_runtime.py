@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 
 from statstudio.core.project import Project
 from statstudio.core.runtime import AutomationSession, build_namespace, execute_code
@@ -9,7 +9,7 @@ from statstudio.core.table import DataTable
 
 def _session() -> AutomationSession:
     project = Project(name="Automation")
-    project.add_table(DataTable(pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [3.0, 2.0, 1.0]}), "T"))
+    project.add_table(DataTable(pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [3.0, 2.0, 1.0]}), "T"))
     return AutomationSession(project)
 
 

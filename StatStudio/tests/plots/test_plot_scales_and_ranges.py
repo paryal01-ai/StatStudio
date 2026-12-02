@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 from statstudio.plots.plotly_builders import build_plotly_figure
 from statstudio.plots.registry import build_figure
 from statstudio.stats.results import PlotSpec
 
 
-def _frame() -> pd.DataFrame:
-    return pd.DataFrame(
+def _frame() -> pl.DataFrame:
+    return pl.DataFrame(
         {
             "x": [10.0, 12.0, 14.0, 16.0, 18.0],
             "y": [100.0, 105.0, 103.0, 108.0, 110.0],
@@ -34,7 +34,7 @@ def test_bar_limits_do_not_force_zero():
 
 def test_histogram_limits_follow_counts():
     values = np.repeat(np.arange(5, dtype=float), 5)
-    frame = pd.DataFrame({"v": values})
+    frame = pl.DataFrame({"v": values})
     figure = build_figure(PlotSpec("histogram", {"column": "v", "bins": 4}, data=frame))
     lower, _upper = figure.axes[0].get_ylim()
     assert lower > 0

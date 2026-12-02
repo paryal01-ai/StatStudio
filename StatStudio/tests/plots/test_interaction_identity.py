@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from matplotlib.colors import to_rgba
 
 from statstudio.plots.registry import build_figure
@@ -9,7 +9,7 @@ from statstudio.stats.results import PlotSpec
 
 
 def test_scatter_attaches_custom_row_ids():
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [4.0, 5.0, 6.0]}, index=[10, 11, 12])
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [4.0, 5.0, 6.0]})
     spec = PlotSpec("scatter", {"x": "x", "y": "y"}, data=frame, row_ids=[10, 11, 12])
     figure = build_figure(spec)
     collection = figure.axes[0].collections[0]
@@ -17,11 +17,10 @@ def test_scatter_attaches_custom_row_ids():
 
 
 def test_grouped_scatter_ids_cover_every_point():
-    frame = pd.DataFrame(
-        {"x": [1.0, 2.0, 3.0, 4.0], "y": [4.0, 5.0, 6.0, 7.0], "g": ["a", "a", "b", "b"]},
-        index=[5, 6, 7, 8],
+    frame = pl.DataFrame(
+        {"x": [1.0, 2.0, 3.0, 4.0], "y": [4.0, 5.0, 6.0, 7.0], "g": ["a", "a", "b", "b"]}
     )
-    spec = PlotSpec("scatter", {"x": "x", "y": "y", "group": "g"}, data=frame)
+    spec = PlotSpec("scatter", {"x": "x", "y": "y", "group": "g"}, data=frame, row_ids=[5, 6, 7, 8])
     figure = build_figure(spec)
     ids: list = []
     for collection in figure.axes[0].collections:
@@ -30,11 +29,10 @@ def test_grouped_scatter_ids_cover_every_point():
 
 
 def test_bubble_preserves_row_ids_after_missing_value_drop():
-    frame = pd.DataFrame(
-        {"x": [1.0, 2.0, 3.0, 4.0], "y": [4.0, 5.0, np.nan, 7.0], "g": ["a", "a", "b", "b"]},
-        index=[5, 6, 7, 8],
+    frame = pl.DataFrame(
+        {"x": [1.0, 2.0, 3.0, 4.0], "y": [4.0, 5.0, None, 7.0], "g": ["a", "a", "b", "b"]}
     )
-    spec = PlotSpec("bubble", {"x": "x", "y": "y", "group": "g"}, data=frame)
+    spec = PlotSpec("bubble", {"x": "x", "y": "y", "group": "g"}, data=frame, row_ids=[5, 6, 7, 8])
     figure = build_figure(spec)
     ids: list = []
     for collection in figure.axes[0].collections:
@@ -43,7 +41,7 @@ def test_bubble_preserves_row_ids_after_missing_value_drop():
 
 
 def test_row_styles_override_point_color():
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [4.0, 5.0, 6.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [4.0, 5.0, 6.0]})
     spec = PlotSpec(
         "scatter",
         {"x": "x", "y": "y"},

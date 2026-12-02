@@ -1287,6 +1287,8 @@ class ReportView(QWidget):
             else:
                 plot.data = base[0].clone()
                 plot.row_ids = list(base[1]) if base[1] is not None else None
+                if base[1] is not None:
+                    plot.data._statstudio_row_ids = list(base[1])
         plot.png_cache = None
         self._sync_replay_plot(plot)
         pending = self._has_entry(self._render_queue, entry)

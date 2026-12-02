@@ -1,6 +1,7 @@
 from __future__ import annotations
+from statstudio.core import dtypes
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from statstudio.core.formulas import evaluate_formula, formula_to_series, validate_formula
@@ -28,7 +29,7 @@ def test_formula_arithmetic(sample_frame):
 
 def test_formula_functions_and_conditions(sample_frame):
     result = evaluate_formula(sample_frame, 'where(col("x") > 10, "high", "low")')
-    assert isinstance(result, pd.Series)
+    assert isinstance(result, pl.Series)
     assert set(result.unique()) <= {"high", "low"}
 
 
@@ -59,7 +60,7 @@ def test_table_filter_sort_and_exclude(sample_table):
 
 
 def test_add_blank_rows():
-    table = DataTable(pd.DataFrame({'a': pd.Series(dtype=float), 'b': pd.Series(dtype=object)}), "Blank")
+    table = DataTable(pl.DataFrame({'a': pl.Series(dtype=float), 'b': pl.Series(dtype=object)}), "Blank")
     add_rows(table, 3)
     assert len(table) == 3
     assert table.data['a'].isna().all()
@@ -76,7 +77,7 @@ def test_table_add_rename_delete(sample_table):
 
 def test_merge_and_append(sample_frame):
     left = DataTable(sample_frame[["x", "y"]].head(30), "Left")
-    right = DataTable(pd.DataFrame({"x": sample_frame["x"].head(30), "w": range(30)}), "Right")
+    right = DataTable(pl.DataFrame({"x": sample_frame["x"].head(30), "w": range(30)}), "Right")
     merged = merge_tables(left, right, on=["x"], how="inner")
     assert len(merged) == 30
     appended = append_tables([left, right], "Appended")
@@ -101,7 +102,7 @@ def test_transform_operations(sample_frame):
 
 def test_additional_data_prep_operations(sample_frame):
     table = DataTable(sample_frame[["x", "y", "group"]].head(12), "Data")
-    table.data.loc[table.data.index[0], "x"] = None
+    table.set_cells([(table.row_ids()[0], "x", None)], parse=False)
     filled = replace_missing(table, "x", 0.0)
     assert filled.data["x"].isna().sum() == 0
     subset = subset_columns(table, ["group", "y"])
@@ -112,7 +113,7 @@ def test_additional_data_prep_operations(sample_frame):
     assert standardized.data["x_z"].std(ddof=1) == pytest.approx(1)
 
     long = DataTable(
-        pd.DataFrame(
+        pl.DataFrame(
             {
                 "id": [1, 1, 2, 2],
                 "measure": ["a", "b", "a", "b"],
@@ -127,5 +128,5 @@ def test_additional_data_prep_operations(sample_frame):
 
 
 def test_where_na_condition_returns_missing():
-    result = evaluate_formula(pd.DataFrame({"x": [1, 2, 3]}), "where(0 / 0, 'a', 'b')")
-    assert result is not None and (isinstance(result, (float, int)) or pd.isna(result))
+    result = evaluate_formula(pl.DataFrame({"x": [1, 2, 3]}), "where(0 / 0, 'a', 'b')")
+    assert result is not None and (isinstance(result, (float, int)) or dtypes.is_missing(result))

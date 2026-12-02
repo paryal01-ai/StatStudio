@@ -278,7 +278,11 @@ def standardize_columns(table: DataTable, columns: Sequence[str], suffix: str = 
         mean = float(np.mean(finite))
         std = float(np.std(finite, ddof=1))
         if np.isfinite(std) and std > 0:
-            table.add_column(f"{column}{suffix}", pl.Series(f"{column}{suffix}", (values - mean) / std))
+            standardized = (values - mean) / std
+            table.add_column(
+                f"{column}{suffix}",
+                pl.Series(f"{column}{suffix}", standardized).fill_nan(None),
+            )
 
 
 def _next_row_ids(table: DataTable, count: int) -> list[int]:
@@ -559,13 +563,13 @@ def paste_frame(
         else:
             values = [None] * row_count
         for row in range(incoming.height):
-            value = incoming[offset][row]
+            value = incoming.row(row)[offset]
             values[start_row + row] = None if value is None or dtypes.is_missing(value) else value
         series = pl.Series(name, values, strict=False)
         if position < len(table.columns) and not use_names:
             updates = []
             for row in range(incoming.height):
-                value = incoming[offset][row]
+                value = incoming.row(row)[offset]
                 updates.append((row_ids[start_row + row], name, "" if value is None else value))
             table.set_cells(updates)
             continue

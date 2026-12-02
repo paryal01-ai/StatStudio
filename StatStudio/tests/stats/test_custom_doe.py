@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 import numpy as np
+import polars as pl
 import pytest
 
 from statstudio.core import scripting
 from statstudio.stats import custom_doe, doe
+
+
+def _put(table, name, values):
+    if isinstance(values, pl.Expr):
+        values = table.data.select(values.alias(name))[name]
+    if name in table.columns:
+        table.replace_column(name, values)
+    else:
+        table.add_column(name, values)
 
 
 def _factors():
@@ -38,7 +48,7 @@ def test_custom_design_supports_categorical_and_blocks():
     assert set(table.data["Material"]) == {"A", "B", "C"}
     assert table.data["Strength"].isna().all()
     assert set(table.data["Block"]) == {"Block 1", "Block 2", "Block 3", "Block 4"}
-    assert table.data["Block"].value_counts().nunique() == 1
+    assert table.data["Block"].value_counts()["count"].n_unique() == 1
     evaluation = table.metadata["design"]["evaluation"]
     assert evaluation["rank"] == evaluation["design_columns"]
     assert evaluation["d_efficiency"] > 0
@@ -91,12 +101,15 @@ def test_custom_design_blocking_factor():
 def test_custom_design_analysis_with_categorical_and_blocks():
     table = custom_doe.build_custom_design(_spec(block_size=4))
     rng = np.random.default_rng(11)
-    table.data["Strength"] = (
+    material = pl.col("Material")
+    _put(
+        table,
+        "Strength",
         50
         + 0.2 * (table.data["Temperature"] - 180)
         - 0.5 * (table.data["Time"] - 15)
-        + np.where(table.data["Material"] == "B", 2.0, np.where(table.data["Material"] == "C", -1.0, 0.0))
-        + rng.normal(0, 0.2, len(table))
+        + pl.when(material == "B").then(2.0).when(material == "C").then(-1.0).otherwise(0.0)
+        + pl.Series(rng.normal(0, 0.2, len(table))),
     )
     result = custom_doe.analyze_custom_design(table, "Strength")
     assert result.analysis_type == "custom_doe_analysis"
@@ -139,7 +152,7 @@ def test_standard_order_and_replicate_points():
     )
     assert sorted(table.data["Std Order"]) == list(range(1, len(table) + 1))
     assert table.data["Run Order"].tolist() == list(range(1, len(table) + 1))
-    assert not table.data["Std Order"].equals(table.data["Run Order"])
+    assert (table.data["Std Order"] != table.data["Run Order"]).any()
     assert (table.data["Point Type"] == "Replicate").sum() == 2
     assert table.data["Replicate"].max() >= 2
 
@@ -166,7 +179,7 @@ def test_custom_analysis_lack_of_fit_and_tools():
         _spec(factors=factors, terms=["A", "B", "A*B", "A^2", "B^2"], runs=8, replicate_runs=2)
     )
     rng = np.random.default_rng(1)
-    table.data["Strength"] = 1 + 2 * table.data["A"] + table.data["B"] + rng.normal(0, 1, len(table))
+    _put(table, "Strength", 1 + 2 * table.data["A"] + table.data["B"] + pl.Series(rng.normal(0, 1, len(table))))
     result = custom_doe.analyze_custom_design(table, "Strength")
     assert any(item.title == "Lack of Fit" for item in result.tables)
     assert "Effect" not in result.tables[0].frame.columns
@@ -185,27 +198,29 @@ def test_custom_block_intercept_matches_reported_inference():
     table = custom_doe.build_custom_design(_spec(block_size=4))
     rng = np.random.default_rng(23)
     offsets = {"Block 1": -3.0, "Block 2": 1.0, "Block 3": 4.0, "Block 4": -2.0}
-    table.data["Strength"] = (
+    _put(
+        table,
+        "Strength",
         50
         + 0.2 * (table.data["Temperature"] - 180)
         - 0.5 * (table.data["Time"] - 15)
-        + table.data["Block"].map(offsets)
-        + rng.normal(0, 0.2, len(table))
+        + table.data["Block"].replace_strict(offsets)
+        + pl.Series(rng.normal(0, 0.2, len(table))),
     )
     result = custom_doe.analyze_custom_design(table, "Strength")
     model = result.models["custom_design_model"]
     coefficients = result.tables[0].frame.set_index("Term")
     intercept = coefficients.loc["Intercept"]
-    assert intercept["Estimate"] == pytest.approx(float(model.params["Intercept"]))
-    assert intercept["t"] == pytest.approx(float(model.tvalues["Intercept"]))
-    assert intercept["p-value"] == pytest.approx(float(model.pvalues["Intercept"]))
+    assert intercept["Estimate"] == pytest.approx(float(model.params[0]))
+    assert intercept["t"] == pytest.approx(float(model.tvalues[0]))
+    assert intercept["p-value"] == pytest.approx(float(model.pvalues[0]))
     prediction = next(plot for plot in result.plots if plot.kind == "actual_predicted")
     assert np.allclose(prediction.data["Predicted"], model.fittedvalues)
 
 
 def test_custom_design_evaluation_aligns_blocks_when_rows_are_incomplete():
     table = custom_doe.build_custom_design(_spec(block_size=4))
-    table.data.at[table.data.index[0], "Temperature"] = np.nan
+    table.set_cells([(table.row_ids()[0], "Temperature", None)], parse=False)
     evaluation = custom_doe.evaluate_custom_design(table)
     assert evaluation["rank"] > 0
     assert evaluation["model_columns"] > 0
@@ -213,6 +228,6 @@ def test_custom_design_evaluation_aligns_blocks_when_rows_are_incomplete():
 
 def test_custom_design_evaluation_rejects_undeclared_categorical_levels():
     table = custom_doe.build_custom_design(_spec(block_size=4))
-    table.data.at[table.data.index[0], "Material"] = "Z"
+    table.set_cells([(table.row_ids()[0], "Material", "Z")], parse=False)
     with pytest.raises(ValueError, match="undeclared level"):
         custom_doe.evaluate_custom_design(table)

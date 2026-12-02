@@ -6,6 +6,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
+import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -33,8 +34,10 @@ def app():
 
 @pytest.fixture
 def profiler_result(sample_frame):
-    frame = sample_frame.copy()
-    frame["y2"] = frame["y"] + (frame["group"] == "B") * 2.0
+    frame = sample_frame.clone()
+    frame = frame.with_columns(
+        (pl.col("y") + (pl.col("group") == "B").cast(pl.Float64) * 2.0).alias("y2")
+    )
     result = regression.prediction_profiler(
         frame,
         "y2",
@@ -54,7 +57,7 @@ def test_widget_updates_value_and_snapshot(app, profiler_result):
     assert widget.set_factor_value("x", 12.0)
     assert result.profiler_session.current_prediction() != initial
     assert "Predicted" in widget.value_label.text()
-    assert widget.snapshot_frame()["Predicted"].notna().all()
+    assert widget.snapshot_frame()["Predicted"].is_not_null().all()
     widget.close()
 
 
@@ -129,12 +132,12 @@ def test_report_view_embeds_interactive_profiler(app, profiler_result):
     entry = next(item for item in view._plot_views if item["plot"].kind == "profiler")
     widget = entry.get("profiler_widget")
     assert isinstance(widget, InteractiveProfilerWidget)
-    old = entry["plot"].data.copy()
+    old = entry["plot"].data.clone()
     widget.set_factor_value("x", float(result.profiler_session.factor("x").current) + 0.5)
     assert entry["plot"].png_cache is None
-    assert len(entry["plot"].data) == len(old)
+    assert entry["plot"].data.height == old.height
     assert not np.array_equal(entry["plot"].data["Predicted"].to_numpy(), old["Predicted"].to_numpy())
-    optimized = entry["plot"].data.copy()
+    optimized = entry["plot"].data.clone()
     widget.optimize_button.click()
     assert _wait_for(
         app,

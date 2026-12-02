@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 from scipy import stats
 
@@ -24,7 +24,7 @@ def _crossed_frame():
                         "Batch": f"b{b}",
                     }
                 )
-    return pd.DataFrame(rows)
+    return pl.DataFrame(rows)
 
 
 def _nested_frame():
@@ -42,7 +42,7 @@ def _nested_frame():
                         "Operator": f"l{a}o{b}",
                     }
                 )
-    return pd.DataFrame(rows)
+    return pl.DataFrame(rows)
 
 
 def _table(result, title):
@@ -123,7 +123,7 @@ def test_three_level_nested_design_partitions_df_and_sums_of_squares():
                             "C": f"a{a}b{b}c{c}",
                         }
                     )
-    frame = pd.DataFrame(rows)
+    frame = pl.DataFrame(rows)
     result = variance_components.variance_components(frame, "y", ["A", "B", "C"], design="nested")
     anova = _table(result, "ANOVA")
     assert anova["df"].sum() == len(frame) - 1
@@ -147,14 +147,14 @@ def test_three_factor_crossed_design_reports_all_components():
                             "C": f"c{c}",
                         }
                     )
-    result = variance_components.variance_components(pd.DataFrame(rows), "y", ["A", "B", "C"])
+    result = variance_components.variance_components(pl.DataFrame(rows), "y", ["A", "B", "C"])
     components = _table(result, "Variance Components")
     assert {"A", "B", "C", "A × B", "A × C", "B × C", "A × B × C", "Error", "Total"} <= set(components["Component"])
     assert components.loc[components["Component"] != "Total", "Contribution %"].sum() == pytest.approx(100.0)
 
 
 def test_negative_component_is_zero_truncated_but_raw_value_is_retained():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "y": [0.0, 10.0, 0.0, 10.0],
             "Group": ["a", "a", "b", "b"],

@@ -138,7 +138,9 @@ def filtered_plot_data(data, row_ids, expression: str):
     if data is None:
         return data, row_ids
     if not expression:
-        return data, (list(row_ids) if row_ids is not None else list(range(data.height)))
+        ids = list(row_ids) if row_ids is not None else list(range(data.height))
+        data._statstudio_row_ids = list(ids)
+        return data, ids
     from statstudio.core.formulas import evaluate_formula
 
     mask = evaluate_formula(data, expression)
@@ -152,6 +154,7 @@ def filtered_plot_data(data, row_ids, expression: str):
         ids = [row_id for row_id, flag in zip(row_ids, flags) if flag]
     else:
         ids = list(range(filtered.height))
+    filtered._statstudio_row_ids = list(ids)
     return filtered, ids
 
 

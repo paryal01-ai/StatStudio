@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 
-import pandas as pd
+import polars as pl
 import pytest
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt
 from PySide6.QtWidgets import QApplication
@@ -22,7 +22,7 @@ def app():
 
 
 def test_grid_copy_uses_displayed_cells(app):
-    table = DataTable(pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1, 2], "b": ["x", "y"]}), "T")
     view = DataTableView(table)
     selection = QItemSelection(view.model().index(0, 0), view.model().index(1, 1))
     view.selectionModel().select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
@@ -31,14 +31,14 @@ def test_grid_copy_uses_displayed_cells(app):
 
 
 def test_continuous_text_column_sorts_numerically(app):
-    table = DataTable(pd.DataFrame({"x": ["10", "2", "1"]}), "T")
+    table = DataTable(pl.DataFrame({"x": ["10", "2", "1"]}), "T")
     table.specs["x"].modeling_type = "continuous"
     table.sort_by([("x", True)])
     assert table.display_df()["x"].tolist() == ["1", "2", "10"]
 
 
 def test_set_cells_does_not_break_formula_columns():
-    table = DataTable(pd.DataFrame({"x": [1.0, 2.0], "y": [2.0, 4.0]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1.0, 2.0], "y": [2.0, 4.0]}), "T")
     table.specs["y"].formula = 'col("x") * 2'
     table.set_cells([(table.data.index[0], "y", "99")])
     assert table.specs["y"].formula == 'col("x") * 2'
@@ -46,7 +46,7 @@ def test_set_cells_does_not_break_formula_columns():
 
 
 def test_accessible_cell_text_includes_row_state(app):
-    table = DataTable(pd.DataFrame({"x": [1.0]}), "T")
+    table = DataTable(pl.DataFrame({"x": [1.0]}), "T")
     row_id = table.data.index[0]
     table.set_excluded([row_id], True)
     table.set_labels([row_id], "check")
@@ -119,7 +119,7 @@ def test_base_dialog_can_be_destroyed_while_job_runs(app):
 
 
 def test_opening_view_preserves_multi_column_sort_and_modified_flag(app):
-    table = DataTable(pd.DataFrame({"a": [1, 1, 2], "b": [2, 1, 3]}), "T")
+    table = DataTable(pl.DataFrame({"a": [1, 1, 2], "b": [2, 1, 3]}), "T")
     table.sort_by([("a", True), ("b", False)])
     table.modified = False
     DataTableView(table)
@@ -128,7 +128,7 @@ def test_opening_view_preserves_multi_column_sort_and_modified_flag(app):
 
 
 def test_opening_view_without_sort_does_not_modify_table(app):
-    table = DataTable(pd.DataFrame({"a": [2, 1]}), "T")
+    table = DataTable(pl.DataFrame({"a": [2, 1]}), "T")
     table.modified = False
     DataTableView(table)
     assert table.sort_spec == []

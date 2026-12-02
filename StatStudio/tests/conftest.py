@@ -6,19 +6,27 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_API", "pyside6")
 os.environ.setdefault("MPLBACKEND", "Agg")
 
+import sys
+from pathlib import Path
+
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 
-from statstudio.core.table import DataTable
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from polars_compat import install  # noqa: E402
+
+install()
+
+from statstudio.core.table import DataTable  # noqa: E402
 
 
 @pytest.fixture
-def sample_frame() -> pd.DataFrame:
+def sample_frame() -> pl.DataFrame:
     rng = np.random.default_rng(42)
     n = 60
     x = rng.normal(10, 2, n)
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": x,
             "y": 2 * x + rng.normal(0, 1, n),
@@ -34,5 +42,25 @@ def sample_frame() -> pd.DataFrame:
 
 
 @pytest.fixture
-def sample_table(sample_frame: pd.DataFrame) -> DataTable:
+def sample_table(sample_frame: pl.DataFrame) -> DataTable:
     return DataTable(sample_frame, "Sample")
+
+
+@pytest.fixture(autouse=True)
+def _no_modal_dialogs(monkeypatch):
+    try:
+        from PySide6.QtWidgets import QMessageBox
+    except Exception:
+        return
+    monkeypatch.setattr(
+        QMessageBox, "information", staticmethod(lambda *args, **kwargs: QMessageBox.StandardButton.Ok)
+    )
+    monkeypatch.setattr(
+        QMessageBox, "warning", staticmethod(lambda *args, **kwargs: QMessageBox.StandardButton.Ok)
+    )
+    monkeypatch.setattr(
+        QMessageBox, "critical", staticmethod(lambda *args, **kwargs: QMessageBox.StandardButton.Ok)
+    )
+    monkeypatch.setattr(
+        QMessageBox, "question", staticmethod(lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    )

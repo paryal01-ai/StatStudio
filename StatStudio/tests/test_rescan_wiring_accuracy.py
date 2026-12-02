@@ -4,7 +4,7 @@ import json
 import zipfile
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import pytest
 from matplotlib.lines import Line2D
 from PySide6.QtTest import QTest
@@ -30,7 +30,7 @@ def _app():
 
 def _table() -> DataTable:
     return DataTable(
-        pd.DataFrame(
+        pl.DataFrame(
             {
                 "a": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
                 "b": [2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
@@ -128,12 +128,11 @@ def test_plot_replay_preserves_explicit_row_ids():
         },
     )
     code = scripting.analysis_code(result, "table")
-    assert "_data.index = pd.Index(_replay_ids)" in code
     assert "row_ids=_ids" in code
 
 
 def test_option_aware_plots_apply_reference_lines_and_annotations():
-    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0]})
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0, 4.0]})
     figure = build_figure(
         PlotSpec(
             "histogram",
@@ -152,24 +151,24 @@ def test_option_aware_plots_apply_reference_lines_and_annotations():
 
 
 def test_distribution_aicc_is_nan_when_undefined_and_johnson_sb_accepts_negative_values():
-    small = pd.DataFrame({"x": [0.1, 0.2, 0.4, 0.6, 0.8]})
+    small = pl.DataFrame({"x": [0.1, 0.2, 0.4, 0.6, 0.8]})
     beta = distributions.fit_distribution(small, "x", "beta", bootstrap_ks=False)
     assert np.isnan(beta.tables[1].frame.set_index("Metric").loc["AICc", "Value"])
 
-    values = pd.DataFrame({"x": np.linspace(-2.0, 3.0, 60)})
+    values = pl.DataFrame({"x": np.linspace(-2.0, 3.0, 60)})
     result = distributions.fit_distribution(values, "x", "johnsonsb", bootstrap_ks=False)
     assert result.tables[0].frame["Parameter"].tolist()
 
 
 def test_distribution_identification_plot_includes_fitted_parameters():
-    values = pd.DataFrame({"x": np.random.default_rng(1).normal(size=50)})
+    values = pl.DataFrame({"x": np.random.default_rng(1).normal(size=50)})
     result = distributions.distribution_id(values, "x", ["normal", "lognorm"])
     assert result.plots[0].params.get("fit_args")
     assert len(result.plots[0].params["fit_args"]) >= 2
 
 
 def test_capability_validates_limits_and_exposes_plot_parameters():
-    frame = pd.DataFrame({"x": np.linspace(1.0, 10.0, 40)})
+    frame = pl.DataFrame({"x": np.linspace(1.0, 10.0, 40)})
     with pytest.raises(ValueError, match="LSL must be less than USL"):
         quality.capability(frame, "x", lsl=10, usl=5)
     with pytest.raises(ValueError, match="Confidence"):
@@ -184,7 +183,7 @@ def test_capability_validates_limits_and_exposes_plot_parameters():
 
 
 def test_control_chart_dispatches_requested_chart_instead_of_falling_back():
-    frame = pd.DataFrame({"x": [1, 2, 3, 4, 5, 6]})
+    frame = pl.DataFrame({"x": [1, 2, 3, 4, 5, 6]})
     c_chart = quality.control_chart(frame, "x", chart="c")
     assert c_chart.params["chart"] == "c"
     assert "C)" in c_chart.title
@@ -197,10 +196,10 @@ def test_control_chart_dispatches_requested_chart_instead_of_falling_back():
 
 
 def test_spc_supports_x_columns_spec_limits_and_nested_titles():
-    frame = pd.DataFrame(
+    frame = pl.DataFrame(
         {
             "x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-            "Run Date": pd.to_datetime(["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-02", "2026-01-03", "2026-01-03"]),
+            "Run Date": ["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-02", "2026-01-03", "2026-01-03"],
             "Run": [1, 2, 1, 2, 1, 2],
             "Subgroup": ["a", "a", "b", "b", "c", "c"],
         }

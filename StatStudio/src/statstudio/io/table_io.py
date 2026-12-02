@@ -128,6 +128,9 @@ def load_table(path: str | Path) -> DataTable:
                 frame = pl.read_parquet(io.BytesIO(archive.read(data_file)))
             except Exception as exc:
                 raise TableFileError(f"Could not read table data {data_file!r}: {exc}") from exc
+            legacy_index = [column for column in frame.columns if column.startswith("__index_level_")]
+            if legacy_index:
+                frame = frame.drop(legacy_index)
     except zipfile.BadZipFile as exc:
         raise TableFileError(f"Could not read table file: {exc}") from exc
     try:
