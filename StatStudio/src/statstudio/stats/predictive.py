@@ -48,6 +48,16 @@ from statstudio.stats.results import AnalysisResult
 DEFAULT_PREDICTORS = "__default__"
 TREE_DISPLAY_DEPTH = 4
 
+MODEL_DISPLAY_NAMES: dict[str, str] = {
+    "cart": "Decision Tree",
+    "random_forest": "Random Forest",
+    "neural": "Neural Network",
+    "svm": "Support Vector Machine",
+    "naive_bayes": "Naive Bayes",
+    "xgboost": "XGBoost",
+    "automl": "Auto Model",
+}
+
 
 @dataclass
 class PredictionSession:
@@ -245,7 +255,9 @@ def _prepare(
         classification=classification,
         class_labels=class_labels,
     )
-    X, feature_names, grouping = transform_frame(frame, specs, encoders)
+    is_train = np.zeros(len(frame), dtype=bool)
+    is_train[np.asarray(train_idx, dtype=int)] = True
+    X, feature_names, grouping = transform_frame(frame, specs, encoders, y_array, is_train)
     return (
         frame,
         X,
@@ -429,7 +441,7 @@ def _shap_matrix(
     } or hasattr(model, "get_booster")
     limit = 200 if is_tree else 80
     if len(X) > limit:
-        sample_idx = np.linspace(0, len(X) - 1, limit).astype(int)
+        sample_idx = np.unique(np.linspace(0, len(X) - 1, limit).astype(int))
         sample = X[sample_idx]
     else:
         sample_idx = np.arange(len(X))
@@ -611,8 +623,7 @@ def _add_shap(
     total = float(np.sum(shap_row))
     if base is None or not np.isfinite(base):
         base = float(prediction - total) if np.isfinite(prediction) else 0.0
-    if not np.isfinite(prediction):
-        prediction = float(base + total)
+    prediction = float(base + total)
     frame_row = None
     if original_frame is not None and 0 <= index < len(sample_idx):
         row_position = int(sample_idx[index])
@@ -1062,8 +1073,13 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
             raise ValueError("SVM gamma must be a positive finite number or Scale/Auto.")
         common = dict(C=params.get("c", 1.0), gamma=gamma, random_state=params.get("seed", 42))
         if classification:
-            return SVC(**common, probability=True, class_weight=params.get("class_weight"))
-        return SVR(C=common["C"], gamma=common["gamma"])
+            estimator = SVC(**common, probability=True, class_weight=params.get("class_weight"))
+        else:
+            estimator = TransformedTargetRegressor(
+                regressor=SVR(C=common["C"], gamma=common["gamma"]),
+                transformer=StandardScaler(),
+            )
+        return Pipeline([("scale", StandardScaler()), ("model", estimator)])
     if kind == "naive_bayes":
         if not classification:
             raise ValueError("Naive Bayes is available for classification responses only.")
@@ -1204,7 +1220,14 @@ def _run_model(
             "Holdout metrics use the selected decision threshold. Cross-validation and learning-curve "
             "diagnostics use the default 0.5 threshold."
         )
-    result.add_table("Model Summary", _outcome_table(kind.replace("_", " ").title(), train_metrics, test_metrics, {**(extra or {}), "train_n": len(X_train), "test_n": len(X_test), "Evaluation": "Test holdout" if len(X_test) else "Training", "Predictors": len(specs), "Encoded columns": len(feature_names)}))
+    if any(spec.encoding == "target" for spec in specs):
+        target_note = (
+            "Target-encoded features use out-of-fold (leave-one-out) values for training rows and the "
+            "full training mapping for holdout rows; cross-validation and learning-curve scores can still "
+            "be optimistic for target-encoded predictors."
+        )
+        result.notes = f"{result.notes} {target_note}".strip() if result.notes else target_note
+    result.add_table("Model Summary", _outcome_table(MODEL_DISPLAY_NAMES.get(kind, kind.replace("_", " ").title()), train_metrics, test_metrics, {**(extra or {}), "train_n": len(X_train), "test_n": len(X_test), "Evaluation": "Test holdout" if len(X_test) else "Training", "Predictors": len(specs), "Encoded columns": len(feature_names)}))
     raw_values = _raw_importance(model, feature_names, evaluation_X, evaluation_y)
     importance = pd.DataFrame()
     if raw_values is not None:
@@ -1660,6 +1683,13 @@ def automl(
             "Holdout metrics use the selected decision threshold. Model selection, cross-validation, "
             "and learning-curve diagnostics use the default 0.5 threshold."
         )
+    if any(spec.encoding == "target" for spec in specs):
+        target_note = (
+            "Target-encoded features use out-of-fold (leave-one-out) values for training rows and the "
+            "full training mapping for holdout rows; model-selection and cross-validation scores can still "
+            "be optimistic for target-encoded predictors."
+        )
+        result.notes = f"{result.notes} {target_note}".strip() if result.notes else target_note
     result.add_table("Model Comparison", comparison)
     result.add_table(
         "Best Model",

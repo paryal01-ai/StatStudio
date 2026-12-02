@@ -249,3 +249,77 @@ def test_shap_waterfall_uses_original_labels_and_values(monkeypatch):
     assert not any("color_green" in label or "color_red" in label for label in labels)
     gender_value = waterfall.data.loc[waterfall.data["Feature"] == "gender", "Value"].iloc[0]
     assert gender_value in {"male", "female"}
+
+
+def test_model_summary_uses_display_names(frame):
+    result = predictive.cart(frame, "y", ["x", "z"], validation=20)
+    summary = next(table.frame for table in result.tables if table.title == "Model Summary")
+    assert summary.loc[summary["Metric"] == "Model", "Value"].iloc[0] == "Decision Tree"
+
+    binary = frame.assign(target=(frame["x"] > frame["x"].median()).astype(int))
+    svm_result = predictive.svm_model(binary, "target", ["x", "z"], validation=20)
+    svm_summary = next(table.frame for table in svm_result.tables if table.title == "Model Summary")
+    assert svm_summary.loc[svm_summary["Metric"] == "Model", "Value"].iloc[0] == "Support Vector Machine"
+
+
+def test_svm_pipeline_scales_features_and_target(frame):
+    from sklearn.compose import TransformedTargetRegressor
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.svm import SVC, SVR
+
+    binary = frame.assign(target=(frame["x"] > frame["x"].median()).astype(int))
+    classifier = predictive.svm_model(binary, "target", ["x", "z"], validation=20)
+    model = classifier.prediction_session.model
+    assert isinstance(model, Pipeline)
+    assert isinstance(model.named_steps["scale"], StandardScaler)
+    assert isinstance(model.named_steps["model"], SVC)
+
+    regressor = predictive.svm_model(frame, "y", ["x", "z"], validation=20)
+    model = regressor.prediction_session.model
+    assert isinstance(model, Pipeline)
+    assert isinstance(model.named_steps["scale"], StandardScaler)
+    final = model.named_steps["model"]
+    assert isinstance(final, TransformedTargetRegressor)
+    assert isinstance(final.regressor, SVR)
+    assert isinstance(final.transformer, StandardScaler)
+
+
+def test_target_encoding_cv_caveat_is_reported(frame):
+    encodings = [{"column": "multi", "role": "nominal", "encoding": "target"}]
+    result = predictive.cart(
+        frame.assign(target=(frame["x"] > frame["x"].median()).astype(int)),
+        "target",
+        ["x", "multi"],
+        validation=20,
+        encodings=encodings,
+    )
+    assert "optimistic" in result.notes
+
+
+def test_shap_waterfall_prediction_matches_base_plus_total(monkeypatch):
+    import sys
+    import types
+
+    fake = types.ModuleType("shap")
+
+    class FakeTreeExplainer:
+        def __init__(self, model, model_output=None):
+            self.expected_value = np.array([0.4, 0.6]) if model_output == "probability" else 0.0
+
+        def shap_values(self, X):
+            return [np.full((len(X), 2), 0.1, dtype=float), np.full((len(X), 2), 0.2, dtype=float)]
+
+    fake.TreeExplainer = FakeTreeExplainer
+    monkeypatch.setitem(sys.modules, "shap", fake)
+
+    rng = np.random.default_rng(9)
+    n = 60
+    data = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(size=n), "y": rng.choice([0, 1], n)})
+    result = predictive.cart(data, "y", ["x", "z"], validation=20)
+    waterfall = next(plot for plot in result.plots if plot.kind == "shap_waterfall")
+    base = float(waterfall.params["base_value"])
+    prediction = float(waterfall.params["prediction"])
+    total = float(waterfall.data["SHAP"].sum())
+    assert base == pytest.approx(0.6)
+    assert prediction == pytest.approx(base + total)

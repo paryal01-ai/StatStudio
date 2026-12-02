@@ -104,15 +104,20 @@ software before regulated or publication-critical use.
     binary XGBoost uses `scale_pos_weight`. Neural networks and Naive Bayes do
     not expose class-weight control.
   - Predictors are encoded automatically and can be overridden per column in a
-    review dialog: continuous columns pass through (standardized for neural
-    networks and SVM), binary columns use 0/1 coding, ordered columns use
+    review dialog: continuous columns pass through (the SVM and neural-network
+    pipelines scale features internally, and SVR also scales the target), binary
+    columns use 0/1 coding, ordered columns use
     ordinal codes, nominal columns with at most 10 levels use drop-first
     one-hot, and nominal columns with more levels use frequency encoding.
     Available encodings also include all-levels one-hot, ordinal, binary,
     frequency, and smoothed target encoding; ordinal level order can be edited
-    in the review dialog. Encoders are fit on the training rows only; unseen
-    levels map to zero counts, the training prior for target encoding, and zero
-    indicator columns.
+    in the review dialog. Encoders are fit on the training rows only; target
+    encoding uses leave-one-out (out-of-fold) encoding for training rows and the
+    full training mapping for holdout rows to avoid leakage. Cross-validation,
+    learning-curve, and Auto Model scores can still be optimistic for
+    target-encoded predictors because encoders are fit before the CV split.
+    Unseen levels map to zero counts, the training prior for target encoding,
+    and zero indicator columns.
   - Missing predictors can be dropped (default), mean + mode imputed, or
     median + mode imputed. The fill statistics are computed from the training
     rows; numeric predictors use the mean or median, and categorical predictors

@@ -16,7 +16,7 @@ def test_detect_role_and_encoding_suggestions():
 
     assert encoding.suggest_encoding(encoding.NOMINAL, 3) == encoding.DROP_FIRST
     assert encoding.suggest_encoding(encoding.NOMINAL, 25) == encoding.FREQUENCY
-    assert encoding.suggest_encoding(encoding.CONTINUOUS, 100, "neural") == encoding.STANDARDIZE
+    assert encoding.suggest_encoding(encoding.CONTINUOUS, 100, "neural") == encoding.PASSTHROUGH
     assert encoding.suggest_encoding(encoding.CONTINUOUS, 100, "cart") == encoding.PASSTHROUGH
 
 
@@ -31,7 +31,7 @@ def test_resolve_specs_honors_overrides_and_model_family():
     )
     specs = {spec.column: spec for spec in encoding.resolve_specs(frame, list(frame.columns), None, model_family="neural")}
     assert specs["x"].role == encoding.CONTINUOUS
-    assert specs["x"].encoding == encoding.STANDARDIZE
+    assert specs["x"].encoding == encoding.PASSTHROUGH
     assert specs["cat"].encoding == encoding.DROP_FIRST
     assert specs["many"].encoding == encoding.FREQUENCY
 
@@ -62,6 +62,27 @@ def test_target_encoding_uses_prior_for_unseen_levels():
     assert encoder.prior == pytest.approx(prior)
     transformed = encoder.transform(pd.Series(["unseen", None]))
     assert transformed["cat"].tolist() == pytest.approx([prior, prior])
+
+
+def test_target_encoding_is_out_of_fold_for_training_rows():
+    frame = pd.DataFrame(
+        {
+            "cat": ["a", "a", "b", "b", "b", "a"],
+            "y": [0.0, 2.0, 10.0, 10.0, 10.0, 999.0],
+        }
+    )
+    spec = encoding.EncodingSpec("cat", encoding.NOMINAL, encoding.TARGET)
+    train_idx = np.arange(5)
+    encoders = encoding.fit_encoders(frame, [spec], train_idx, frame["y"].to_numpy())
+    encoder = encoders["cat"]
+    is_train = np.zeros(len(frame), dtype=bool)
+    is_train[train_idx] = True
+    transformed = encoder.transform(frame["cat"], y=frame["y"].to_numpy(), oof_mask=is_train)
+    values = transformed["cat"].to_numpy()
+    assert values[0] == pytest.approx(6.0)
+    assert values[1] == pytest.approx(64 / 11)
+    assert values[2] == pytest.approx(7.0)
+    assert values[5] == pytest.approx(5.5)
 
 
 def test_predictive_groups_encoded_importance_by_original_variable():
