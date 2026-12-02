@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 
 def plot_row_ids(plot) -> list | None:
     if plot is None or plot.data is None:
         return None
-    if plot.row_ids is not None and len(plot.row_ids) == len(plot.data):
+    if plot.row_ids is not None and len(plot.row_ids) == plot.data.height:
         return list(plot.row_ids)
-    return list(plot.data.index)
+    return list(range(plot.data.height))
 
 
 def artist_row_ids(artist) -> list | None:
@@ -24,8 +24,8 @@ def _match_offsets(offsets, plot) -> list:
     if x_name not in plot.data.columns or y_name not in plot.data.columns:
         return []
     try:
-        x_values = pd.to_numeric(plot.data[x_name], errors="coerce").to_numpy(dtype=float)
-        y_values = pd.to_numeric(plot.data[y_name], errors="coerce").to_numpy(dtype=float)
+        x_values = plot.data[x_name].cast(pl.Float64, strict=False).to_numpy()
+        y_values = plot.data[y_name].cast(pl.Float64, strict=False).to_numpy()
     except Exception:
         return []
     ids = plot_row_ids(plot)
@@ -138,21 +138,20 @@ def filtered_plot_data(data, row_ids, expression: str):
     if data is None:
         return data, row_ids
     if not expression:
-        return data, (list(row_ids) if row_ids is not None else list(data.index))
+        return data, (list(row_ids) if row_ids is not None else list(range(data.height)))
     from statstudio.core.formulas import evaluate_formula
 
     mask = evaluate_formula(data, expression)
-    if not isinstance(mask, pd.Series):
+    if not isinstance(mask, pl.Series):
         raise ValueError("Filter must produce a boolean column expression.")
-    mask = mask.reindex(data.index, fill_value=False).fillna(False).astype(bool)
-    if len(mask) != len(data):
+    if len(mask) != data.height:
         raise ValueError("Filter returned an unexpected number of rows.")
-    filtered = data.loc[mask]
-    if row_ids is not None and len(row_ids) == len(data):
-        ids_series = pd.Series(list(row_ids), index=data.index)
-        ids = ids_series.loc[filtered.index].tolist()
+    flags = mask.fill_null(False).to_list()
+    filtered = data.filter(pl.Series(flags))
+    if row_ids is not None and len(row_ids) == data.height:
+        ids = [row_id for row_id, flag in zip(row_ids, flags) if flag]
     else:
-        ids = list(filtered.index)
+        ids = list(range(filtered.height))
     return filtered, ids
 
 
@@ -164,13 +163,12 @@ def describe_row(plot, row_id) -> str:
     details: list[str] = []
     if plot.data is not None:
         try:
-            row = plot.data.loc[row_id]
-            if isinstance(row, pd.DataFrame):
-                row = row.iloc[0]
+            ids = plot_row_ids(plot) or []
+            position = ids.index(row_id)
             for key in ("x", "y", "column"):
                 name = params.get(key)
-                if name and name in row.index:
-                    details.append(f"{name}={row[name]}")
+                if name and name in plot.data.columns:
+                    details.append(f"{name}={plot.data[name][position]}")
         except Exception:
             details = []
     if details:

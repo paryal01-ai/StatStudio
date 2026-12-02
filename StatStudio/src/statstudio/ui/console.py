@@ -6,7 +6,7 @@ import io
 import traceback
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -82,7 +82,7 @@ class ConsoleSDK:
         return show_result(result)
 
     def new_dataset(self, name: str = "Dataset"):
-        table = DataTable(pd.DataFrame(), name)
+        table = DataTable(pl.DataFrame(), name)
         window = self._console.window()
         if hasattr(window, "_add_table"):
             return window._add_table(table)
@@ -106,7 +106,7 @@ class PythonConsole(QWidget):
         self.output.setFont(QFont("monospace", 9))
         self.output.setPlainText(
             "StatStudio Python console\n"
-            "Available: project, tables(), stats, plots, pd, np, sdk\n"
+            "Available: project, tables(), stats, plots, pl, np, sdk\n"
             "Persistent namespace: variables defined here carry across runs.\n"
             "Example: sdk.datasets()  |  result = stats.descriptive.describe(tables()[0].analysis_df(), ['Height'])\n"
             "Display a result: sdk.show(result)\n"
@@ -134,7 +134,7 @@ class PythonConsole(QWidget):
             "tables": lambda: self.project.tables,
             "stats": _LazyModule("statstudio.stats"),
             "plots": _LazyModule("statstudio.plots"),
-            "pd": pd,
+            "pl": pl,
             "np": np,
             "sdk": self.sdk,
             "transform": transform,

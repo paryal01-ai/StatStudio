@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QComboBox, QTableWidget, QTableWidgetItem
 
+from statstudio.core import dtypes
 from statstudio.core.table import DataTable
 from statstudio.stats import bayesian_optimization
 from statstudio.stats.results import AnalysisResult
@@ -51,7 +52,7 @@ class BayesianOptimizationDialog(BaseDialog):
         self.max_categories_spin = self.add_int("Max categorical combinations", 512, 1, 5_000)
 
     def _label(self, value):
-        if pd.isna(value):
+        if dtypes.is_missing(value):
             return ""
         if isinstance(value, float) and value.is_integer():
             return str(int(value))
@@ -62,20 +63,20 @@ class BayesianOptimizationDialog(BaseDialog):
 
     def _numeric_bounds(self, column: str) -> tuple[str, str]:
         frame = self._analysis_frame()
-        values = pd.to_numeric(frame[column], errors="coerce").dropna()
-        if values.empty:
+        values = frame[column].cast(pl.Float64, strict=False).drop_nulls()
+        if values.len() == 0:
             return "", ""
         return repr(float(values.min())), repr(float(values.max()))
 
     def _factor_default(self, column: str) -> tuple[str, str, str, str]:
         spec = self.table.specs.get(column)
         frame = self._analysis_frame()
-        numeric = pd.api.types.is_numeric_dtype(frame[column])
+        numeric = dtypes.is_numeric(frame[column].dtype)
         continuous = numeric and (spec is None or spec.modeling_type == "continuous")
         if continuous:
             low, high = self._numeric_bounds(column)
             return "Continuous", low, high, ""
-        values = sorted({self._label(value) for value in frame[column].dropna().unique()})
+        values = sorted({self._label(value) for value in frame[column].drop_nulls().unique().to_list()})
         return "Categorical", "", "", ", ".join(value for value in values if value)
 
     def _populate_factors(self, *_args) -> None:
@@ -121,7 +122,7 @@ class BayesianOptimizationDialog(BaseDialog):
             self.factor_table.setItem(row, 5, QTableWidgetItem(""))
         else:
             values = sorted(
-                {self._label(value) for value in self._analysis_frame()[name_item.text()].dropna().unique()}
+                {self._label(value) for value in self._analysis_frame()[name_item.text()].drop_nulls().unique().to_list()}
             )
             self.factor_table.setItem(row, 3, QTableWidgetItem(""))
             self.factor_table.setItem(row, 4, QTableWidgetItem(""))

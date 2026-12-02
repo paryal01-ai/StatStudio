@@ -6,9 +6,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import numpy as np
+import polars as pl
 from typing import Callable
 
-import pandas as pd
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.widgets import RectangleSelector
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from statstudio.core import scripting
+from statstudio.core import dtypes, scripting
 from statstudio.io.export import export_dataframe
 from statstudio.plots.registry import build_figure
 from statstudio.stats.results import AnalysisResult, ResultTable, figure_png_base64
@@ -107,14 +107,19 @@ def _python_prelude(table_name: str | None, code: str) -> str:
     return "\n".join(lines) + "\n\n"
 
 
-def _frame_tsv(frame: pd.DataFrame) -> str:
-    display = frame.copy()
+def _frame_tsv(frame: pl.DataFrame) -> str:
+    display = frame.clone()
+    expressions = []
     for column in display.columns:
-        if pd.api.types.is_float_dtype(display[column]):
-            display[column] = display[column].map(
-                lambda value: "" if pd.isna(value) else f"{value:.6g}"
-            )
-    return display.to_csv(sep="\t", index=False, na_rep="")
+        if dtypes.is_float(display.schema[column]):
+            values = [
+                "" if dtypes.is_missing(value) else f"{value:.6g}"
+                for value in display[column].to_list()
+            ]
+            expressions.append(pl.Series(column, values, dtype=pl.Utf8))
+    if expressions:
+        display = display.with_columns(expressions)
+    return display.write_csv(separator="\t")
 
 
 class CopyableTableWidget(QTableWidget):
@@ -122,12 +127,12 @@ class CopyableTableWidget(QTableWidget):
 
     def __init__(
         self,
-        frame: pd.DataFrame,
-        full_frame: pd.DataFrame | None = None,
+        frame: pl.DataFrame,
+        full_frame: pl.DataFrame | None = None,
         parent: QWidget | None = None,
         title: str = "Table",
     ) -> None:
-        super().__init__(len(frame), len(frame.columns), parent)
+        super().__init__(frame.height, len(frame.columns), parent)
         self.frame = frame
         self.copy_frame = full_frame if full_frame is not None else frame
         self.title = title
@@ -135,10 +140,11 @@ class CopyableTableWidget(QTableWidget):
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectItems)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        for row in range(len(frame)):
+        for row in range(frame.height):
+            values = frame.row(row)
             for col in range(len(frame.columns)):
-                value = frame.iat[row, col]
-                if pd.isna(value):
+                value = values[col]
+                if dtypes.is_missing(value):
                     text = ""
                 elif isinstance(value, float):
                     text = f"{value:.6g}"
@@ -589,7 +595,7 @@ class ReportView(QWidget):
             section_layout.addWidget(note)
 
         frame = table.frame
-        if frame is None or frame.empty:
+        if frame is None or frame.height == 0:
             empty = QLabel("No rows.")
             empty.setStyleSheet("color:#777777;")
             section_layout.addWidget(empty)
@@ -601,9 +607,9 @@ class ReportView(QWidget):
                 title=table.title,
             )
             section_layout.addWidget(widget)
-            if len(frame) > len(display):
+            if frame.height > display.height:
                 note = QLabel(
-                    f"Showing first {len(display)} of {len(frame)} rows in this view; "
+                    f"Showing first {display.height} of {frame.height} rows in this view; "
                     "right-click the table to copy or export the full data."
                 )
                 note.setStyleSheet("color:#777777;")
@@ -627,7 +633,7 @@ class ReportView(QWidget):
     def _add_plot(self, plot, *, defer: bool = False) -> None:
         if plot.data is not None and plot.kind != "profiler" and id(plot) not in self._plot_base:
             self._plot_base[id(plot)] = (
-                plot.data.copy(deep=False),
+                plot.data.clone(),
                 list(plot.row_ids) if plot.row_ids is not None else None,
             )
         outer = QWidget()
@@ -1279,7 +1285,7 @@ class ReportView(QWidget):
                 except Exception:
                     pass
             else:
-                plot.data = base[0].copy(deep=False)
+                plot.data = base[0].clone()
                 plot.row_ids = list(base[1]) if base[1] is not None else None
         plot.png_cache = None
         self._sync_replay_plot(plot)
@@ -1525,16 +1531,21 @@ class ReportView(QWidget):
         column = plot.params.get("column") or plot.params.get("x")
         if not column or column not in plot.data.columns:
             return
-        values = pd.to_numeric(plot.data[column], errors="coerce")
-        full = values.dropna().to_numpy(dtype=float)
+        values = plot.data[column].cast(pl.Float64, strict=False).to_numpy()
+        full = values[~np.isnan(values)]
         if full.size == 0:
             return
         try:
             edges = np.histogram_bin_edges(full, bins=plot.params.get("bins", "auto"))
         except Exception:
             return
-        mask = plot.data.index.isin(list(selected))
-        subset = values[mask].dropna().to_numpy(dtype=float)
+        if plot.row_ids is not None and len(plot.row_ids) == plot.data.height:
+            row_ids = plot.row_ids
+        else:
+            row_ids = range(plot.data.height)
+        mask = np.array([row_id in selected for row_id in row_ids], dtype=bool)
+        subset = values[mask]
+        subset = subset[~np.isnan(subset)]
         if subset.size == 0:
             return
         density = bool(plot.params.get("distribution"))
@@ -1700,9 +1711,13 @@ class _WordHTMLParser(HTMLParser):
                 width = max(len(row) for row in self._rows)
                 rows = [row + [""] * (width - len(row)) for row in self._rows]
                 if len(rows) > 1:
-                    self.blocks.append(("table", pd.DataFrame(rows[1:], columns=rows[0])))
+                    self.blocks.append(
+                        ("table", pl.DataFrame(rows[1:], schema=rows[0], orient="row"))
+                    )
                 elif rows:
-                    self.blocks.append(("table", pd.DataFrame([], columns=rows[0])))
+                    self.blocks.append(
+                        ("table", pl.DataFrame({name: [] for name in rows[0]}))
+                    )
         elif self._table_depth and tag == "tr" and self._row is not None:
             if any(cell.strip() for cell in self._row):
                 self._rows.append(self._row)

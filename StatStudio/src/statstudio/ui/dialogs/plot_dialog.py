@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 from scipy import stats as scipy_stats
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from statstudio.core import dtypes
 from statstudio.core.table import DataTable
 from statstudio import plugins
 from statstudio.plots.registry import PLOT_DEFINITIONS, build_figure
@@ -295,7 +296,7 @@ class PlotDialog(BaseDialog):
         return bool(
             column
             and column in self.table.data.columns
-            and pd.api.types.is_numeric_dtype(self.table.data[column])
+            and dtypes.is_numeric(self.table.data[column].dtype)
         )
 
     def _infer_kind(self) -> str:
@@ -489,6 +490,7 @@ class PlotDialog(BaseDialog):
         kind = self._element_kind(element)
         roles = element.get("roles") or {}
         data = self.table.plot_df()
+        base_ids = self.table.plot_row_ids()
         x_columns = [column for column in roles.get("x", []) if column in data.columns]
         y_columns = [column for column in roles.get("y", []) if column in data.columns]
         y2 = self._role_one(element, "y2")
@@ -509,7 +511,7 @@ class PlotDialog(BaseDialog):
         distribution_label = "None"
         method = "pearson"
         error_label = "Standard deviation"
-        jobs: list[tuple[dict, str, pd.DataFrame]] = []
+        jobs: list[tuple[dict, str, pl.DataFrame]] = []
         matrix_columns = [column for column in roles.get("columns", []) if column in data.columns]
 
         if kind in {"histogram", "density"}:
@@ -532,7 +534,7 @@ class PlotDialog(BaseDialog):
                     }
                     distribution = distribution_map.get(distribution_label)
                     if distribution:
-                        values_array = pd.to_numeric(data[value_column], errors="coerce").dropna().to_numpy(dtype=float)
+                        values_array = data[value_column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
                         if len(values_array) >= 3:
                             try:
                                 scipy_distribution = getattr(scipy_stats, distribution)
@@ -637,14 +639,14 @@ class PlotDialog(BaseDialog):
             job_params.update({"columns": matrix_columns, "group": group})
             jobs.append((job_params, "", data))
         elif kind == "correlation_heatmap":
-            numeric_columns = [column for column in matrix_columns if pd.api.types.is_numeric_dtype(data[column])]
+            numeric_columns = [column for column in matrix_columns if dtypes.is_numeric(data[column].dtype)]
             if len(numeric_columns) < 2:
                 raise ValueError("Check at least two numeric variables.")
             job_params = dict(params)
             job_params.update({"columns": numeric_columns, "method": method})
             jobs.append((job_params, "", data))
         elif kind == "pairplot":
-            numeric_columns = [column for column in matrix_columns if pd.api.types.is_numeric_dtype(data[column])]
+            numeric_columns = [column for column in matrix_columns if dtypes.is_numeric(data[column].dtype)]
             if len(numeric_columns) < 2:
                 raise ValueError("Check at least two numeric variables.")
             job_params = dict(params)
@@ -666,15 +668,18 @@ class PlotDialog(BaseDialog):
                 jobs.append((job_params, "", data))
             else:
                 counts = (
-                    data[category_column]
-                    .fillna("(missing)")
-                    .astype(str)
-                    .value_counts()
-                    .rename_axis(category_column)
-                    .reset_index(name="Count")
+                    data.select(
+                        pl.col(category_column).cast(pl.Utf8).fill_null("(missing)").alias(category_column)
+                    )
+                    .group_by(category_column)
+                    .len(name="Count")
+                    .sort("Count", descending=True)
                 )
-                counts["Cumulative Percent"] = counts["Count"] / counts["Count"].sum() * 100
-                counts["Cumulative Percent"] = counts["Cumulative Percent"].cumsum()
+                counts = counts.with_columns(
+                    (pl.col("Count") / pl.col("Count").sum() * 100)
+                    .cum_sum()
+                    .alias("Cumulative Percent")
+                )
                 job_params.update(
                     {"category": category_column, "count": "Count", "cumulative": "Cumulative Percent"}
                 )
@@ -685,7 +690,7 @@ class PlotDialog(BaseDialog):
         facet_levels = []
         notes = []
         if facet and facet in data.columns:
-            levels = list(pd.unique(data[facet]))
+            levels = data[facet].unique().to_list()
             facet_levels = levels[:12]
             if len(levels) > 12:
                 notes.append(f"Facet levels truncated to the first 12 of {len(levels)}.")
@@ -693,16 +698,24 @@ class PlotDialog(BaseDialog):
         for job_params, suffix, job_data in jobs:
             if facet_levels and facet in job_data.columns:
                 for level in facet_levels:
-                    if pd.isna(level):
-                        chunk = job_data[job_data[facet].isna()]
+                    if dtypes.is_missing(level):
+                        mask = job_data[facet].is_null()
+                        chunk = job_data.filter(mask)
                         level_label = "(missing)"
                     else:
-                        chunk = job_data[job_data[facet] == level]
+                        mask = job_data[facet] == level
+                        chunk = job_data.filter(mask)
                         level_label = level
+                    if job_data is data:
+                        flags = mask.fill_null(False).to_list()
+                        chunk_ids = [row_id for row_id, flag in zip(base_ids, flags) if flag]
+                    else:
+                        chunk_ids = list(range(chunk.height))
                     entries.append(
                         {
                             "params": dict(job_params),
                             "data": chunk,
+                            "row_ids": chunk_ids,
                             "title": f"{kind.title()}{suffix} \u2014 {facet} = {level_label}",
                             "facet": facet,
                             "facet_value": level,
@@ -714,6 +727,7 @@ class PlotDialog(BaseDialog):
                     {
                         "params": dict(job_params),
                         "data": job_data,
+                        "row_ids": base_ids if job_data is data else list(range(job_data.height)),
                         "title": f"{kind.title()}{suffix}",
                         "facet": None,
                         "facet_value": None,
@@ -727,8 +741,8 @@ class PlotDialog(BaseDialog):
                 params=dict(entry["params"]),
                 title=entry["title"],
                 data=entry["data"],
-                row_ids=list(entry["data"].index),
-                row_styles=self._row_styles(entry["data"].index),
+                row_ids=list(entry["row_ids"]),
+                row_styles=self._row_styles(entry["row_ids"]),
             )
             for entry in entries
         ]
@@ -744,8 +758,8 @@ class PlotDialog(BaseDialog):
                 item["facet_value"] = entry["facet_value"]
             if entry["replay_data"] is not None:
                 item["columns"] = [str(column) for column in entry["replay_data"].columns]
-                item["data"] = entry["replay_data"].to_dict(orient="records")
-                item["row_ids"] = list(entry["replay_data"].index)
+                item["data"] = entry["replay_data"].to_dicts()
+                item["row_ids"] = list(entry["row_ids"])
             replay.append(item)
         return plots, notes, replay
 
@@ -1233,7 +1247,7 @@ class PlotEditDialog(IndependentDialog):
         data = getattr(self.plot, "data", None)
         if data is None or not column or column not in data.columns:
             return None
-        values = pd.to_numeric(data[column], errors="coerce").dropna().to_numpy(dtype=float)
+        values = data[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
         if len(values) < 3:
             return None
         try:

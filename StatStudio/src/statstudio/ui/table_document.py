@@ -172,8 +172,16 @@ class TableDocument(QWidget):
             self.formula_edit.clear()
             return
         row_id = row_ids[0]
-        if row_id in self.table.data.index and column in self.table.data.columns:
-            self.formula_edit.setPlainText(format_value(spec, self.table.data.at[row_id, column]))
+        frame = self.table.data
+        if column in frame.columns:
+            try:
+                position = int(row_id)
+            except (TypeError, ValueError):
+                position = None
+            if position is not None and 0 <= position < frame.height:
+                self.formula_edit.setPlainText(format_value(spec, frame[column][position]))
+            else:
+                self.formula_edit.clear()
         else:
             self.formula_edit.clear()
 

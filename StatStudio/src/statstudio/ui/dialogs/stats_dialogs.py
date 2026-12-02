@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 
-import pandas as pd
+import polars as pl
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QTableWidget, QTableWidgetItem
 
+from statstudio.core import dtypes
 from statstudio.core.table import DataTable
 from statstudio.stats import (
     correlation,
@@ -35,7 +36,7 @@ def numeric_columns(table: DataTable) -> list[str]:
         spec = table.specs.get(column)
         if spec is not None and spec.modeling_type in {"nominal", "ordinal"}:
             continue
-        if pd.api.types.is_numeric_dtype(table.data[column]):
+        if dtypes.is_numeric(table.data[column].dtype):
             result.append(column)
     return result
 
@@ -61,7 +62,7 @@ def low_cardinality_columns(table: DataTable, max_levels: int = 15, min_levels: 
     result = []
     for column in table.columns:
         try:
-            levels = table.data[column].nunique(dropna=True)
+            levels = table.data[column].n_unique()
         except Exception:
             continue
         if min_levels <= levels <= max_levels:
@@ -87,7 +88,7 @@ def binary_columns(table: DataTable) -> list[str]:
     result = []
     for column in table.columns:
         try:
-            if 1 < table.data[column].nunique(dropna=True) <= 2:
+            if 1 < table.data[column].n_unique() <= 2:
                 result.append(column)
         except Exception:
             continue
@@ -710,8 +711,8 @@ class RegressionMultiResponseDialog(BaseDialog):
         self._refresh_goal_rows()
 
     def _default_goal(self, response: str) -> dict[str, str]:
-        values = pd.to_numeric(self.df[response], errors="coerce").dropna()
-        if values.empty:
+        values = self.df[response].cast(pl.Float64, strict=False).drop_nulls()
+        if values.len() == 0:
             low = high = target = ""
         else:
             low_value = float(values.min())

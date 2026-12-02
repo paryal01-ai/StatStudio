@@ -235,6 +235,9 @@ class DataTable:
     def data(self) -> pl.DataFrame:
         return self._df.drop(ROW_ID)
 
+    def row_ids(self) -> list[int]:
+        return self._df[ROW_ID].to_list()
+
     @property
     def columns(self) -> list[str]:
         return [column for column in self._df.columns if column != ROW_ID]
@@ -345,15 +348,23 @@ class DataTable:
             frame = frame.filter(~pl.col(ROW_ID).is_in(list(drop)))
         return frame.drop(ROW_ID)
 
-    def plot_df(self) -> pl.DataFrame:
-        """Rows used for plotting: filter applied, hidden and excluded removed."""
+    def plot_rows(self) -> pl.DataFrame:
+        """Rows used for plotting with internal row ids: filter applied, hidden and excluded removed."""
         frame = self._filtered()
         drop = set(self.excluded_rows) | set(self.hidden_rows)
         if drop:
             frame = frame.filter(~pl.col(ROW_ID).is_in(list(drop)))
-        return frame.drop(ROW_ID)
+        return frame
 
-    def display_df(self) -> pl.DataFrame:
+    def plot_df(self) -> pl.DataFrame:
+        """Rows used for plotting: filter applied, hidden and excluded removed."""
+        return self.plot_rows().drop(ROW_ID)
+
+    def plot_row_ids(self) -> list[int]:
+        return self.plot_rows()[ROW_ID].to_list()
+
+    def display_rows(self) -> pl.DataFrame:
+        """Displayed rows with internal row ids, honoring the sort spec."""
         frame = self._filtered()
         for column, ascending in reversed(self.sort_spec):
             if column not in frame.columns:
@@ -364,7 +375,13 @@ class DataTable:
                 frame = frame.sort("__sort__", descending=not ascending, nulls_last=True).drop("__sort__")
             else:
                 frame = frame.sort(column, descending=not ascending, nulls_last=True)
-        return frame.drop(ROW_ID)
+        return frame
+
+    def display_df(self) -> pl.DataFrame:
+        return self.display_rows().drop(ROW_ID)
+
+    def display_row_ids(self) -> list[int]:
+        return self.display_rows()[ROW_ID].to_list()
 
     def set_filter(self, expression: str | None) -> None:
         if expression:

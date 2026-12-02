@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from statstudio.core import dtypes
 from statstudio.core.project import Project
 from statstudio.io import odbc
 from statstudio.ui.dialogs.window import IndependentDialog
@@ -292,15 +293,15 @@ class ODBCDialog(IndependentDialog):
         self.query_edit.setPlainText(f"SELECT * FROM {qualified}")
         self.table_name_edit.setText(table_name)
 
-    def _show_preview(self, frame: pd.DataFrame) -> None:
+    def _show_preview(self, frame: pl.DataFrame) -> None:
         self.preview_table.clear()
-        self.preview_table.setRowCount(len(frame))
-        self.preview_table.setColumnCount(len(frame.columns))
+        self.preview_table.setRowCount(frame.height)
+        self.preview_table.setColumnCount(frame.width)
         self.preview_table.setHorizontalHeaderLabels([str(c) for c in frame.columns])
-        for row in range(len(frame)):
-            for col in range(len(frame.columns)):
-                value = frame.iat[row, col]
-                text = "" if pd.isna(value) else str(value)
+        for row in range(frame.height):
+            values = frame.row(row)
+            for col, value in enumerate(values):
+                text = "" if dtypes.is_missing(value) else str(value)
                 self.preview_table.setItem(row, col, QTableWidgetItem(text))
         self.preview_table.resizeColumnsToContents()
 

@@ -519,8 +519,10 @@ def combo_value(widget: QComboBox) -> str | None:
 
 
 def show_frame(parent: QWidget | None, title: str, frame, message: str = "") -> None:
-    import pandas as pd
     from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
+
+    from statstudio.core import dtypes
+    from statstudio.core.table import coerce_frame
 
     dialog = QDialog(parent)
     dialog.setWindowTitle(title)
@@ -528,16 +530,18 @@ def show_frame(parent: QWidget | None, title: str, frame, message: str = "") -> 
     layout = QVBoxLayout(dialog)
     if message:
         layout.addWidget(QLabel(message))
-    if frame is None or frame.empty:
+    frame = coerce_frame(frame) if frame is not None else None
+    if frame is None or frame.height == 0:
         layout.addWidget(QLabel("No rows."))
     else:
         display = frame.head(100)
-        table = QTableWidget(len(display), len(display.columns))
+        table = QTableWidget(display.height, len(display.columns))
         table.setHorizontalHeaderLabels([str(c) for c in display.columns])
-        for row in range(len(display)):
+        for row in range(display.height):
+            values = display.row(row)
             for col in range(len(display.columns)):
-                value = display.iat[row, col]
-                text = "" if pd.isna(value) else (f"{value:.6g}" if isinstance(value, float) else str(value))
+                value = values[col]
+                text = "" if dtypes.is_missing(value) else (f"{value:.6g}" if isinstance(value, float) else str(value))
                 table.setItem(row, col, QTableWidgetItem(text))
         table.resizeColumnsToContents()
         layout.addWidget(table)

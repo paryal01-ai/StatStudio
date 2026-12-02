@@ -419,12 +419,13 @@ class CustomDesignDialog(BaseDialog):
             summary += f" Blocks: {', '.join(blocks)}."
         self.preview_summary.setText(summary)
         display = table.data.head(100)
-        self.preview_widget.setRowCount(len(display))
-        self.preview_widget.setColumnCount(len(display.columns))
+        self.preview_widget.setRowCount(display.height)
+        self.preview_widget.setColumnCount(display.width)
         self.preview_widget.setHorizontalHeaderLabels([str(column) for column in display.columns])
-        for row in range(len(display)):
+        for row in range(display.height):
+            values = display.row(row)
             for column, name in enumerate(display.columns):
-                value = display.iat[row, column]
+                value = values[column]
                 if value is None or (isinstance(value, float) and value != value):
                     text = ""
                 elif isinstance(value, float):

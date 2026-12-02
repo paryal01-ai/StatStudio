@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 
+from statstudio.core import dtypes
 from statstudio.core.table import DataTable
 from PySide6.QtWidgets import QDialog, QMessageBox
 
@@ -199,7 +200,7 @@ class PostHocDialog(BaseDialog):
         self.control_combo.clear()
         self.control_combo.addItem("(none)", None)
         if factor and factor in self.df.columns:
-            for level in sorted(pd.unique(self.df[factor].dropna()).tolist(), key=str):
+            for level in sorted(self.df[factor].drop_nulls().unique().to_list(), key=str):
                 self.control_combo.addItem(str(level), str(level))
         self.control_combo.blockSignals(False)
 
@@ -218,7 +219,7 @@ class PostHocDialog(BaseDialog):
         factor = combo_value(self.factor_combo) or ""
         control = combo_value(self.control_combo)
         if method == "dunnett" and not control:
-            levels = sorted(pd.unique(self.df[factor].dropna()).tolist(), key=str) if factor in self.df.columns else []
+            levels = sorted(self.df[factor].drop_nulls().unique().to_list(), key=str) if factor in self.df.columns else []
             control = str(levels[0]) if levels else None
         return self.finish(
             hypothesis.posthoc_test(self.df, combo_value(self.response_combo) or "", factor, method, control, self.alpha_spin.value())
@@ -424,7 +425,7 @@ class PredictiveDialog(BaseDialog):
             classified = criterion_value == "Classification" or (
                 criterion_value == "Auto" and predictive._is_classification(series)
             )
-            multiclass = classified and series.astype(str).nunique() > 2
+            multiclass = classified and series.cast(pl.Utf8).drop_nulls().n_unique() > 2
         self._set_visible(self.threshold_spin, classification_ui and not multiclass)
         balance_supported = model in {"Decision Tree", "Random Forest", "SVM", "XGBoost", "Auto Model"}
         self._set_visible(self.balance_check, classification_ui and balance_supported)
@@ -665,12 +666,11 @@ class PredictiveDialog(BaseDialog):
             return
         if self._encoding_specs is None:
             source = self.df
-            frame = source[[response] + predictors].copy()
-            frame.attrs.update(source.attrs)
-            frame = frame.dropna(subset=[response])
-            counts = {predictor: int(frame[predictor].nunique(dropna=True)) for predictor in predictors}
+            frame = source.select([response] + predictors)
+            frame = frame.drop_nulls(subset=[response])
+            counts = {predictor: int(frame[predictor].drop_nulls().n_unique()) for predictor in predictors}
             numeric = {
-                predictor: bool(pd.api.types.is_numeric_dtype(frame[predictor]))
+                predictor: bool(dtypes.is_numeric(frame[predictor].dtype))
                 for predictor in predictors
             }
             family = {

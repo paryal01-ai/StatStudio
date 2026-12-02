@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from PySide6.QtCore import QEvent, QObject, QSettings, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from statstudio import __author__, __copyright__, __license__, __version__
 from statstudio.core.commands import CommandStack
-from statstudio.core import scripting
+from statstudio.core import dtypes, scripting
 from statstudio.core.project import JournalEntry, Project, ReportRecord, PROJECT_SUFFIX
 from statstudio.core.table import DataTable, TableScript, add_rows, restore_table
 from statstudio.core.transform import (
@@ -164,7 +164,7 @@ from statstudio.ui.dialogs.lazy import (
     XGBoostDialog,
     ZeroFailureReliabilityDialog,
 )
-from statstudio.ui.plot_interaction import filtered_plot_data
+from statstudio.ui.plot_interaction import filtered_plot_data, plot_row_ids
 from statstudio.ui.scripts_panel import ScriptsPanel
 from statstudio.ui.table_document import TableDocument
 from statstudio.ui.table_view import DataTableView
@@ -178,6 +178,13 @@ class DocumentSubWindow(QMdiSubWindow):
         if event.type() == QEvent.Type.WindowStateChange:
             self.state_changed.emit()
         super().changeEvent(event)
+
+
+def _frame_digest(frame: pl.DataFrame) -> bytes:
+    try:
+        return frame.hash_rows().to_numpy().tobytes()
+    except Exception:
+        return frame.write_csv().encode("utf-8")
 
 
 def _path_with_suffix(path: str, suffix: str) -> str:
@@ -1079,9 +1086,7 @@ class MainWindow(QMainWindow):
             if cached is not None:
                 return cached
         payload = {
-            "data": hashlib.sha1(
-                pd.util.hash_pandas_object(table.data, index=True).to_numpy().tobytes()
-            ).hexdigest(),
+            "data": hashlib.sha1(_frame_digest(table.data)).hexdigest(),
             "filter": table.row_filter or "",
             "sort": [list(spec) for spec in table.sort_spec],
             "excluded": sorted(str(row) for row in table.excluded_rows),
@@ -1437,24 +1442,28 @@ class MainWindow(QMainWindow):
             params=dict(record.params or {}),
         )
         data = table.plot_df()
+        base_ids = table.plot_row_ids()
         for spec in specs:
             if not isinstance(spec, dict):
                 continue
             row_ids = spec.get("row_ids")
             chunk = data
+            chunk_ids = base_ids
             if row_ids:
-                valid = [row_id for row_id in row_ids if row_id in data.index]
-                if valid:
-                    chunk = data.loc[valid]
+                wanted = set(row_ids)
+                positions = [position for position, row_id in enumerate(base_ids) if row_id in wanted]
+                if positions:
+                    chunk = data[positions]
+                    chunk_ids = [base_ids[position] for position in positions]
             page_result.plots.append(
                 PlotSpec(
                     kind=spec.get("kind", "histogram"),
                     params=dict(spec.get("params") or {}),
                     title=spec.get("title", ""),
                     data=chunk,
-                    row_ids=list(chunk.index),
+                    row_ids=list(chunk_ids),
                     include_in_report=bool(spec.get("include_in_report", True)),
-                    row_styles={row_id: table.row_state(row_id) for row_id in chunk.index},
+                    row_styles={row_id: table.row_state(row_id) for row_id in chunk_ids},
                 )
             )
         return page_result, table
@@ -1696,7 +1705,7 @@ class MainWindow(QMainWindow):
             "table": table,
             "stats": stats_package,
             "plots": __import__("statstudio.plots", fromlist=["build_figure", "save_figure"]),
-            "pd": pd,
+            "pl": pl,
             "np": np,
         }
         exec(code, namespace)
@@ -1715,21 +1724,26 @@ class MainWindow(QMainWindow):
             params=dict(record.params or {}),
         )
         plot_df = table.plot_df()
+        base_ids = table.plot_row_ids()
         for item in specs:
             try:
                 data = plot_df
+                chunk_ids = base_ids
                 row_ids = item.get("row_ids")
                 if row_ids:
-                    data = plot_df.loc[plot_df.index.isin(list(row_ids))]
+                    wanted = set(row_ids)
+                    positions = [position for position, row_id in enumerate(base_ids) if row_id in wanted]
+                    data = plot_df[positions]
+                    chunk_ids = [base_ids[position] for position in positions]
                 result.plots.append(
                     PlotSpec(
                         kind=item.get("kind", "histogram"),
                         params=dict(item.get("params") or {}),
                         title=item.get("title", ""),
                         data=data,
-                        row_ids=list(data.index),
+                        row_ids=list(chunk_ids),
                         include_in_report=bool(item.get("include_in_report", True)),
-                        row_styles={row_id: table.row_state(row_id) for row_id in data.index},
+                        row_styles={row_id: table.row_state(row_id) for row_id in chunk_ids},
                     )
                 )
             except Exception:
@@ -2536,7 +2550,7 @@ class MainWindow(QMainWindow):
         for page in self._plot_pages_for_table(table):
             for plot in page.result.plots:
                 if plot.data is not None:
-                    plot.row_styles = {row_id: table.row_state(row_id) for row_id in plot.data.index}
+                    plot.row_styles = {row_id: table.row_state(row_id) for row_id in plot_row_ids(plot) or []}
             page.refresh()
             self._update_plot_report(page)
 
@@ -2953,7 +2967,7 @@ class MainWindow(QMainWindow):
             table = self._require_table()
         if table is None:
             return
-        valid = [row_id for row_id in row_ids if row_id in table.data.index]
+        valid = [row_id for row_id in row_ids if row_id in table.row_ids()]
         if not valid:
             QMessageBox.information(self, "Create Subset", "The selected rows are no longer available.")
             return
@@ -2981,7 +2995,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Save Predictions", str(exc))
             return
-        if frame is None or frame.empty:
+        if frame is None or frame.height == 0:
             QMessageBox.information(self, "Save Predictions", "There are no rows to save.")
             return
         table = DataTable(frame, name=f"{result.title} Predictions")
@@ -3039,7 +3053,7 @@ class MainWindow(QMainWindow):
         table = self._require_table()
         if table is None:
             return
-        columns = [column for column in table.columns if pd.api.types.is_numeric_dtype(table.data[column])]
+        columns = [column for column in table.columns if dtypes.is_numeric(table.data[column].dtype)]
         if not columns:
             QMessageBox.information(self, "Box-Cox Transform", "No numeric columns are available.")
             return
@@ -3047,7 +3061,7 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         try:
-            minimum = float(pd.to_numeric(table._source_frame()[column], errors="coerce").min())
+            minimum = float(table._source_frame()[column].cast(pl.Float64, strict=False).min())
             shift = abs(minimum) + 1.0 if minimum <= 0 else 0.0
             result, lam = boxcox_column(table, column, shift=shift)
         except Exception as exc:
@@ -3065,7 +3079,7 @@ class MainWindow(QMainWindow):
         table = self._require_table()
         if table is None:
             return
-        columns = [column for column in table.columns if pd.api.types.is_numeric_dtype(table.data[column])]
+        columns = [column for column in table.columns if dtypes.is_numeric(table.data[column].dtype)]
         if not columns:
             return
         column, ok = QInputDialog.getItem(self, "Rank Column", "Column", columns, 0, False)
@@ -3076,7 +3090,7 @@ class MainWindow(QMainWindow):
         table = self._require_table()
         if table is None:
             return
-        columns = [column for column in table.columns if pd.api.types.is_numeric_dtype(table.data[column])]
+        columns = [column for column in table.columns if dtypes.is_numeric(table.data[column].dtype)]
         if not columns:
             return
         column, ok = QInputDialog.getItem(self, "Bin Column", "Column", columns, 0, False)
@@ -3587,7 +3601,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted or dialog.result is None:
             return
         frame = dialog.result
-        if frame.empty and not len(frame.columns):
+        if frame.height == 0 and frame.width == 0:
             return
         header_check = getattr(dialog, "header_check", None)
         use_names = header_check.isChecked() if header_check is not None else with_names
@@ -3604,7 +3618,7 @@ class MainWindow(QMainWindow):
             apply,
             operation="paste",
             journal_params={
-                "records": frame.to_dict(orient="records"),
+                "records": frame.to_dicts(),
                 "columns": [str(column) for column in frame.columns],
                 "start_row": start_row,
                 "start_col": start_col,
@@ -3925,10 +3939,8 @@ class MainWindow(QMainWindow):
         scripts_after = list(table.scripts)
 
         def apply(value) -> None:
-            if row_id in table.data.index and column in table.data.columns:
-                table.data.at[row_id, column] = value
-                table.recompute_formulas()
-                table.modified = True
+            if row_id in table.row_ids() and column in table.columns:
+                table.set_cells([(row_id, column, value)], parse=False)
                 self._refresh_table(table)
                 self._update_title()
 

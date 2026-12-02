@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import pandas as pd
+import polars as pl
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from statstudio.core import dtypes
 from statstudio.core.formula_catalog import FormulaEntry, entries_by_category
 from statstudio.core.formulas import evaluate_formula, validate_formula
 from statstudio.core.joins import append_tables, merge_tables, preview_merge
@@ -346,9 +347,7 @@ class FilterDialog(BaseDialog):
         if operator in {"contains", "starts with", "ends with"}:
             function = {"contains": "contains", "starts with": "startswith", "ends with": "endswith"}[operator]
             return f'{function}({target}, {_quote(raw_value)})'
-        import pandas as pd
-
-        if pd.api.types.is_numeric_dtype(self.table.data[column]):
+        if dtypes.is_numeric(self.table.data[column].dtype):
             value = raw_value
         else:
             value = _quote(raw_value)
@@ -368,13 +367,13 @@ class FilterDialog(BaseDialog):
         expression = text_value(self.expression_edit)
         try:
             if not expression:
-                self.preview_label.setText(f"No filter; {len(self.table.data)} rows.")
+                self.preview_label.setText(f"No filter; {self.table.data.height} rows.")
                 return
             mask = evaluate_formula(self.table.data, expression)
-            if not isinstance(mask, pd.Series):
+            if not isinstance(mask, pl.Series):
                 raise ValueError("Expression must return a boolean column.")
-            count = int(mask.fillna(False).astype(bool).sum())
-            self.preview_label.setText(f"{count} of {len(self.table.data)} rows match.")
+            count = int(mask.fill_null(False).cast(pl.Boolean).sum())
+            self.preview_label.setText(f"{count} of {self.table.data.height} rows match.")
             self.preview_label.setStyleSheet("color:#2e7d32;")
         except Exception as exc:
             self.preview_label.setText(str(exc))
@@ -384,7 +383,7 @@ class FilterDialog(BaseDialog):
         expression = text_value(self.expression_edit)
         if expression:
             mask = evaluate_formula(self.table.data, expression)
-            if not isinstance(mask, pd.Series):
+            if not isinstance(mask, pl.Series):
                 raise ValueError("Expression must return a boolean column.")
         return expression or None
 
@@ -427,7 +426,7 @@ class UnstackDialog(BaseDialog):
         super().__init__(table, "Unstack Column", parent)
         self.index_columns = self.add_multi("Index columns", table.columns, [])
         self.column_combo = self.add_combo("Column to spread", table.columns)
-        self.value_combo = self.add_combo("Value column", [c for c in table.columns if pd.api.types.is_numeric_dtype(table.data[c])] or table.columns)
+        self.value_combo = self.add_combo("Value column", [c for c in table.columns if dtypes.is_numeric(table.data[c].dtype)] or table.columns)
         self.aggregate_combo = self.add_combo("Aggregate", ["mean", "sum", "count", "min", "max", "first", "last"], default="mean")
         self.name_edit = self.add_text("Result table name", f"{table.name} Unstacked")
 
@@ -547,7 +546,7 @@ class NewTableDialog(BaseDialog):
 
     def compute(self) -> DataTable:
         name = text_value(self.name_edit) or "Untitled Table"
-        frame = pd.DataFrame({"Column 1": pd.Series(dtype=float)})
+        frame = pl.DataFrame(schema={"Column 1": pl.Float64})
         return DataTable(frame, name=name)
 
 
@@ -602,17 +601,17 @@ class ImportPreviewDialog(BaseDialog):
         super().__init__(table, "Import Preview", parent)
         self.source_table = table
         self.name_edit = self.add_text("Table name", table.name)
-        self.add_label(f"{path}\n{table.shape[0]} rows x {table.shape[1]} columns")
+        self.add_label(f"{path}\n{len(table)} rows x {len(table.columns)} columns")
         preview = QTableWidget()
         preview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         display = table.data.head(25)
-        preview.setRowCount(len(display))
-        preview.setColumnCount(len(display.columns))
+        preview.setRowCount(display.height)
+        preview.setColumnCount(display.width)
         preview.setHorizontalHeaderLabels([str(c) for c in display.columns])
-        for row in range(len(display)):
-            for col in range(len(display.columns)):
-                value = display.iat[row, col]
-                preview.setItem(row, col, QTableWidgetItem("" if pd.isna(value) else str(value)))
+        for row in range(display.height):
+            values = display.row(row)
+            for col, value in enumerate(values):
+                preview.setItem(row, col, QTableWidgetItem("" if dtypes.is_missing(value) else str(value)))
         preview.resizeColumnsToContents()
         self.add_row("Preview", preview)
 
@@ -656,15 +655,15 @@ class PasteDialog(BaseDialog):
             self.preview.setColumnCount(0)
             return
         display = frame.head(8)
-        self.preview.setRowCount(len(display))
-        self.preview.setColumnCount(len(display.columns))
+        self.preview.setRowCount(display.height)
+        self.preview.setColumnCount(display.width)
         self.preview.setHorizontalHeaderLabels([str(c) for c in display.columns])
-        for row in range(len(display)):
-            for col in range(len(display.columns)):
-                value = display.iat[row, col]
-                self.preview.setItem(row, col, QTableWidgetItem("" if pd.isna(value) else str(value)))
+        for row in range(display.height):
+            values = display.row(row)
+            for col, value in enumerate(values):
+                self.preview.setItem(row, col, QTableWidgetItem("" if dtypes.is_missing(value) else str(value)))
 
-    def compute(self) -> pd.DataFrame:
+    def compute(self) -> pl.DataFrame:
         from statstudio.io.file_import import parse_clipboard_frame
 
         return parse_clipboard_frame(self.text, self._delimiter(), self.header_check.isChecked())
@@ -731,9 +730,8 @@ class DuplicateTableDialog(BaseDialog):
 class StandardizeDialog(BaseDialog):
     def __init__(self, table: DataTable, parent=None) -> None:
         super().__init__(table, "Standardize Columns", parent)
-        import pandas as pd
 
-        numeric = [c for c in table.columns if pd.api.types.is_numeric_dtype(table.data[c])]
+        numeric = [c for c in table.columns if dtypes.is_numeric(table.data[c].dtype)]
         self.columns = self.add_multi("Columns to standardize", numeric, numeric)
         self.columns.setMaximumHeight(160)
         self.suffix_edit = self.add_text("Suffix for new columns", "_z")
@@ -796,12 +794,12 @@ class SimpleRecodeDialog(IndependentDialog):
         label = QLabel(f"Map each value of {column!r} to a new value. Leave a row blank to keep the original value.")
         label.setWordWrap(True)
         layout.addWidget(label)
-        values = pd.unique(table.data[column].dropna()).tolist()
+        values = table.data[column].drop_nulls().unique().to_list()
         values.sort(key=str)
         truncated = len(values) > 500
         if truncated:
-            counts = table.data[column].dropna().value_counts()
-            values = counts.head(500).index.tolist()
+            counts = table.data[column].drop_nulls().value_counts(sort=True).head(500)
+            values = counts.get_column(column).to_list()
             note = QLabel("This column has more than 500 distinct values; only the 500 most frequent are shown.")
             note.setWordWrap(True)
             note.setStyleSheet("color:#a35a00;")

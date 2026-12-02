@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import numpy as np
-import pandas as pd
+import polars as pl
 
+from statstudio.core import dtypes
 from statstudio.core.table import DataTable
 from statstudio.stats import bayesian
 from statstudio.stats.results import AnalysisResult
@@ -118,7 +118,7 @@ class BayesianLogisticRegressionDialog(_BayesianDialog):
         levels: list[str] = []
         if response and response in self.df.columns:
             try:
-                levels = sorted(self.df[response].dropna().astype(str).unique().tolist())
+                levels = sorted(self.df[response].drop_nulls().cast(pl.Utf8).unique().to_list())
             except Exception:
                 levels = []
         self.event_level_combo.blockSignals(True)
@@ -211,7 +211,7 @@ class BayesianTwoSampleDialog(_BayesianDialog):
             if label is not None:
                 label.setEnabled(enabled)
 
-    def _group_candidates(self) -> tuple[pd.DataFrame, list[str]]:
+    def _group_candidates(self) -> tuple[pl.DataFrame, list[str]]:
         frame = self.df
         response = combo_value(self.response_combo)
         scored: list[tuple[bool, int, int, str]] = []
@@ -219,11 +219,11 @@ class BayesianTwoSampleDialog(_BayesianDialog):
             if column == response:
                 continue
             try:
-                levels = int(frame[column].nunique(dropna=True))
+                levels = int(frame[column].n_unique())
             except Exception:
                 continue
             if 2 <= levels <= self.MAX_GROUP_LEVELS:
-                scored.append((pd.api.types.is_numeric_dtype(frame[column]), levels, position, column))
+                scored.append((dtypes.is_numeric(frame[column].dtype), levels, position, column))
         scored.sort(key=lambda item: (item[0], item[1], item[2]))
         return frame, [column for *_prefix, column in scored]
 
@@ -252,11 +252,15 @@ class BayesianTwoSampleDialog(_BayesianDialog):
             if group not in frame.columns:
                 return []
             columns = [group, response] if response and response in frame.columns else [group]
-            subset = frame.loc[:, columns].copy()
+            subset = frame.select(columns)
             if response and response in subset.columns:
-                subset[response] = pd.to_numeric(subset[response], errors="coerce")
-                subset = subset.replace([np.inf, -np.inf], np.nan)
-            return sorted(subset.dropna()[group].astype(str).unique().tolist())
+                subset = subset.with_columns(
+                    pl.when(pl.col(response).cast(pl.Float64, strict=False).is_finite())
+                    .then(pl.col(response).cast(pl.Float64, strict=False))
+                    .otherwise(None)
+                    .alias(response)
+                )
+            return sorted(subset.drop_nulls().get_column(group).cast(pl.Utf8).unique().to_list())
         except Exception:
             return []
 
@@ -317,11 +321,10 @@ class BayesianTwoSampleDialog(_BayesianDialog):
             return sorted([selected_a, selected_b])
         return []
 
-    def _analysis_frame(self, group: str, levels: list[str]) -> pd.DataFrame:
+    def _analysis_frame(self, group: str, levels: list[str]) -> pl.DataFrame:
         frame = self.df
         try:
-            mask = frame[group].astype(str).isin(levels)
-            return frame.loc[mask].copy()
+            return frame.filter(pl.col(group).cast(pl.Utf8).is_in(levels))
         except Exception:
             return frame
 

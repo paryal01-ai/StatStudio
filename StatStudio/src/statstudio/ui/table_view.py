@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import pandas as pd
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, QModelIndex, QPoint, Qt, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QHeaderView, QMenu, QTableView, QToolTip, QWidget
 
+from statstudio.core import dtypes
 from statstudio.core.table import DataTable
 from statstudio.ui.table_model import DataFrameModel
 
@@ -208,24 +208,26 @@ class DataTableView(QTableView):
         self.scrollTo(self.data_model.index(rows[0], 0))
 
     def select_rows_by_id(self, row_ids) -> None:
-        frame = self.data_model.frame()
         wanted = set(row_ids)
-        rows = [position for position, index in enumerate(frame.index) if index in wanted]
+        rows = [position for position, row_id in enumerate(self.data_model._row_ids) if row_id in wanted]
         self._select_row_positions(rows)
 
     def select_all_rows(self) -> None:
-        self._select_row_positions(list(range(len(self.data_model.frame()))))
+        self._select_row_positions(list(range(self.data_model.frame().height)))
 
     def select_rows_matching(self, column: str, value: object) -> None:
         frame = self.data_model.frame()
         if column not in frame.columns:
             return
         series = frame[column]
-        if pd.isna(value):
-            mask = series.isna()
+        if dtypes.is_missing(value):
+            mask = series.is_null()
         else:
-            mask = series == value
-        rows = [position for position, flag in enumerate(mask.fillna(False).tolist()) if bool(flag)]
+            try:
+                mask = series == value
+            except Exception:
+                return
+        rows = [position for position, flag in enumerate(mask.fill_null(False).to_list()) if bool(flag)]
         self._select_row_positions(rows)
 
     def _cell_value(self, index: QModelIndex) -> tuple[str, object] | None:

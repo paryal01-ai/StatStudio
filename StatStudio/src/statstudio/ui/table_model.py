@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
-import numpy as np
-import pandas as pd
+import polars as pl
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 
+from statstudio.core import dtypes
 from statstudio.core.table import DataTable, format_value
 
 
@@ -18,7 +19,8 @@ class DataFrameModel(QAbstractTableModel):
     def __init__(self, table: DataTable, parent=None) -> None:
         super().__init__(parent)
         self.table = table
-        self._frame = pd.DataFrame()
+        self._frame = pl.DataFrame()
+        self._row_ids: list[Any] = []
         self._columns: list[str] = []
         self._virtual_rows = 100
         self._virtual_cols = 10
@@ -28,11 +30,12 @@ class DataFrameModel(QAbstractTableModel):
         self.beginResetModel()
         self.table.prune_row_states()
         self._frame = self.table.display_df()
+        self._row_ids = self.table.display_row_ids()
         self._columns = [c for c in self.table.columns if c not in self.table.hidden_columns]
         self.endResetModel()
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(self._frame) + self._virtual_rows
+        return 0 if parent.isValid() else self._frame.height + self._virtual_rows
 
     def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self._columns) + self._virtual_cols
@@ -56,7 +59,7 @@ class DataFrameModel(QAbstractTableModel):
         flags = super().flags(index)
         if not index.isValid():
             return flags
-        if index.row() >= len(self._frame) or index.column() >= len(self._columns):
+        if index.row() >= self._frame.height or index.column() >= len(self._columns):
             if self._can_edit_virtual():
                 flags |= Qt.ItemFlag.ItemIsEditable
             return flags
@@ -75,10 +78,7 @@ class DataFrameModel(QAbstractTableModel):
             while name in self.table.columns:
                 name = f"{base} ({suffix})"
                 suffix += 1
-            self.table.insert_column(
-                name,
-                pd.Series([None] * len(self.table.data), index=self.table.data.index, dtype=object),
-            )
+            self.table.insert_column(name, [None] * self.table.data.height)
         self.refresh()
         return True
 
@@ -88,26 +88,29 @@ class DataFrameModel(QAbstractTableModel):
         if col >= len(self._columns):
             if not self.ensure_columns(col):
                 return None
-        if row >= len(self._frame):
+        if row >= self._frame.height:
             self.table.ensure_rows(row + 1)
         self.refresh()
-        if row >= len(self._frame) or col >= len(self._columns):
+        if row >= self._frame.height or col >= len(self._columns):
             return None
-        return self._frame.index[row], self._columns[col]
+        return self._row_ids[row], self._columns[col]
 
     def _parse(self, column: str, text: str) -> Any:
         series = self.table.data[column]
-        if pd.api.types.is_datetime64_any_dtype(series):
-            return pd.to_datetime(text) if text else pd.NaT
-        if pd.api.types.is_integer_dtype(series):
+        dtype = series.dtype
+        if dtypes.is_temporal(dtype):
             if not text:
-                return np.nan
+                return None
+            return pl.Series([text]).str.to_datetime(strict=False).item()
+        if dtypes.is_integer(dtype):
+            if not text:
+                return None
             try:
                 return int(text)
             except ValueError:
                 return float(text)
-        if pd.api.types.is_numeric_dtype(series):
-            return float(text) if text else np.nan
+        if dtypes.is_numeric(dtype):
+            return float(text) if text else None
         return text
 
     def setData(self, index: QModelIndex, value: Any, role: int = Qt.ItemDataRole.EditRole) -> bool:
@@ -115,37 +118,32 @@ class DataFrameModel(QAbstractTableModel):
             return False
         row, col = index.row(), index.column()
         structure_before = None
-        if row >= len(self._frame) or col >= len(self._columns):
+        if row >= self._frame.height or col >= len(self._columns):
             structure_before = self.table.copy()
             materialized = self._materialize(row, col)
             if materialized is None:
                 return False
             label, column = materialized
-            row = list(self._frame.index).index(label)
+            row = self._row_ids.index(label)
             col = self._columns.index(column)
         column = self._columns[col]
         spec = self.table.specs.get(column)
         if spec is not None and spec.formula:
             return False
-        label = self._frame.index[row]
+        label = self._row_ids[row]
         text = str(value).strip() if value is not None else ""
         try:
             parsed = self._parse(column, text)
         except Exception:
             return False
-        old = self.table.data.at[label, column]
-        if pd.api.types.is_integer_dtype(self.table.data[column]):
-            if isinstance(parsed, float):
-                if np.isnan(parsed):
-                    return False
-                if parsed.is_integer():
-                    parsed = int(parsed)
-                else:
-                    self.table.data[column] = self.table.data[column].astype(float)
-        self.table.data.at[label, column] = parsed
+        old = self._frame[column][row]
+        if dtypes.is_integer(self.table.data[column].dtype) and isinstance(parsed, float):
+            if math.isnan(parsed):
+                return False
+            if parsed.is_integer():
+                parsed = int(parsed)
+        self.table.set_cells([(label, column, parsed)], parse=False)
         self.table.formula_errors.pop(column, None)
-        self.table.modified = True
-        self.table.recompute_formulas()
         self.refresh()
         if structure_before is not None:
             self.structure_changed.emit(structure_before)
@@ -154,11 +152,9 @@ class DataFrameModel(QAbstractTableModel):
         return True
 
     def set_cell(self, row_id: Any, column: str, value: Any) -> bool:
-        if column not in self.table.data.columns or row_id not in self.table.data.index:
+        if column not in self.table.columns or row_id not in self._row_ids:
             return False
-        self.table.data.at[row_id, column] = value
-        self.table.modified = True
-        self.table.recompute_formulas()
+        self.table.set_cells([(row_id, column, value)], parse=False)
         self.refresh()
         return True
 
@@ -168,20 +164,20 @@ class DataFrameModel(QAbstractTableModel):
         row, col = index.row(), index.column()
         if row < 0 or col < 0:
             return None
-        if row >= len(self._frame) or col >= len(self._columns):
+        if row >= self._frame.height or col >= len(self._columns):
             if role == Qt.ItemDataRole.DisplayRole:
                 return ""
             return None
         column = self._columns[col]
-        value = self._frame.iloc[row][column]
-        row_id = self._frame.index[row]
+        value = self._frame[column][row]
+        row_id = self._row_ids[row]
         state = self.table.row_state(row_id)
         color = state.get("color")
         if role == Qt.ItemDataRole.DisplayRole:
             spec = self.table.specs.get(column)
             return format_value(spec, value)
         if role == Qt.ItemDataRole.TextAlignmentRole:
-            if pd.api.types.is_numeric_dtype(self._frame[column]):
+            if dtypes.is_numeric(self._frame.schema[column]):
                 return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         if role == Qt.ItemDataRole.BackgroundRole:
@@ -243,9 +239,9 @@ class DataFrameModel(QAbstractTableModel):
                 if section >= len(self._columns):
                     return f"Column {len(self.table.columns) + section - len(self._columns) + 1}"
             if orientation == Qt.Orientation.Vertical and section >= 0:
-                if section >= len(self._frame):
+                if section >= self._frame.height:
                     return str(section + 1)
-                row_id = self._frame.index[section]
+                row_id = self._row_ids[section]
                 state = self.table.row_state(row_id)
                 marks = []
                 if state.get("excluded"):
@@ -254,8 +250,8 @@ class DataFrameModel(QAbstractTableModel):
                     marks.append("H")
                 return f"{section + 1} {''.join(marks)}".strip()
         if role == Qt.ItemDataRole.ToolTipRole and orientation == Qt.Orientation.Vertical:
-            if 0 <= section < len(self._frame):
-                row_id = self._frame.index[section]
+            if 0 <= section < self._frame.height:
+                row_id = self._row_ids[section]
                 state = self.table.row_state(row_id)
                 pieces = [f"Row {row_id}"]
                 if state.get("label"):
@@ -276,7 +272,7 @@ class DataFrameModel(QAbstractTableModel):
         return None
 
     def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
-        if self._frame.empty or column < 0 or column >= len(self._columns):
+        if self._frame.height == 0 or column < 0 or column >= len(self._columns):
             return
         self.apply_sort([(self._columns[column], order == Qt.SortOrder.AscendingOrder)])
 
@@ -292,7 +288,7 @@ class DataFrameModel(QAbstractTableModel):
         return None
 
     def row_ids(self, rows: list[int]) -> list[Any]:
-        return [self._frame.index[row] for row in rows if 0 <= row < len(self._frame)]
+        return [self._row_ids[row] for row in rows if 0 <= row < self._frame.height]
 
-    def frame(self) -> pd.DataFrame:
+    def frame(self) -> pl.DataFrame:
         return self._frame
