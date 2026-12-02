@@ -271,7 +271,7 @@ def analyze_mixture(table: DataTable, response: str, order: int = 1) -> Analysis
         "Runs": data.height,
         "Components": len(components),
         "R-squared": model.rsquared,
-        "R-squared adjusted": model.rsquared_adj,
+        "Adjusted R-squared": model.rsquared_adj,
         "AIC": model.aic,
         "BIC": model.bic,
     }]))

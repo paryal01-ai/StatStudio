@@ -222,7 +222,7 @@ def arima_forecast(
     future_index = list(range(len(series), len(series) + steps))
     forecast_table = pl.DataFrame(
         {
-            "Index": future_index,
+            "Observation": future_index,
             "Forecast": mean,
             "CI Low": conf[:, 0],
             "CI High": conf[:, 1],

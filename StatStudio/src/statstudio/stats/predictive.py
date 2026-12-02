@@ -572,8 +572,9 @@ def _shap_matrix(
                     if probabilities.ndim == 2 and probabilities.shape[1] >= 2:
                         return probabilities[:, -1]
                     return probabilities
-            explainer = shap.Explainer(predict_fn, sample)
-            explanation = explainer(sample)
+            explainer_sample = sample.to_numpy() if isinstance(sample, pl.DataFrame) else sample
+            explainer = shap.Explainer(predict_fn, explainer_sample)
+            explanation = explainer(explainer_sample)
             base_values = getattr(explanation, "base_values", None)
             raw = explanation
     except Exception:

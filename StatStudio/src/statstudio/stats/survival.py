@@ -10,6 +10,15 @@ from scipy import stats
 from statstudio.core import dtypes
 from statstudio.stats.common import p_stars
 from statstudio.stats.results import AnalysisResult
+def _predictor_design(frame: pl.DataFrame, predictors: list[str]) -> pl.DataFrame:
+    frames = []
+    for column in predictors:
+        series = frame[column]
+        if dtypes.is_numeric(series.dtype) and not dtypes.is_boolean(series.dtype):
+            frames.append(series.cast(pl.Float64, strict=False).alias(column).to_frame())
+        else:
+            frames.append(series.cast(pl.Utf8).to_dummies(drop_first=True, separator="_"))
+    return pl.concat(frames, how="horizontal") if frames else pl.DataFrame()
 
 
 def _metric_frame(rows: list[tuple[Any, Any]]) -> pl.DataFrame:
@@ -282,7 +291,7 @@ def cox_regression(
         raise ValueError("No valid non-negative survival times.")
     if len(frame) < len(predictors) + 2:
         raise ValueError("Not enough complete observations.")
-    design = frame.select(predictors).to_dummies(drop_first=True, separator="_").cast(pl.Float64)
+    design = _predictor_design(frame, predictors).cast(pl.Float64)
     design = design.select([column for column in design.columns if design[column].n_unique() > 1])
     if design.width == 0:
         raise ValueError("Predictors have no variation.")
@@ -528,7 +537,7 @@ def weibull_aft(
     if len(frame) < 5:
         raise ValueError("At least five positive failure times are required.")
     if predictors:
-        dummies = frame.select(predictors).to_dummies(drop_first=True, separator="_").cast(pl.Float64)
+        dummies = _predictor_design(frame, predictors).cast(pl.Float64)
         design = pl.DataFrame({"Intercept": np.ones(len(frame), dtype=float)}).hstack(dummies)
     else:
         design = pl.DataFrame({"Intercept": np.ones(len(frame), dtype=float)})

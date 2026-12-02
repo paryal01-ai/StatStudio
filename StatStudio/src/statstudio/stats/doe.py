@@ -1053,16 +1053,26 @@ def design_diagnostics(table: DataTable) -> AnalysisResult:
     columns = list(lc.columns)
     values = lc.to_numpy().astype(float)
     corr = _abs_correlation(values)
-    np.fill_diagonal(corr, 0.0)
-    max_corr = float(np.nanmax(corr)) if corr.size else np.nan
+    off_diagonal = corr.copy()
+    np.fill_diagonal(off_diagonal, 0.0)
+    max_corr = float(np.nanmax(off_diagonal)) if off_diagonal.size else np.nan
     worst = None
-    if corr.size:
-        flat_index = int(np.nanargmax(corr))
-        row_index, column_index = np.unravel_index(flat_index, corr.shape)
-        worst = (columns[row_index], columns[column_index])
+    if off_diagonal.size:
+        search = off_diagonal.copy()
+        np.fill_diagonal(search, -np.inf)
+        flat_index = int(np.nanargmax(search))
+        row_index, column_index = np.unravel_index(flat_index, search.shape)
+        worst = (columns[row_index], columns[column_index]) if np.isfinite(search[row_index, column_index]) else None
+    plot_corr = corr.copy()
+    zero_variance = np.isclose(values.std(axis=0), 0.0)
+    plot_corr[zero_variance, :] = np.nan
+    plot_corr[:, zero_variance] = np.nan
+    np.fill_diagonal(plot_corr, 1.0)
+    if np.any(zero_variance):
+        plot_corr[np.diag_indices_from(plot_corr)] = np.where(zero_variance, np.nan, 1.0)
     matrix_dict = {
         columns[row_index]: {
-            columns[column_index]: float(corr[row_index, column_index])
+            columns[column_index]: float(plot_corr[row_index, column_index])
             for column_index in range(len(columns))
         }
         for row_index in range(len(columns))

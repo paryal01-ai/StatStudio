@@ -907,6 +907,11 @@ def _add_mixed_extras(result: AnalysisResult, fit, model, frame: pl.DataFrame, r
     try:
         tests = fit.wald_test_terms(skip_single=False).table
         tests = tests.reset_index().rename(columns={"index": "Effect"})
+        for column in ("statistic", "pvalue"):
+            if column in tests:
+                tests[column] = tests[column].map(
+                    lambda value: float(np.asarray(value).ravel()[0]) if np.size(value) else np.nan
+                )
         tests["Effect"] = tests["Effect"].map(display_formula)
         tests["Significance"] = tests["pvalue"].map(p_stars) if "pvalue" in tests else ""
         result.add_table("Fixed Effects Tests (Wald)", pl.from_pandas(tests))
