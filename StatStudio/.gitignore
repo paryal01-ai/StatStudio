@@ -22,3 +22,7 @@ htmlcov/
 /PYPI/
 /validation/
 /opencode.json
+
+# Roadmap / planning docs (keep local)
+/ROADMAP.md
+/BAYESIAN_ROADMAP.md
