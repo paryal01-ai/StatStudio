@@ -66,7 +66,8 @@ def _crosstab(frame: pl.DataFrame, row: str, column: str) -> tuple[pl.DataFrame,
         table = table.sort(row)
     except Exception:
         pass
-    value_columns = [name for name in table.columns if name != row]
+    value_columns = sorted((name for name in table.columns if name != row), key=str)
+    table = table.select([row] + value_columns)
     return table, value_columns, table.select(value_columns).to_numpy()
 
 
@@ -202,7 +203,7 @@ def two_sample_t_test(
         pl.col(value).min().alias("Min"),
         pl.col(value).median().alias("Median"),
         pl.col(value).max().alias("Max"),
-    )
+    ).sort(group)
     result.add_table("Group Summary", group_summary)
     result.add_plot("box", {"column": value, "group": group}, title=f"{value} by {group}", data=df)
     result.summary = (
@@ -284,7 +285,7 @@ def anova_oneway(
         pl.col(response).min().alias("Min"),
         pl.col(response).median().alias("Median"),
         pl.col(response).max().alias("Max"),
-    )
+    ).sort(factor)
     result = AnalysisResult(
         title=f"One-Way ANOVA: {response} by {factor}",
         analysis_type="anova",
@@ -814,11 +815,11 @@ def two_way_anova(
     residual_ss = float(anova.loc[residual_mask, "sum_sq"].sum())
     anova["Partial Eta Squared"] = (anova["sum_sq"] / (anova["sum_sq"] + residual_ss)).where(~residual_mask)
     anova["Significance"] = anova["PR(>F)"].map(p_stars) if "PR(>F)" in anova else ""
-    means = frame.group_by([factor1, factor2], maintain_order=True).agg(
+    means = frame.group_by([factor1, factor2]).agg(
         pl.len().alias("N"),
         pl.col(response).mean().alias("Mean"),
         pl.col(response).std().alias("Std Dev"),
-    )
+    ).sort([factor1, factor2])
     result = AnalysisResult(
         title=f"Two-Way ANOVA: {response}",
         analysis_type="two_way_anova",
@@ -1316,7 +1317,7 @@ def mood_median_test(df: pl.DataFrame, response: str, factor: str) -> AnalysisRe
         .with_columns(pl.col(response).cast(pl.Float64, strict=False))
         .drop_nulls()
     )
-    levels = frame[factor].unique(maintain_order=True).to_list()
+    levels = frame[factor].unique().sort().to_list()
     groups = [
         frame.filter(pl.col(factor) == level)[response].to_numpy()
         for level in levels

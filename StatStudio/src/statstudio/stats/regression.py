@@ -655,6 +655,9 @@ def logistic_regression(
         .fill_null(0)
         .sort("Actual")
     )
+    classification = classification.select(
+        ["Actual"] + sorted((c for c in classification.columns if c != "Actual"), key=str)
+    )
     result.add_table("Classification (threshold 0.5)", classification)
     accuracy = float(np.mean((predicted >= threshold) == actual))
     pseudo = 1 - (model.llf / model.llnull) if model.llnull else np.nan
