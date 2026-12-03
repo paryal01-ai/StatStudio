@@ -4108,9 +4108,9 @@ class MainWindow(QMainWindow):
             "reliability analysis; quality, SPC, and measurement systems; design of experiments "
             "and optimization; Bayesian modeling; predictive machine learning; interactive "
             "graphs; reports and export; Python scripting and automation.</p>"
-            "<p><b>Built with:</b> Python 3.11+, PySide6, NumPy, polars, SciPy, statsmodels, "
-            "scikit-learn, Matplotlib, and Plotly. Optional: PyMC/ArviZ, YDF, pyreadstat, "
-            "and xlrd.</p>"
+            "<p><b>Built with:</b> Python 3.11+, PySide6, polars, NumPy, SciPy, statsmodels, "
+            "scikit-learn, Matplotlib, Plotly, pyreadstat, pyarrow, openpyxl, pyodbc, "
+            "and keyring. Optional: PyMC/ArviZ, YDF, SHAP, and xlrd.</p>"
             "<p>Press F1 for searchable feature help. See the README for optional dependencies "
             "and current limitations.</p>",
         )
