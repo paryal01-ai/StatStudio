@@ -1422,7 +1422,7 @@ def _fit_custom_model(
         elif factor.role == "categorical" and factor.name in data.columns:
             casts.append(pl.col(factor.name).cast(pl.Utf8))
     casts.append(pl.col(response).cast(pl.Float64, strict=False))
-    data = data.with_columns(casts).drop_nulls()
+    data = data.with_columns(casts).drop_nulls().drop_nans()
     if data.height < 2:
         raise ValueError("Enter at least two response values before fitting the design model.")
     rows = data.to_dicts()

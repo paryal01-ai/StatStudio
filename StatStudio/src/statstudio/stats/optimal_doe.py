@@ -244,7 +244,7 @@ def analyze_mixture(table: DataTable, response: str, order: int = 1) -> Analysis
     selected = components + [response]
     data = frame.select(
         [pl.col(name).cast(pl.Float64, strict=False).alias(name) for name in selected]
-    ).drop_nulls()
+    ).drop_nulls().drop_nans()
     values = data.select(components).to_numpy().astype(float)
     labels = list(components)
     columns = [values[:, index] for index in range(values.shape[1])]

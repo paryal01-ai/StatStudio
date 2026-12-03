@@ -494,7 +494,7 @@ def _coded_frame(table: DataTable, factors: Sequence[Factor], response: str) -> 
     expressions.append(pl.col(response).cast(pl.Float64, strict=False).alias(response))
     if "Block" in frame.columns:
         expressions.append(pl.col("Block").cast(pl.Utf8).alias("Block"))
-    return frame.select(expressions).drop_nulls()
+    return frame.select(expressions).drop_nulls().drop_nans()
 
 
 def _model_terms(
@@ -1027,7 +1027,7 @@ def _design_matrix(table: DataTable) -> tuple[pl.DataFrame, list[str]]:
             )
         else:
             expressions.append(pl.lit(0.0).alias(factor.name))
-    coded = frame.select(expressions).drop_nulls()
+    coded = frame.select(expressions).drop_nulls().drop_nans()
     return coded, [f.name for f in factors]
 
 

@@ -214,7 +214,13 @@ class DataTable:
                 if original in specs
             }
         provided_ids = getattr(df, "_statstudio_row_ids", None)
+        existing_ids: list[int] | None = None
         if ROW_ID in column_names:
+            if not is_lazy:
+                try:
+                    existing_ids = [int(value) for value in work[ROW_ID].to_list()]
+                except (TypeError, ValueError):
+                    existing_ids = None
             work = work.drop(ROW_ID)
         ids: list[int] | None = None
         if not is_lazy and provided_ids is not None and len(provided_ids) == work.height:
@@ -222,6 +228,8 @@ class DataTable:
                 ids = [int(value) for value in provided_ids]
             except (TypeError, ValueError):
                 ids = None
+        if ids is None and existing_ids is not None and len(existing_ids) == work.height:
+            ids = existing_ids
         if ids is not None:
             work = work.with_columns(pl.Series(ROW_ID, ids, dtype=pl.Int64))
         else:
@@ -971,7 +979,8 @@ def add_rows(target: "DataTable", count: int) -> None:
         return
     columns: dict[str, Any] = {}
     schema = target._df.schema
-    start = target._df.height
+    existing = target._df[ROW_ID].to_list()
+    start = (max(existing) + 1) if existing else 0
     new_ids = list(range(start, start + count))
     columns[ROW_ID] = pl.Series(ROW_ID, new_ids, dtype=pl.Int64)
     for column_name in target.columns:

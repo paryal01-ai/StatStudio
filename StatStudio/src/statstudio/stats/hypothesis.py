@@ -55,7 +55,7 @@ def _clean_two_groups(df: pl.DataFrame, value: str, group: str) -> tuple[pl.Data
     frame = (
         df.select([value, group])
         .with_columns(pl.col(value).cast(pl.Float64, strict=False))
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     levels = frame[group].unique(maintain_order=True).to_list()
     if len(levels) < 2:
@@ -103,7 +103,7 @@ def _mixed_frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
 
 
 def one_sample_t_test(df: pl.DataFrame, column: str, mu: float = 0.0, alternative: str = "two-sided") -> AnalysisResult:
-    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().drop_nans().to_numpy()
     if len(values) < 2:
         raise ValueError("At least two observations are required.")
     statistic, pvalue = stats.ttest_1samp(values, mu, alternative=alternative)
@@ -234,7 +234,7 @@ def paired_t_test(df: pl.DataFrame, column1: str, column2: str, alternative: str
     frame = (
         df.select([column1, column2])
         .with_columns([pl.col(column).cast(pl.Float64, strict=False) for column in (column1, column2)])
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     if len(frame) < 2:
         raise ValueError("At least two complete pairs are required.")
@@ -286,7 +286,7 @@ def anova_oneway(
     frame = (
         df.select([response, factor])
         .with_columns(pl.col(response).cast(pl.Float64, strict=False))
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     if frame[factor].n_unique() < 2:
         raise ValueError("The factor must contain at least two levels.")
@@ -451,7 +451,7 @@ def kruskal_test(df: pl.DataFrame, response: str, factor: str) -> AnalysisResult
     frame = (
         df.select([response, factor])
         .with_columns(pl.col(response).cast(pl.Float64, strict=False))
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     groups = _group_values(frame, response, factor)
     if len(groups) < 2:
@@ -517,7 +517,7 @@ def wilcoxon_test(df: pl.DataFrame, column1: str, column2: str, alternative: str
     frame = (
         df.select([column1, column2])
         .with_columns([pl.col(column).cast(pl.Float64, strict=False) for column in (column1, column2)])
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     if len(frame) < 2:
         raise ValueError("At least two complete pairs are required.")
@@ -550,7 +550,7 @@ def wilcoxon_test(df: pl.DataFrame, column1: str, column2: str, alternative: str
 
 
 def chi_square_test(df: pl.DataFrame, row: str, column: str) -> AnalysisResult:
-    frame = df.select([row, column]).drop_nulls()
+    frame = df.select([row, column]).drop_nulls().drop_nans()
     table, value_columns, matrix = _crosstab(frame, row, column)
     if table.height < 2 or len(value_columns) < 2:
         raise ValueError("The two columns must each contain at least two levels.")
@@ -603,7 +603,7 @@ def proportion_test(
     null_proportion: float = 0.5,
     group: str | None = None,
 ) -> AnalysisResult:
-    frame = df.select([column] + ([group] if group else [])).drop_nulls()
+    frame = df.select([column] + ([group] if group else [])).drop_nulls().drop_nans()
     mask = _matches_value(frame[column], success)
     count = int(mask.sum())
     nobs = len(frame)
@@ -670,7 +670,7 @@ def proportion_test(
 
 
 def normality_test(df: pl.DataFrame, column: str) -> AnalysisResult:
-    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().drop_nans().to_numpy()
     if len(values) < 3:
         raise ValueError("At least three observations are required.")
     rows = []
@@ -737,7 +737,7 @@ def levene_test(df: pl.DataFrame, response: str, factor: str) -> AnalysisResult:
     frame = (
         df.select([response, factor])
         .with_columns(pl.col(response).cast(pl.Float64, strict=False))
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     groups = _group_values(frame, response, factor)
     if len(groups) < 2:
@@ -775,7 +775,7 @@ def fit_y_by_x(df: pl.DataFrame, response: str, factor: str, robust: bool = Fals
     if response not in df.columns or factor not in df.columns:
         raise KeyError("Response or X column missing.")
     numeric_x = dtypes.is_numeric(df.schema[factor]) and not dtypes.is_boolean(df.schema[factor])
-    if numeric_x and df[factor].drop_nulls().n_unique() > 10:
+    if numeric_x and df[factor].drop_nulls().drop_nans().n_unique() > 10:
         from statstudio.stats import regression
 
         result = regression.linear_regression(df, response, [factor], interactions=False, robust=robust)
@@ -812,7 +812,7 @@ def two_way_anova(
     frame = (
         df.select([response, factor1, factor2])
         .with_columns(pl.col(response).cast(pl.Float64, strict=False))
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     if frame[factor1].n_unique() < 2 or frame[factor2].n_unique() < 2:
         raise ValueError("Each factor must contain at least two levels.")
@@ -888,7 +888,7 @@ def repeated_measures_anova(
     frame = (
         df.select(columns)
         .with_columns(pl.col(response).cast(pl.Float64, strict=False))
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     try:
         model = AnovaRM(frame.to_pandas(), response, subject, within=within).fit()
@@ -918,7 +918,7 @@ def repeated_measures_anova(
 
 
 def contingency_table(df: pl.DataFrame, row: str, column: str) -> AnalysisResult:
-    frame = df.select([row, column]).drop_nulls()
+    frame = df.select([row, column]).drop_nulls().drop_nans()
     table, value_columns, matrix = _crosstab(frame, row, column)
     if table.height < 2 or len(value_columns) < 2:
         raise ValueError("Both columns must contain at least two levels.")
@@ -994,7 +994,7 @@ def posthoc_test(
     frame = (
         df.select([response, factor])
         .with_columns(pl.col(response).cast(pl.Float64, strict=False))
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     levels = frame[factor].unique(maintain_order=True).to_list()
     if len(levels) < 2:
@@ -1297,7 +1297,7 @@ def _steel_dwass_test(levels: list[Any], groups: dict[Any, np.ndarray], alpha: f
 
 
 def sign_test(df: pl.DataFrame, column: str, hypothesized_median: float = 0.0, alternative: str = "two-sided") -> AnalysisResult:
-    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().drop_nans().to_numpy()
     above = int(np.sum(values > hypothesized_median))
     below = int(np.sum(values < hypothesized_median))
     n = above + below
@@ -1316,7 +1316,7 @@ def sign_test(df: pl.DataFrame, column: str, hypothesized_median: float = 0.0, a
 
 
 def one_sample_wilcoxon(df: pl.DataFrame, column: str, hypothesized_median: float = 0.0, alternative: str = "two-sided") -> AnalysisResult:
-    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().drop_nans().to_numpy()
     statistic, pvalue = stats.wilcoxon(values - hypothesized_median, alternative=alternative)
     result = AnalysisResult(title=f"One-Sample Wilcoxon: {column}", analysis_type="one_sample_wilcoxon", params={"column": column, "hypothesized_median": hypothesized_median, "alternative": alternative})
     result.add_table("Test", pl.DataFrame([{"N": len(values), "Statistic": statistic, "p-value": pvalue, "Significance": p_stars(pvalue)}]))
@@ -1328,7 +1328,7 @@ def mood_median_test(df: pl.DataFrame, response: str, factor: str) -> AnalysisRe
     frame = (
         df.select([response, factor])
         .with_columns(pl.col(response).cast(pl.Float64, strict=False))
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     levels = frame[factor].unique().sort().to_list()
     groups = [
@@ -1357,7 +1357,7 @@ def friedman_test(df: pl.DataFrame, columns: Sequence[str]) -> AnalysisResult:
     frame = (
         df.select(columns)
         .with_columns([pl.col(column).cast(pl.Float64, strict=False) for column in columns])
-        .drop_nulls()
+        .drop_nulls().drop_nans()
     )
     statistic, pvalue = stats.friedmanchisquare(*[frame[c].to_numpy() for c in columns])
     result = AnalysisResult(title="Friedman Test", analysis_type="friedman", params={"columns": list(columns)})
@@ -1367,7 +1367,7 @@ def friedman_test(df: pl.DataFrame, columns: Sequence[str]) -> AnalysisResult:
 
 
 def runs_test(df: pl.DataFrame, column: str) -> AnalysisResult:
-    values = df[column].cast(pl.Float64, strict=False).drop_nulls().to_numpy()
+    values = df[column].cast(pl.Float64, strict=False).drop_nulls().drop_nans().to_numpy()
     if len(values) < 3:
         raise ValueError("At least three observations are required.")
     median = float(np.median(values))

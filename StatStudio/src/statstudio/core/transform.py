@@ -177,7 +177,10 @@ def replace_missing(
     if column not in table.data.columns:
         raise TransformError(f"Unknown column: {column}")
     result = table.copy()
-    values = _declared_values(result, column).fill_null(value)
+    declared = _declared_values(result, column)
+    values = declared.fill_null(value)
+    if declared.dtype in (pl.Float32, pl.Float64):
+        values = values.fill_nan(value)
     if new_name:
         result.add_column(new_name, values)
     else:

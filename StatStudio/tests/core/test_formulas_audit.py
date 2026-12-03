@@ -127,3 +127,42 @@ def test_join_rejects_ambiguous_key_arguments():
     right = DataTable(pl.DataFrame({"k": [1], "b": [3]}), "R")
     with pytest.raises(JoinError):
         merge_tables(left, right, on=["k"], left_on=["k"], right_on=["k"])
+
+
+def test_logical_and_or_treat_nan_as_missing():
+    frame = pl.DataFrame({"x": [1.0, 0.0, np.nan, 2.0], "y": [2.0, 2.0, 2.0, 0.0]})
+    result = evaluate_formula(frame, 'col("x") and col("y")')
+    assert result.tolist() == [True, False, None, False]
+    result = evaluate_formula(frame, 'col("x") or col("y")')
+    assert result.tolist() == [True, True, None, True]
+
+
+def test_if_missing_replaces_nan():
+    frame = pl.DataFrame({"x": [1.0, np.nan, None, 2.0]})
+    result = evaluate_formula(frame, 'if_missing(col("x"), 0)')
+    assert result.tolist() == [1.0, 0.0, 0.0, 2.0]
+
+
+def test_replace_missing_replaces_nan():
+    from statstudio.core.transform import replace_missing
+
+    table = DataTable(pl.DataFrame({"x": [1.0, np.nan, None, 2.0]}), "T")
+    replaced = replace_missing(table, "x", 99)
+    assert replaced.data["x"].to_list() == [1.0, 99.0, 99.0, 2.0]
+
+
+def test_add_rows_after_delete_has_no_id_collision():
+    table = DataTable(pl.DataFrame({"a": [1, 2, 3, 4, 5]}), "T")
+    delete_rows(table, [2])
+    add_rows(table, 1)
+    ids = table.data._statstudio_row_ids
+    assert len(ids) == len(set(ids))
+
+
+def test_copy_preserves_row_ids_after_delete():
+    table = DataTable(pl.DataFrame({"a": [1, 2, 3, 4, 5]}), "T")
+    delete_rows(table, [2])
+    table.excluded_rows = {4}
+    copied = table.copy()
+    assert copied.data._statstudio_row_ids == [0, 1, 3, 4]
+    assert copied.excluded_rows == {4}

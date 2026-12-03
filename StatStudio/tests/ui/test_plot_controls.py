@@ -57,6 +57,26 @@ def test_plot_uses_splitter_and_preferred_size_policy(app):
         view.deleteLater()
 
 
+def test_plot_has_horizontal_resize_handle(app):
+    view, _result, _frame = _histogram_view(app)
+    try:
+        entry = view._plot_views[0]
+        handle = entry["width_handle"]
+        assert handle is not None
+        assert not hasattr(entry["canvas"], "_statstudio_fixed_width")
+        handle.apply_width(900)
+        assert entry["canvas"].minimumWidth() == 900
+        assert entry["canvas"].maximumWidth() == 900
+        assert entry["canvas"]._statstudio_fixed_width == 900
+        old_canvas = entry["canvas"]
+        view._render_plot_body(entry)
+        rebuilt = entry["canvas"]
+        assert rebuilt is not old_canvas
+        assert getattr(rebuilt, "_statstudio_fixed_width", None) == 900
+    finally:
+        view.deleteLater()
+
+
 def test_bins_slider_updates_plot_and_reports_change(app):
     changes: list = []
     view, result, _frame = _histogram_view(app, changes)

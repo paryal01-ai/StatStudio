@@ -167,21 +167,10 @@ class TableDocument(QWidget):
         if spec is not None and spec.formula:
             self.formula_edit.setPlainText(spec.formula)
             return
-        row_ids = self.view.model().row_ids([index.row()])
-        if not row_ids:
-            self.formula_edit.clear()
-            return
-        row_id = row_ids[0]
-        frame = self.table.data
-        if column in frame.columns:
-            try:
-                position = int(row_id)
-            except (TypeError, ValueError):
-                position = None
-            if position is not None and 0 <= position < frame.height:
-                self.formula_edit.setPlainText(format_value(spec, frame[column][position]))
-            else:
-                self.formula_edit.clear()
+        row = index.row()
+        frame = self.view.model().frame()
+        if column in frame.columns and 0 <= row < frame.height:
+            self.formula_edit.setPlainText(format_value(spec, frame[column][row]))
         else:
             self.formula_edit.clear()
 

@@ -730,7 +730,7 @@
       ],
       "expected": [
         "The preview and report show a scatter plot with Temperature on X, Strength on Y, and Machine colors.",
-        "The plot heading has Edit, Brush, Reset View, and subset controls where applicable.",
+        "The plot heading has Edit, Brush Selection, Reset View, and subset controls where applicable.",
         "The graph is saved as a rerunnable report and can be exported as HTML, PNG, SVG, PDF, or Word."
       ],
       "troubleshooting": [
@@ -10519,7 +10519,7 @@
       "menu_path": "Report plot toolbar",
       "steps": [
         "Open the plot report or graph page.",
-        "Click a plotted point to select its source row, or click Brush and drag a box around a region.",
+        "Click a plotted point to select its source row, or click Brush Selection and drag a box around a region.",
         "Confirm that the linked source table highlights the selected rows.",
         "Click Create Subset to create a new table from the selected rows.",
         "Enter a Boolean expression such as col(\"Machine\") == \"M1\" in Filter plots, e.g. col(\"x\") > 5, then click Apply Filter or press Enter.",
@@ -10575,12 +10575,12 @@
       "prerequisites": [
         "Open a result or graph report that contains at least one plot.",
         "For linked selection and Create Subset, the report must have an available source data table with row identities.",
-        "For brushing, the plot must expose brushable point collections; bar, heatmap, and some summary plots may not provide a Brush control.",
+        "For brushing, the plot must map rows to artists; point plots, histograms, bars, and box plots provide a Brush Selection control, while heatmaps and some summary plots may not.",
         "For report-level filtering, know the column names to use in the Boolean filter expression."
       ],
       "field_notes": [
         {
-          "field": "Brush",
+          "field": "Brush Selection",
           "guidance": "Checkable tool; when active, drag a rectangular box on the plot to select all row identities inside it. Clicking individual points also selects rows."
         },
         {
@@ -10625,8 +10625,8 @@
           "fix": "Use a Boolean expression over existing columns, for example col(\"Machine\") == \"M1\", and check parentheses and quoted column names."
         },
         {
-          "problem": "The Brush control is missing or disabled.",
-          "fix": "Brush is available only for plots with brushable point collections; use a scatter, bubble, strip, or similar point plot, or select rows in the linked table."
+          "problem": "The Brush Selection control is missing or disabled.",
+          "fix": "Brush Selection is available for plots that map rows to artists (scatter, bubble, strip, histogram, bar, and box plots); otherwise select rows in the linked table."
         },
         {
           "problem": "A plot shows Plot unavailable after a column change.",
@@ -10639,7 +10639,7 @@
         "Export the filtered report as HTML, PDF, or Word, or export individual plots as PNG or SVG.",
         "Re-run the analysis after editing source data to refresh plots and results."
       ],
-      "example": "On the Graph \u2014 Manufacturing page, click Brush and drag around high-Strength points, confirm the Selected count and linked table highlight, then click Create Subset to create a focused table. Apply the report filter col(\"Machine\") == \"M1\" and export the filtered plots."
+      "example": "On the Graph \u2014 Manufacturing page, click Brush Selection and drag around high-Strength points, confirm the Selected count and linked table highlight, then click Create Subset to create a focused table. Apply the report filter col(\"Machine\") == \"M1\" and export the filtered plots."
     },
     {
       "id": "reports",
@@ -10651,7 +10651,7 @@
         "Select the source table in the Data Tables tree or its table window.",
         "Run an analysis from Analyze, a design from DOE, or a plot from Graph; the result opens in a report window.",
         "Tables marked for reporting are shown; use Filter plots with a Boolean expression and click Apply Filter or Clear Filter.",
-        "Use the plot +/- toggle to collapse or expand a plot and include or exclude it from report exports, and use Brush or Create Subset for row-level work.",
+        "Use the plot +/- toggle to collapse or expand a plot and include or exclude it from report exports, and use Brush Selection or Create Subset for row-level work.",
         "Click Re-run to recompute a live report, or choose Tools > Re-run Stale Reports... to refresh all stale reports.",
         "Choose File > Save Project or press Ctrl+S; saved reports appear under Reports in the Project tree.",
         "Double-click a report in the Project tree to reopen it; replayable analyses reopen as editable live reports, while others open as saved HTML.",

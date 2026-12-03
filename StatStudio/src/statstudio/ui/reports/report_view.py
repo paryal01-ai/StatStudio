@@ -131,6 +131,7 @@ class CopyableTableWidget(QTableWidget):
         full_frame: pl.DataFrame | None = None,
         parent: QWidget | None = None,
         title: str = "Table",
+        sortable: bool = True,
     ) -> None:
         super().__init__(frame.height, len(frame.columns), parent)
         self.frame = frame
@@ -153,7 +154,7 @@ class CopyableTableWidget(QTableWidget):
                 self.setItem(row, col, QTableWidgetItem(text))
         self.verticalHeader().setVisible(False)
         self.setWordWrap(False)
-        self.setSortingEnabled(True)
+        self.setSortingEnabled(sortable)
         self._apply_compact_font()
         self.fit_to_contents()
 
@@ -289,6 +290,48 @@ class PlotResizeHandle(QWidget):
 
     def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
         self._start_y = None
+        super().mouseReleaseEvent(event)
+
+
+class PlotWidthHandle(QWidget):
+    """Thin draggable handle that changes a plot canvas's width."""
+
+    def __init__(self, target: QWidget, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._target = target
+        self._start_x: float | None = None
+        self._start_width = 0
+        self.setFixedWidth(8)
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setToolTip("Drag to resize this plot horizontally")
+        self.setStyleSheet("background:#e4e8ee; border-radius:3px;")
+
+    def apply_width(self, width: int) -> None:
+        width = max(320, min(4000, int(width)))
+        self._target.setFixedWidth(width)
+        try:
+            self._target._statstudio_fixed_width = width
+        except Exception:
+            pass
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._start_x = event.globalPosition().x()
+            self._start_width = self._target.width()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
+        if self._start_x is None:
+            super().mouseMoveEvent(event)
+            return
+        delta = event.globalPosition().x() - self._start_x
+        self.apply_width(self._start_width + delta)
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        self._start_x = None
         super().mouseReleaseEvent(event)
 
 
@@ -497,11 +540,16 @@ class ReportView(QWidget):
             )
             self._append_content(summary)
         self._table_sections = {}
+        panel_plot_ids = {id(panel.plot) for panel in self.result.panels if panel.plot is not None}
+        for panel in self.result.panels:
+            self._add_panel(panel)
         for index, table in enumerate(self.result.tables):
-            if not table.include_in_report:
+            if not table.include_in_report or not table.include_in_view:
                 continue
             self._add_table(table, index)
         for plot in self.result.plots:
+            if id(plot) in panel_plot_ids:
+                continue
             self._add_plot(plot, defer=self.defer_plots)
         if self.minimize_plots and self._plot_views and not any(plot.kind == "importance" for plot in self.result.plots):
             first = self._plot_views[0]
@@ -618,6 +666,34 @@ class ReportView(QWidget):
         self._table_sections[index] = section
         self._append_content(section)
 
+    def _add_panel(self, panel) -> None:
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        heading = QLabel(panel.title)
+        heading.setFont(QFont("", 11, QFont.Weight.Bold))
+        layout.addWidget(heading)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        frame = panel.table.frame if panel.table is not None else None
+        if frame is not None and frame.height:
+            table = CopyableTableWidget(
+                frame.head(500),
+                full_frame=frame,
+                title=panel.title,
+                sortable=False,
+            )
+            table.horizontalHeader().setStretchLastSection(False)
+            splitter.addWidget(table)
+        if panel.plot is not None:
+            splitter.addWidget(self._build_plot(panel.plot, defer=self.defer_plots))
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([300, 760])
+        layout.addWidget(splitter)
+        self._append_content(container)
+
     def _table_name(self) -> str:
         return getattr(self.table, "name", "") or getattr(self.result, "source_table", "") or ""
 
@@ -631,6 +707,10 @@ class ReportView(QWidget):
         return data, (list(plot.row_ids) if plot.row_ids is not None else [])
 
     def _add_plot(self, plot, *, defer: bool = False) -> None:
+        outer = self._build_plot(plot, defer=defer)
+        self._append_content(outer)
+
+    def _build_plot(self, plot, *, defer: bool = False) -> QWidget:
         if plot.data is not None and plot.kind != "profiler" and id(plot) not in self._plot_base:
             self._plot_base[id(plot)] = (
                 plot.data.clone(),
@@ -682,9 +762,9 @@ class ReportView(QWidget):
         heading_row.addWidget(bubble_value)
 
         brush_button = QToolButton()
-        brush_button.setText("Brush")
+        brush_button.setText("Brush Selection")
         brush_button.setCheckable(True)
-        brush_button.setToolTip("Drag a box on the plot to select its points")
+        brush_button.setToolTip("Drag a box on the plot to select its points (Brush Selection)")
         heading_row.addWidget(brush_button)
         reset_button = QPushButton("Reset View")
         reset_button.setToolTip("Restore the default 3D camera")
@@ -793,7 +873,6 @@ class ReportView(QWidget):
         else:
             subset_button.hide()
 
-        self._append_content(outer)
         self._plot_views.append(entry)
         if collapsed_default:
             self._hide_until_rendered(entry)
@@ -806,6 +885,7 @@ class ReportView(QWidget):
         self._update_details(entry)
         if self.minimize_plots:
             self._apply_collapsed(entry)
+        return outer
 
     def _hide_until_rendered(self, entry: dict) -> None:
         for key in ("bins_label", "bins_spin", "bins_slider", "bubble_label", "bubble_slider", "bubble_value"):
@@ -859,11 +939,26 @@ class ReportView(QWidget):
                 self._render_timer.start()
             return
 
+    def _canvas_row(self, target: QWidget, body: QWidget) -> tuple[QWidget, PlotWidthHandle]:
+        row = QWidget(body)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(0)
+        row_layout.addWidget(target, 1)
+        handle = PlotWidthHandle(target, body)
+        row_layout.addWidget(handle, 0)
+        return row, handle
+
     def _render_plot_body(self, entry: dict) -> None:
         plot = entry["plot"]
         body = entry["body"]
         entry["rendered"] = True
         brush_was_active = entry["brush_button"].isChecked()
+        old_width_handle = entry.get("width_handle")
+        fixed_width = None
+        if old_width_handle is not None:
+            fixed_width = getattr(old_width_handle._target, "_statstudio_fixed_width", None)
+        entry["width_handle"] = None
         layout = body.layout()
         if layout is None:
             layout = QVBoxLayout(body)
@@ -921,7 +1016,11 @@ class ReportView(QWidget):
             entry["selector"] = None
             self._attach_plot_context_menu(profiler_widget.canvas, entry)
             self._figures.append((profiler_widget.figure, profiler_widget.canvas))
-            layout.addWidget(profiler_widget)
+            profiler_row, profiler_width = self._canvas_row(profiler_widget, body)
+            layout.addWidget(profiler_row)
+            if fixed_width:
+                profiler_width.apply_width(fixed_width)
+            entry["width_handle"] = profiler_width
             profiler_handle = PlotResizeHandle(profiler_widget.canvas, body)
             default_height = entry.get("plot_height") or max(340, profiler_widget.canvas.minimumHeight())
             profiler_handle.apply_height(default_height)
@@ -1005,7 +1104,11 @@ class ReportView(QWidget):
                 pass
 
         layout.addWidget(NavigationToolbar2QT(canvas, body))
-        layout.addWidget(canvas)
+        canvas_row, width_handle = self._canvas_row(canvas, body)
+        layout.addWidget(canvas_row)
+        if fixed_width:
+            width_handle.apply_width(fixed_width)
+        entry["width_handle"] = width_handle
         resize_handle = PlotResizeHandle(canvas, body)
         default_height = entry.get("plot_height") or max(320, int(canvas.sizeHint().height()) or 340)
         resize_handle.apply_height(default_height)
@@ -1468,6 +1571,9 @@ class ReportView(QWidget):
         for ax in figure.axes:
             for collection in ax.collections:
                 if getattr(collection, "_statstudio_row_ids", None):
+                    return True
+            for patch in ax.patches:
+                if getattr(patch, "_statstudio_row_ids", None):
                     return True
         return False
 

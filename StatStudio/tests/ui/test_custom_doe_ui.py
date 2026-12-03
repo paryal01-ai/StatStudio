@@ -110,7 +110,7 @@ def test_custom_design_profiler_and_simulation_routing():
         starts=2,
     )
     table = custom_doe.build_custom_design(spec)
-    table.data["Y"] = [1, 2, 3, 4, 5, 6, 7, 8]
+    table.replace_column("Y", [1, 2, 3, 4, 5, 6, 7, 8])
     profiler = ProfilerDialog(table)
     assert profiler.compute().analysis_type == "custom_prediction_profiler"
     simulation = SimulationDialog(table)

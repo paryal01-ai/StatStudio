@@ -219,7 +219,15 @@ def _read_xlsx(path: Path, sheet_name: str | int) -> pl.DataFrame:
         name: [row[index] if index < len(row) else None for row in data]
         for index, name in enumerate(header)
     }
-    return pl.DataFrame(columns, infer_schema_length=None)
+    return _coerce_columns(columns)
+
+
+def _coerce_columns(columns: dict[str, list]) -> pl.DataFrame:
+    try:
+        return pl.DataFrame(columns, infer_schema_length=None, strict=False)
+    except Exception:
+        coerced = {name: [None if value is None else str(value) for value in values] for name, values in columns.items()}
+        return pl.DataFrame(coerced)
 
 
 def _read_xls(path: Path, sheet_name: str | int) -> pl.DataFrame:
@@ -243,7 +251,7 @@ def _read_xls(path: Path, sheet_name: str | int) -> pl.DataFrame:
         name: [row[index] if index < len(row) else None for row in data]
         for index, name in enumerate(header)
     }
-    return pl.DataFrame(columns, infer_schema_length=None)
+    return _coerce_columns(columns)
 
 
 def _read_stat(path: Path, suffix: str) -> pl.DataFrame:

@@ -1356,8 +1356,8 @@ class MainWindow(QMainWindow):
         for callback in callbacks:
             try:
                 callback()
-            except Exception:
-                pass
+            except Exception as exc:
+                self._log(f"Failed to refresh a report: {exc}")
 
     def _persist_report_state(self, record: ReportRecord, result: AnalysisResult) -> None:
         record.params["plot_params"] = self._plot_params_for(result)
@@ -2826,7 +2826,7 @@ class MainWindow(QMainWindow):
         self._mutate_table(
             table,
             f"Formula for {column}",
-            lambda: table.set_formula(column, expression or None),
+            lambda: (table.set_formula(column, expression or None) or True),
             operation="set_formula",
             journal_params={"column": column, "formula": expression or None},
         )
@@ -2964,7 +2964,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Create Subset",
-                "Select rows in a plot (Brush) or in a data table first.",
+                "Select rows in a plot (Brush Selection) or in a data table first.",
             )
             return
         table_name, row_ids = selection
@@ -3285,8 +3285,8 @@ class MainWindow(QMainWindow):
                 self._primary_plot_kinds(analysis_type),
                 self._profiler_keep_kinds(analysis_type),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            self._log(f"Could not defer extra plots: {exc}")
 
         record_holder: dict = {"record": None}
 

@@ -47,11 +47,11 @@ def correlation_matrix(
     for i, first in enumerate(columns):
         for j, second in enumerate(columns):
             if i == j:
-                counts[i, j] = int(numeric[first].drop_nulls().len())
+                counts[i, j] = int(numeric[first].drop_nulls().drop_nans().len())
                 corr[i, j] = 1.0
                 pvalues[i, j] = 0.0
                 continue
-            pair = numeric.select([pl.col(first), pl.col(second)]).drop_nulls().to_numpy()
+            pair = numeric.select([pl.col(first), pl.col(second)]).drop_nulls().drop_nans().to_numpy()
             counts[i, j] = len(pair)
             if len(pair) < 3:
                 continue
@@ -145,10 +145,10 @@ def covariance_matrix(df: pl.DataFrame, columns: Sequence[str] | None = None) ->
     for i in range(size):
         for j in range(i, size):
             if i == j:
-                pair = numeric[columns[i]].drop_nulls().to_numpy()
+                pair = numeric[columns[i]].drop_nulls().drop_nans().to_numpy()
                 value = float(np.var(pair, ddof=1)) if len(pair) > 1 else np.nan
             else:
-                pair = numeric.select([pl.col(columns[i]), pl.col(columns[j])]).drop_nulls().to_numpy()
+                pair = numeric.select([pl.col(columns[i]), pl.col(columns[j])]).drop_nulls().drop_nans().to_numpy()
                 value = float(np.cov(pair, rowvar=False, ddof=1)[0, 1]) if len(pair) > 1 else np.nan
             covariance[i, j] = value
             covariance[j, i] = value

@@ -7,6 +7,8 @@ import polars as pl
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from statstudio.core.table import DataTable
+from statstudio.plots.registry import build_figure
 from statstudio.stats.results import AnalysisResult, PlotSpec
 from statstudio.ui.plot_interaction import describe_row, hit_test, ids_in_rect
 from statstudio.ui.reports.report_view import ReportView
@@ -160,5 +162,67 @@ def test_selection_overlays_histogram(app):
         assert sum(heights) == 2
         view.apply_selection("", [])
         assert entry["_selection_artists"] == []
+    finally:
+        view.deleteLater()
+
+
+def test_ids_in_rect_selects_histogram_bins(app):
+    frame = pl.DataFrame({"v": [1.0, 1.1, 1.9, 2.1, 2.9, 3.1, 3.2, 4.0]})
+    row_ids = list(range(10, 18))
+    spec = PlotSpec("histogram", {"column": "v", "bins": [0, 1, 2, 3, 4, 5]}, data=frame, row_ids=row_ids)
+    figure = build_figure(spec)
+    assert ids_in_rect(figure, spec, 0.5, 1.95, -100, 100) == [10, 11, 12]
+    assert ids_in_rect(figure, spec, 2.5, 3.5, -100, 100) == [13, 14, 15, 16]
+
+
+def test_ids_in_rect_selects_bars(app):
+    frame = pl.DataFrame(
+        {
+            "cat": ["u", "u", "v", "v", "w", "w", "u", "v"],
+            "y": [1.0, 2.0, 1.5, 3.0, 2.5, 4.0, 3.5, 5.0],
+        }
+    )
+    row_ids = list(range(100, 108))
+    spec = PlotSpec("bar", {"x": "cat", "y": "y"}, data=frame, row_ids=row_ids)
+    figure = build_figure(spec)
+    assert sorted(ids_in_rect(figure, spec, -0.5, 1.5, -100, 100)) == [100, 101, 102, 103, 106, 107]
+
+
+def test_ids_in_rect_selects_negative_bars(app):
+    frame = pl.DataFrame({"cat": ["a", "b"], "y": [-3.0, 2.0]})
+    spec = PlotSpec("bar", {"x": "cat", "y": "y"}, data=frame, row_ids=[10, 11])
+    figure = build_figure(spec)
+    assert ids_in_rect(figure, spec, -0.5, 0.5, -4, -0.5) == [10]
+    assert ids_in_rect(figure, spec, 0.5, 1.5, 0, 3) == [11]
+
+
+def test_ids_in_rect_selects_box_groups(app):
+    frame = pl.DataFrame({"x": [1.0, 1.1, 1.9, 2.1, 2.9, 3.1, 3.2, 4.0], "g": ["a", "a", "a", "b", "b", "b", "b", "a"]})
+    row_ids = list(range(100, 108))
+    spec = PlotSpec(
+        "box", {"column": "x", "group": "g", "show_points": False}, data=frame, row_ids=row_ids
+    )
+    figure = build_figure(spec)
+    assert ids_in_rect(figure, spec, 0.5, 1.5, -100, 100) == [100, 101, 102, 107]
+
+
+def test_brush_on_histogram_reports_rows(app):
+    frame = pl.DataFrame({"v": [1.0, 1.1, 1.9, 2.1, 2.9, 3.1, 3.2, 4.0]})
+    row_ids = list(range(10, 18))
+    selected: list = []
+    table = DataTable(frame, "T")
+    result = AnalysisResult(title="Hist", analysis_type="plot", source_table="T")
+    result.plots.append(
+        PlotSpec("histogram", {"column": "v", "bins": [0, 1, 2, 3, 4, 5]}, data=frame, row_ids=row_ids)
+    )
+    view = ReportView(result, table=table, linked_selection=selected.extend)
+    try:
+        entry = view._plot_views[0]
+        assert not entry["brush_button"].isHidden()
+        assert "Brush Selection" in entry["brush_button"].text()
+        press = SimpleNamespace(xdata=0.5, ydata=-100)
+        release = SimpleNamespace(xdata=1.95, ydata=100)
+        view._brush_selected(press, release, entry["figure"], result.plots[0])
+        assert selected == [10, 11, 12]
     finally:
         view.deleteLater()

@@ -24,10 +24,25 @@ from statstudio.plots.common import (
 from statstudio.stats.results import PlotSpec
 
 
+def _attach_bin_ids(patches, edges, values, ids) -> None:
+    if not patches or len(edges) < 2:
+        return
+    indices = np.clip(np.digitize(values, edges) - 1, 0, len(patches) - 1)
+    buckets: list[list] = [[] for _ in patches]
+    for position, row_id in zip(indices, ids):
+        buckets[int(position)].append(row_id)
+    for patch, bucket in zip(patches, buckets):
+        attach_row_ids(patch, bucket)
+
+
 def histogram(spec: PlotSpec):
     data = frame(spec)
     name = spec.params.get("column") or spec.params.get("x")
-    values = numeric(data, name).drop_nulls().to_numpy()
+    all_ids = row_ids_for(spec, range(data.height))
+    series = numeric(data, name)
+    valid_mask = series.is_not_null().to_numpy()
+    values = series.drop_nulls().to_numpy()
+    ids = [row_id for row_id, keep in zip(all_ids, valid_mask) if keep]
     figure = new_figure()
     ax = figure.add_subplot(111)
     bins = spec.params.get("bins", "auto")
@@ -35,7 +50,8 @@ def histogram(spec: PlotSpec):
     density_mode = bool(distribution)
     group_name = spec.params.get("group")
     if group_name and group_name in data.columns:
-        grouped = group_frames(data, group_name)
+        work = data.with_columns(pl.Series("__row_id__", all_ids))
+        grouped = group_frames(work, group_name)
         pooled = (
             np.concatenate([numeric(chunk, name).drop_nulls().to_numpy() for _, chunk in grouped])
             if grouped
@@ -45,12 +61,17 @@ def histogram(spec: PlotSpec):
         if pooled.size > 0 and not isinstance(bins, (list, tuple, np.ndarray)):
             shared_bins = np.histogram_bin_edges(pooled.astype(float), bins=bins)
         for index, (label, chunk) in enumerate(grouped):
-            chunk_values = numeric(chunk, name).drop_nulls().to_numpy()
+            chunk_series = numeric(chunk, name)
+            chunk_mask = chunk_series.is_not_null().to_numpy()
+            chunk_values = chunk_series.drop_nulls().to_numpy()
+            chunk_ids = [row_id for row_id, keep in zip(chunk["__row_id__"].to_list(), chunk_mask) if keep]
             if len(chunk_values):
-                ax.hist(chunk_values, bins=shared_bins, color=color(index), edgecolor="white", alpha=0.6, density=density_mode, label=label)
+                _, edges, patches = ax.hist(chunk_values, bins=shared_bins, color=color(index), edgecolor="white", alpha=0.6, density=density_mode, label=label)
+                _attach_bin_ids(patches, edges, chunk_values, chunk_ids)
         ax.legend(title=str(group_name), frameon=False, fontsize=8)
     else:
-        ax.hist(values, bins=bins, color=color(0), edgecolor="white", alpha=0.9, density=density_mode)
+        _, edges, patches = ax.hist(values, bins=bins, color=color(0), edgecolor="white", alpha=0.9, density=density_mode)
+        _attach_bin_ids(patches, edges, values, ids)
     if distribution:
         scipy_name = spec.params.get("scipy_distribution") or distribution
         scipy_distribution = getattr(stats, scipy_name, None)
@@ -67,7 +88,7 @@ def histogram(spec: PlotSpec):
                     xs = np.linspace(float(chunk_values.min()), float(chunk_values.max()), 300)
                     ax.plot(xs, scipy_distribution.pdf(xs, *fitted), color=color(index), linewidth=2, label=f"{label} fit")
                 ax.legend(title=str(group_name), frameon=False, fontsize=8)
-            elif spec.params.get("fit_args") is not None:
+            elif spec.params.get("fit_args") is not None and len(values) > 2:
                 xs = np.linspace(values.min(), values.max(), 300)
                 ax.plot(xs, scipy_distribution.pdf(xs, *spec.params["fit_args"]), color=color(1), linewidth=2, label=str(distribution))
                 ax.legend(frameon=False)
@@ -114,7 +135,7 @@ def box(spec: PlotSpec):
             labels.append(label)
             point_groups.append((values, ids))
         try:
-            ax.boxplot(
+            box_result = ax.boxplot(
                 groups,
                 tick_labels=labels,
                 patch_artist=True,
@@ -123,7 +144,7 @@ def box(spec: PlotSpec):
                 showfliers=not show_points,
             )
         except TypeError:
-            ax.boxplot(
+            box_result = ax.boxplot(
                 groups,
                 labels=labels,
                 patch_artist=True,
@@ -131,6 +152,8 @@ def box(spec: PlotSpec):
                 medianprops={"color": color(1)},
                 showfliers=not show_points,
             )
+        for box_patch, (_, group_ids) in zip(box_result.get("boxes", []), point_groups):
+            attach_row_ids(box_patch, group_ids)
         if show_points:
             rng = np.random.default_rng(0)
             for position, (values, ids) in enumerate(point_groups, start=1):
@@ -142,7 +165,7 @@ def box(spec: PlotSpec):
         values = work.filter(valid)["__value__"].to_numpy()
         ids = work.filter(valid)["__row_id__"].to_list()
         try:
-            ax.boxplot(
+            box_result = ax.boxplot(
                 [values],
                 tick_labels=[str(value_name)],
                 patch_artist=True,
@@ -151,7 +174,7 @@ def box(spec: PlotSpec):
                 showfliers=not show_points,
             )
         except TypeError:
-            ax.boxplot(
+            box_result = ax.boxplot(
                 [values],
                 labels=[str(value_name)],
                 patch_artist=True,
@@ -159,6 +182,8 @@ def box(spec: PlotSpec):
                 medianprops={"color": color(1)},
                 showfliers=not show_points,
             )
+        for box_patch in box_result.get("boxes", []):
+            attach_row_ids(box_patch, ids)
         if show_points:
             _box_points(ax, values, ids, 1, np.random.default_rng(0))
         style_axes(ax, spec.title or f"Distribution of {value_name}", "", str(value_name))
@@ -197,6 +222,7 @@ def bar(spec: PlotSpec):
             "__y": numeric(data, y_name),
         }
     )
+    work = work.with_columns(pl.Series("__row_id__", row_ids_for(spec, range(data.height))))
     if group_name and group_name in data.columns:
         work = work.with_columns(
             data[group_name].cast(pl.String, strict=False).fill_null("(missing)").alias("__g")
@@ -220,7 +246,12 @@ def bar(spec: PlotSpec):
         for group_index, group_label in enumerate(group_columns):
             offsets = positions + (group_index - (count - 1) / 2.0) * width
             values = aggregated[group_label].cast(pl.Float64, strict=False).to_numpy()
-            ax.bar(offsets, values, width=width, color=color(group_index), alpha=0.9, label=str(group_label))
+            bars = ax.bar(offsets, values, width=width, color=color(group_index), alpha=0.9, label=str(group_label))
+            for bar_patch, category in zip(bars, category_values):
+                bar_ids = work.filter(
+                    (pl.col("__x") == category) & (pl.col("__g") == group_label)
+                )["__row_id__"].to_list()
+                attach_row_ids(bar_patch, bar_ids)
             if error_agg is not None and group_label in error_agg.columns:
                 error_map = dict(zip(error_agg["__x"].to_list(), error_agg[group_label].to_list()))
                 yerr = np.array([error_map.get(value, np.nan) for value in category_values], dtype=float)
@@ -233,7 +264,10 @@ def bar(spec: PlotSpec):
         categories = [str(value) for value in category_values]
         positions = np.arange(len(categories), dtype=float)
         values = aggregated["__y"].to_numpy()
-        ax.bar(positions, values, color=color(0), alpha=0.9)
+        bars = ax.bar(positions, values, color=color(0), alpha=0.9)
+        for bar_patch, category in zip(bars, category_values):
+            bar_ids = work.filter(pl.col("__x") == category)["__row_id__"].to_list()
+            attach_row_ids(bar_patch, bar_ids)
         ax.set_xticks(positions, categories)
         if error_name:
             error_frame = pl.DataFrame({"__x": work["__x"], "__e": numeric(data, error_name)})

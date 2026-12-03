@@ -23,7 +23,7 @@ def _numeric_matrix(df: pl.DataFrame, columns: Sequence[str]) -> tuple[pl.DataFr
     frame = df.select(columns).with_columns(
         [pl.col(c).cast(pl.Float64, strict=False) for c in columns]
     )
-    frame = frame.filter(pl.all_horizontal([pl.col(c).is_not_null() for c in columns]))
+    frame = frame.filter(pl.all_horizontal([pl.col(c).is_not_null() & pl.col(c).is_not_nan() for c in columns]))
     if frame.height < 3:
         raise ValueError("At least three complete rows are required.")
     return frame, frame.to_numpy()
@@ -188,7 +188,7 @@ def discriminant_analysis(
         raise ValueError("Choose at least one predictor.")
     frame = df.select(list(dict.fromkeys([response] + predictors)))
     frame = frame.with_columns([pl.col(p).cast(pl.Float64, strict=False) for p in predictors])
-    frame = frame.drop_nulls()
+    frame = frame.drop_nulls().drop_nans()
     if frame[response].n_unique() < 2:
         raise ValueError("Response must contain at least two classes.")
     from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis
@@ -247,7 +247,7 @@ def canonical_correlation(df: pl.DataFrame, x_columns: Sequence[str], y_columns:
         raise ValueError("Choose at least one variable in each set.")
     frame = df.select(list(dict.fromkeys(x_columns + y_columns)))
     frame = frame.with_columns([pl.col(column).cast(pl.Float64, strict=False) for column in frame.columns])
-    frame = frame.drop_nulls()
+    frame = frame.drop_nulls().drop_nans()
     if len(frame) < 3:
         raise ValueError("At least three complete rows are required.")
     components = min(len(x_columns), len(y_columns))
@@ -322,7 +322,7 @@ def manova(df: pl.DataFrame, responses: Sequence[str], factor: str) -> AnalysisR
     if not responses:
         raise ValueError("Choose at least one response.")
     frame = df.select(list(dict.fromkeys(list(responses) + [factor])))
-    frame = frame.drop_nulls()
+    frame = frame.drop_nulls().drop_nans()
     response_terms = " + ".join(f'Q("{r}")' for r in responses)
     formula = f"{response_terms} ~ C(Q(\"{factor}\"))"
     data = {name: frame[name].to_numpy() for name in responses}

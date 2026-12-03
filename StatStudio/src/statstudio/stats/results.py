@@ -17,6 +17,7 @@ class ResultTable:
     frame: pl.DataFrame
     notes: str = ""
     include_in_report: bool = True
+    include_in_view: bool = True
 
 
 @dataclass
@@ -33,10 +34,20 @@ class PlotSpec:
 
 
 @dataclass
+class ResultPanel:
+    """A table shown next to a plot as a single side-by-side section."""
+
+    title: str
+    table: ResultTable | None = None
+    plot: PlotSpec | None = None
+
+
+@dataclass
 class AnalysisResult:
     title: str
     tables: list[ResultTable] = field(default_factory=list)
     plots: list[PlotSpec] = field(default_factory=list)
+    panels: list[ResultPanel] = field(default_factory=list)
     summary: str = ""
     notes: str = ""
     analysis_type: str = ""
@@ -77,6 +88,7 @@ class AnalysisResult:
         frame: pl.DataFrame,
         notes: str = "",
         include_in_report: bool = True,
+        include_in_view: bool = True,
     ) -> None:
         self.tables.append(
             ResultTable(
@@ -84,8 +96,17 @@ class AnalysisResult:
                 frame=frame,
                 notes=notes,
                 include_in_report=include_in_report,
+                include_in_view=include_in_view,
             )
         )
+
+    def add_panel(
+        self,
+        title: str,
+        table: ResultTable | None = None,
+        plot: PlotSpec | None = None,
+    ) -> None:
+        self.panels.append(ResultPanel(title=title, table=table, plot=plot))
 
     def add_plot(
         self,

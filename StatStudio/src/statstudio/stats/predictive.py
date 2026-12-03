@@ -285,8 +285,14 @@ def _prepare(
     categorical_predictors = [spec.column for spec in specs if spec.role != "continuous"]
 
     if imputation == "drop":
+        completeness = []
+        for predictor in predictors:
+            complete = pl.col(predictor).is_not_null()
+            if dtypes.is_float(frame.schema[predictor]):
+                complete = complete & pl.col(predictor).is_not_nan()
+            completeness.append(complete)
         keep = (
-            frame.select(pl.all_horizontal([pl.col(p).is_not_null() for p in predictors]))
+            frame.select(pl.all_horizontal(completeness))
             .to_series()
             .to_numpy()
         )

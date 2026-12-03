@@ -13,6 +13,27 @@ def test_descriptive(sample_frame):
     assert "Summary" in result.tables[0].title
 
 
+def test_descriptive_builds_vertical_panels(sample_frame):
+    result = descriptive.describe(sample_frame, ["x", "y"])
+    assert [panel.title for panel in result.panels] == ["x", "y"]
+    assert result.tables[0].title == "Summary Statistics"
+    assert result.tables[0].include_in_view is False
+    for panel in result.panels:
+        assert panel.table.frame.columns == ["Statistic", "Value"]
+        assert "Mean" in panel.table.frame["Statistic"].to_list()
+        assert panel.plot is not None
+
+
+def test_descriptive_grouped_panel_has_group_columns(sample_frame):
+    result = descriptive.describe(sample_frame, ["x"], group="group")
+    panel = result.panels[0]
+    assert panel.title == "x"
+    assert panel.table.frame.columns[0] == "Statistic"
+    assert set(panel.table.frame.columns[1:]) == set(
+        sample_frame["group"].drop_nulls().cast(pl.String).unique().to_list()
+    )
+
+
 def test_grouped_summary(sample_frame):
     result = descriptive.grouped_summary(sample_frame, "x", "group")
     table = result.tables[0].frame
@@ -43,6 +64,18 @@ def test_hypothesis_suite(sample_frame):
     assert hypothesis.chi_square_test(sample_frame, "group", "flag").tables
     assert hypothesis.proportion_test(sample_frame, "flag", "yes").tables
     assert hypothesis.normality_test(sample_frame, "x").tables
+
+
+def test_hypothesis_ignores_nan_values():
+    import numpy as np
+
+    frame = pl.DataFrame({"x": [1.0, 2.0, np.nan, 3.0, 4.0], "group": ["a", "a", "b", "b", "b"]})
+    result = hypothesis.one_sample_t_test(frame, "x", 0)
+    table = result.tables[0].frame
+    assert int(table["N"][0]) == 4
+    assert np.isfinite(float(table["t"][0]))
+    result = hypothesis.anova_oneway(frame, "x", "group")
+    assert result.tables
 
 
 def test_correlation(sample_frame):

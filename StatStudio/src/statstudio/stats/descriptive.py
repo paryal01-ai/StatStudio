@@ -8,7 +8,7 @@ from scipy import stats
 
 from statstudio.core import dtypes
 from statstudio.stats.common import moment_kurtosis, moment_skewness, numeric_columns, resolve_roles, weighted_mean, weighted_std
-from statstudio.stats.results import AnalysisResult
+from statstudio.stats.results import AnalysisResult, PlotSpec, ResultPanel, ResultTable
 
 
 def _group_levels(frame: pl.DataFrame, column: str) -> list[object]:
@@ -143,6 +143,31 @@ def _summary_rows(series: pl.Series, label: str, group: str = "", weights: pl.Se
     }
 
 
+def _statistic_names(row: dict[str, object]) -> list[str]:
+    return [key for key in row if key not in {"Variable", "Group"}]
+
+
+def _as_number(value: object) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def _vertical_table(entries: list[tuple[str, dict[str, object]]]) -> pl.DataFrame:
+    """Turn per-group summary dicts into a vertical statistic-by-group table."""
+    if not entries:
+        return pl.DataFrame()
+    names = _statistic_names(entries[0][1])
+    if len(entries) == 1 and entries[0][0] == "":
+        row = entries[0][1]
+        return pl.DataFrame({"Statistic": names, "Value": [_as_number(row[name]) for name in names]})
+    data: dict[str, list[object]] = {"Statistic": names}
+    for label, row in entries:
+        data[label] = [_as_number(row[name]) for name in names]
+    return pl.DataFrame(data)
+
+
 def describe(
     df: pl.DataFrame,
     columns: Sequence[str] | None = None,
@@ -164,17 +189,42 @@ def describe(
     )
     frame = roles.frame
     rows: list[dict[str, object]] = []
-    if group and group in frame.columns:
-        for group_value in _group_levels(frame, group):
-            label = "Missing" if dtypes.is_missing(group_value) else str(group_value)
-            chunk = _group_chunk(frame, group, group_value)
-            chunk_weights = chunk[weight] if weight else None
-            for column in columns:
-                rows.append(_summary_rows(chunk[column], column, label, chunk_weights))
+    panels: list[ResultPanel] = []
+    grouped = bool(group and group in frame.columns)
+    if grouped:
+        levels = _group_levels(frame, group)
+        row_by_key: dict[tuple[str, int], dict[str, object]] = {}
+        for column in columns:
+            entries: list[tuple[str, dict[str, object]]] = []
+            for level_index, group_value in enumerate(levels):
+                label = "Missing" if dtypes.is_missing(group_value) else str(group_value)
+                chunk = _group_chunk(frame, group, group_value)
+                chunk_weights = chunk[weight] if weight else None
+                row = _summary_rows(chunk[column], column, label, chunk_weights)
+                row_by_key[(column, level_index)] = row
+                entries.append((label, row))
+            plot = PlotSpec(
+                kind="box",
+                params={"column": column, "group": group},
+                title=f"{column} by {group}",
+                data=frame,
+            )
+            table = ResultTable(title=column, frame=_vertical_table(entries))
+            panels.append(ResultPanel(title=column, table=table, plot=plot))
+        rows = [row_by_key[(column, index)] for index in range(len(levels)) for column in columns]
     else:
         weights = frame[weight] if weight else None
         for column in columns:
-            rows.append(_summary_rows(frame[column], column, weights=weights))
+            row = _summary_rows(frame[column], column, weights=weights)
+            rows.append(row)
+            plot = PlotSpec(
+                kind="histogram",
+                params={"column": column},
+                title=f"Distribution of {column}",
+                data=frame,
+            )
+            table = ResultTable(title=column, frame=_vertical_table([("", row)]))
+            panels.append(ResultPanel(title=column, table=table, plot=plot))
     summary_frame = pl.DataFrame(rows)
     result = AnalysisResult(
         title="Descriptive Statistics",
@@ -182,18 +232,11 @@ def describe(
         source_table="",
         params={"columns": list(columns), "group": group, "weight": weight, "freq": freq},
     )
-    result.add_table("Summary Statistics", summary_frame)
-    if group and group in frame.columns:
-        for column in columns:
-            result.add_plot(
-                "box",
-                {"column": column, "group": group},
-                title=f"{column} by {group}",
-                data=frame,
-            )
-    else:
-        for column in columns:
-            result.add_plot("histogram", {"column": column}, title=f"Distribution of {column}", data=frame)
+    result.add_table("Summary Statistics", summary_frame, include_in_view=False)
+    for panel in panels:
+        result.panels.append(panel)
+        if panel.plot is not None:
+            result.plots.append(panel.plot)
     if len(columns) > 1:
         numeric = frame.select([pl.col(column).cast(pl.Float64, strict=False) for column in columns])
         correlation = numeric.corr()

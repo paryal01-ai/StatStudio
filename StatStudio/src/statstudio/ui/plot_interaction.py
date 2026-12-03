@@ -105,6 +105,25 @@ def hit_test(figure, event) -> tuple[object | None, list]:
     return None, []
 
 
+def _patch_bounds(patch) -> tuple[float, float, float, float] | None:
+    get_bbox = getattr(patch, "get_bbox", None)
+    if callable(get_bbox):
+        try:
+            bbox = get_bbox()
+            x0, x1 = sorted((float(bbox.x0), float(bbox.x1)))
+            y0, y1 = sorted((float(bbox.y0), float(bbox.y1)))
+            return x0, y0, x1, y1
+        except Exception:
+            pass
+    try:
+        bounds = patch.get_path().get_extents()
+        x0, x1 = sorted((float(bounds.x0), float(bounds.x1)))
+        y0, y1 = sorted((float(bounds.y0), float(bounds.y1)))
+        return x0, y0, x1, y1
+    except Exception:
+        return None
+
+
 def ids_in_rect(figure, plot, xmin: float, xmax: float, ymin: float, ymax: float, axes=None) -> list:
     low_x, high_x = sorted((float(xmin), float(xmax)))
     low_y, high_y = sorted((float(ymin), float(ymax)))
@@ -131,6 +150,20 @@ def ids_in_rect(figure, plot, xmin: float, xmax: float, ymin: float, ymax: float
                     if row_id not in seen:
                         seen.add(row_id)
                         rows.append(row_id)
+        for patch in ax.patches:
+            ids = artist_row_ids(patch)
+            if not ids:
+                continue
+            bounds = _patch_bounds(patch)
+            if bounds is None:
+                continue
+            px0, py0, px1, py1 = bounds
+            if px1 < low_x or px0 > high_x or py1 < low_y or py0 > high_y:
+                continue
+            for row_id in ids:
+                if row_id not in seen:
+                    seen.add(row_id)
+                    rows.append(row_id)
     return rows
 
 

@@ -97,19 +97,29 @@ def _replace_nonfinite(values: np.ndarray) -> np.ndarray:
 def _logical_and(left: Any, right: Any) -> Any:
     length = _length([left, right])
     if length is None:
+        if _has_missing(left) or _has_missing(right):
+            return np.nan
         return bool(left) and bool(right)
     la = _object_array(left, length)
     ra = _object_array(right, length)
-    return pl.Series("", [bool(a) and bool(b) for a, b in zip(la, ra)])
+    return pl.Series(
+        "",
+        [None if (_has_missing(a) or _has_missing(b)) else (bool(a) and bool(b)) for a, b in zip(la, ra)],
+    )
 
 
 def _logical_or(left: Any, right: Any) -> Any:
     length = _length([left, right])
     if length is None:
+        if _has_missing(left) or _has_missing(right):
+            return np.nan
         return bool(left) or bool(right)
     la = _object_array(left, length)
     ra = _object_array(right, length)
-    return pl.Series("", [bool(a) or bool(b) for a, b in zip(la, ra)])
+    return pl.Series(
+        "",
+        [None if (_has_missing(a) or _has_missing(b)) else (bool(a) or bool(b)) for a, b in zip(la, ra)],
+    )
 
 
 def _logical_not(value: Any) -> Any:
@@ -178,7 +188,10 @@ def _where(condition: Any, when_true: Any, when_false: Any) -> Any:
 
 def _if_missing(value: Any, replacement: Any) -> Any:
     if _is_series(value):
-        return value.fill_null(replacement)
+        result = value.fill_null(replacement)
+        if value.dtype in (pl.Float32, pl.Float64):
+            result = result.fill_nan(replacement)
+        return result
     return replacement if _has_missing(value) else value
 
 
