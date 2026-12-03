@@ -7,7 +7,7 @@ from statstudio.core.table import DataTable
 from PySide6.QtWidgets import QDialog, QMessageBox
 
 from statstudio.stats import distributions, hypothesis, predictive, quality, survival, timeseries
-from statstudio.stats.encoding import EncodingSpec, resolve_specs
+from statstudio.stats.encoding import RAW_FAMILIES, EncodingSpec, resolve_specs
 from statstudio.stats.results import AnalysisResult
 from statstudio.ui.dialogs.base import BaseDialog, combo_value, text_value
 from statstudio.ui.dialogs.encoding_dialog import EncodingReviewDialog
@@ -683,7 +683,7 @@ class PredictiveDialog(BaseDialog):
                 "Auto Model": "automl",
             }.get(values.get("kind"), "")
             specs = resolve_specs(frame, predictors, None, model_family=family)
-            dialog = EncodingReviewDialog(specs, counts, numeric, self)
+            dialog = EncodingReviewDialog(specs, counts, numeric, self, allow_none=family in RAW_FAMILIES)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
             self._encoding_specs = dialog.specs()

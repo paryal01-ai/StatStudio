@@ -172,3 +172,38 @@ def test_read_clipboard_wraps_errors(monkeypatch):
     monkeypatch.setattr(file_import, "_clipboard_text", boom)
     with pytest.raises(file_import.FileImportError, match="clipboard"):
         file_import.read_clipboard()
+
+
+def test_large_files_load_lazily(tmp_path, monkeypatch):
+    import statstudio.io.file_import as file_import
+
+    monkeypatch.setattr(file_import, "LAZY_IMPORT_BYTES", 0)
+    csv_path = tmp_path / "large.csv"
+    csv_path.write_text("a,b\n1,x\n2,y\n3,z\n")
+    parquet_path = tmp_path / "large.parquet"
+    pl.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]}).write_parquet(parquet_path)
+
+    for path in (csv_path, parquet_path):
+        table = file_import.read_file(path)
+        assert table._lazy is not None
+        assert table.shape == (3, 2)
+        assert table.data["a"].to_list() == [1, 2, 3]
+        assert table._lazy is None
+
+
+def test_downcast_setting_shrinks_imported_columns(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATSTUDIO_DOWNCAST", "1")
+    path = tmp_path / "values.parquet"
+    pl.DataFrame({"i": [1, 2, 3], "f": [1.5, 2.5, 3.5]}).write_parquet(path)
+    table = read_file(path)
+    schema = table.data.schema
+    assert schema["i"] == pl.Int32
+    assert schema["f"] == pl.Float32
+
+
+def test_downcast_setting_keeps_wide_integers(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATSTUDIO_DOWNCAST", "1")
+    path = tmp_path / "wide.parquet"
+    pl.DataFrame({"i": [1, 3_000_000_000]}).write_parquet(path)
+    table = read_file(path)
+    assert table.data.schema["i"] == pl.Int64

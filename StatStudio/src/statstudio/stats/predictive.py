@@ -35,12 +35,15 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC, SVR
 
 from statstudio.core import dtypes
+from statstudio.core.parallel import configured_workers
 from statstudio.stats.encoding import (
+    NONE,
     ColumnEncoder,
     EncodingSpec,
     fit_encoders,
     resolve_specs,
     transform_frame,
+    transform_frame_polars,
 )
 from statstudio.stats.forest_backend import YDFEstimator, is_tree_kind
 from statstudio.stats.results import AnalysisResult
@@ -194,7 +197,6 @@ def _prepare(
     seed: int = 42,
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
     model_kind: str = "cart",
-    raw_features: bool = False,
 ) -> tuple[
     pl.DataFrame,
     pl.DataFrame | np.ndarray,
@@ -248,14 +250,19 @@ def _prepare(
             raise ValueError("At least ten complete numeric response rows are required.")
 
     specs = resolve_specs(frame, predictors, encodings, model_family=model_kind)
-    if raw_features:
+    if is_tree_kind(model_kind):
         train_idx, test_idx = _split_indices(frame.height, y_array, validation, seed, classification)
-        X = frame.select(predictors)
-        for spec in specs:
-            if spec.role == "continuous" and spec.column in X.columns:
-                X = X.with_columns(pl.col(spec.column).cast(pl.Float64, strict=False))
-        grouping = {spec.column: [spec.column] for spec in specs}
-        feature_names = [spec.column for spec in specs]
+        encoders = fit_encoders(
+            frame,
+            specs,
+            train_idx,
+            y_array,
+            classification=classification,
+            class_labels=class_labels,
+        )
+        is_train = np.zeros(len(frame), dtype=bool)
+        is_train[np.asarray(train_idx, dtype=int)] = True
+        X, feature_names, grouping = transform_frame_polars(frame, specs, encoders, y_array, is_train)
         return (
             frame,
             X,
@@ -265,9 +272,14 @@ def _prepare(
             label_map,
             train_idx,
             test_idx,
-            {},
+            encoders,
             grouping,
             specs,
+        )
+    if any(spec.encoding == NONE for spec in specs):
+        raise ValueError(
+            "The 'None (no encoding)' option is only available for tree-based models; "
+            "choose an encoding for this model."
         )
     numeric_predictors = [spec.column for spec in specs if spec.role == "continuous"]
     categorical_predictors = [spec.column for spec in specs if spec.role != "continuous"]
@@ -396,7 +408,7 @@ def _cv_scores(model, X_train, y_train, splitter, scoring: str, classification: 
             else:
                 scores.append(-float(np.sqrt(mean_squared_error(y_train[test_index], predicted))))
         return np.asarray(scores, dtype=float)
-    return cross_val_score(clone(model), X_train, y_train, cv=splitter, scoring=scoring, n_jobs=-1)
+    return cross_val_score(clone(model), X_train, y_train, cv=splitter, scoring=scoring, n_jobs=configured_workers())
 
 
 def _metrics(
@@ -828,7 +840,7 @@ def _add_learning_curve(
                 cv=splitter,
                 scoring=scoring,
                 train_sizes=np.linspace(0.2, 1.0, 5),
-                n_jobs=-1,
+                n_jobs=configured_workers(),
             )
     except Exception:
         return
@@ -1332,7 +1344,6 @@ def _run_model(
         seed,
         encodings=encodings,
         model_kind=kind,
-        raw_features=is_tree_kind(kind),
     )
     X_train = _take_rows(X, train_idx)
     X_test = _take_rows(X, test_idx)

@@ -19,6 +19,23 @@ def _q(name: str) -> str:
     return f'Q("{name}")'
 
 
+def _significance_expr(column: str = "p-value") -> pl.Expr:
+    """Vectorised equivalent of :func:`p_stars` for a p-value column."""
+    p = pl.col(column)
+    return (
+        pl.when(p.is_null() | p.is_nan())
+        .then(pl.lit(""))
+        .when(p < 0.001)
+        .then(pl.lit("***"))
+        .when(p < 0.01)
+        .then(pl.lit("**"))
+        .when(p < 0.05)
+        .then(pl.lit("*"))
+        .otherwise(pl.lit(""))
+        .alias("Significance")
+    )
+
+
 def _matches_value(values: pl.Series, target: Any) -> pl.Series:
     if target is None:
         return pl.Series(values.name, [False] * len(values), dtype=pl.Boolean)
@@ -679,9 +696,7 @@ def normality_test(df: pl.DataFrame, column: str) -> AnalysisResult:
         ks_label = "Kolmogorov-Smirnov"
     rows.append({"Test": ks_label, "Statistic": float(ks_statistic), "p-value": float(ks_pvalue)})
     table = pl.DataFrame(rows)
-    table = table.with_columns(
-        pl.Series("Significance", [p_stars(value) for value in table["p-value"].to_list()])
-    )
+    table = table.with_columns(_significance_expr())
     result = AnalysisResult(
         title=f"Normality Test: {column}",
         analysis_type="normality",
@@ -943,9 +958,7 @@ def contingency_table(df: pl.DataFrame, row: str, column: str) -> AnalysisResult
             {"Test": "Likelihood-Ratio G", "Statistic": g, "df": dof, "p-value": float(stats.chi2.sf(g, dof)) if g == g else np.nan},
         ]
     )
-    tests = tests.with_columns(
-        pl.Series("Significance", [p_stars(value) for value in tests["p-value"].to_list()])
-    )
+    tests = tests.with_columns(_significance_expr())
     result = AnalysisResult(
         title=f"Contingency Analysis: {row} by {column}",
         analysis_type="contingency",

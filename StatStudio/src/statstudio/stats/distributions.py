@@ -236,30 +236,38 @@ def distribution_id(df: pl.DataFrame, column: str, candidates: Sequence[str] | N
     keys = list(candidates or DISTRIBUTIONS.keys())
     rows = []
     fit_parameters: dict[str, list[float]] = {}
-    for key in keys:
+
+    def fit_one(key: str):
         if key not in DISTRIBUTIONS:
-            continue
+            return None
         if key in POSITIVE and np.any(values <= 0):
-            continue
+            return None
         if key in UNIT_INTERVAL and (np.any(values <= 0) or np.any(values >= 1)):
-            continue
+            return None
         try:
             result = fit_distribution(df, column, key, bootstrap_ks=False)
             metrics_frame = result.tables[1].frame
             metrics = dict(zip(metrics_frame["Metric"].to_list(), metrics_frame["Value"].to_list()))
-            fit_parameters[key] = [
-                float(value) for value in result.tables[0].frame["Estimate"].to_list()
-            ]
-            rows.append({
+            parameters = [float(value) for value in result.tables[0].frame["Estimate"].to_list()]
+            row = {
                 "Distribution": DISTRIBUTIONS[key],
                 "Key": key,
                 "AIC": metrics.get("AIC"),
                 "AICc": metrics.get("AICc"),
                 "BIC": metrics.get("BIC"),
                 "Anderson-Darling": metrics.get("Anderson-Darling"),
-            })
+            }
+            return key, row, parameters
         except Exception:
+            return None
+
+    for key in keys:
+        outcome = fit_one(key)
+        if outcome is None:
             continue
+        key, row, parameters = outcome
+        fit_parameters[key] = parameters
+        rows.append(row)
     if not rows:
         raise ValueError("No distribution could be fitted to these values.")
     table = pl.DataFrame(rows).sort(["AICc", "Anderson-Darling"], nulls_last=True)

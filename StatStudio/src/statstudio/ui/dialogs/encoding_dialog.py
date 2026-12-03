@@ -16,6 +16,7 @@ from statstudio.stats.encoding import (
     CONTINUOUS,
     ENCODING_LABELS,
     HIGH_CARDINALITY_CUTOFF,
+    NONE,
     ROLE_ENCODINGS,
     ROLE_LABELS,
     ROLES,
@@ -33,22 +34,31 @@ class EncodingReviewDialog(QDialog):
         counts: dict[str, int] | None = None,
         numeric: dict[str, bool] | None = None,
         parent=None,
+        allow_none: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Review Predictor Encoding")
         self._specs = [EncodingSpec.from_dict(spec.to_dict()) for spec in specs]
         self._counts = dict(counts or {})
         self._numeric = dict(numeric or {})
+        self._allow_none = bool(allow_none)
         self._role_combos: list[QComboBox] = []
         self._encoding_combos: list[QComboBox] = []
         self._order_edits: list[QLineEdit] = []
 
         layout = QVBoxLayout(self)
-        intro = QLabel(
-            "Each predictor is encoded automatically. Override the role or encoding below if needed; "
-            "encoders are fit on the training data only. Nominal columns with more than "
-            f"{HIGH_CARDINALITY_CUTOFF} levels default to frequency encoding."
-        )
+        if self._allow_none:
+            intro_text = (
+                "Tree models use categorical predictors as-is by default. Choose an encoding to "
+                "transform a predictor; encoders are fit on the training data only."
+            )
+        else:
+            intro_text = (
+                "Each predictor is encoded automatically. Override the role or encoding below if needed; "
+                "encoders are fit on the training data only. Nominal columns with more than "
+                f"{HIGH_CARDINALITY_CUTOFF} levels default to frequency encoding."
+            )
+        intro = QLabel(intro_text)
         intro.setWordWrap(True)
         intro.setStyleSheet("color:#5a6270;")
         layout.addWidget(intro)
@@ -108,15 +118,23 @@ class EncodingReviewDialog(QDialog):
         layout.addWidget(buttons)
         self.setMinimumWidth(720)
 
-    @staticmethod
-    def _fill_encodings(combo: QComboBox, role: str, selected: str, count: int) -> None:
+    def _fill_encodings(self, combo: QComboBox, role: str, selected: str, count: int) -> None:
         combo.blockSignals(True)
         combo.clear()
-        for encoding in ROLE_ENCODINGS.get(role, ()):
+        options = [
+            encoding
+            for encoding in ROLE_ENCODINGS.get(role, ())
+            if self._allow_none or encoding != NONE
+        ]
+        for encoding in options:
             combo.addItem(ENCODING_LABELS.get(encoding, encoding.title()), encoding)
         index = combo.findData(selected)
         if index < 0:
-            index = combo.findData(suggest_encoding(role, count))
+            family = "cart" if self._allow_none else ""
+            suggested = suggest_encoding(role, count, family)
+            if suggested not in options:
+                suggested = options[0] if options else ""
+            index = combo.findData(suggested)
         combo.setCurrentIndex(max(0, index))
         combo.blockSignals(False)
 

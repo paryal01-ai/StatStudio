@@ -126,18 +126,18 @@ def test_categorical_imputation_modes():
         pl.when(pl.int_range(pl.len()).is_in([1, 5])).then(None).otherwise(pl.col("cat")).alias("cat")
     )
 
-    dropped, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", "drop")
+    dropped, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", "drop", model_kind="neural")
     assert dropped.height == 25
     assert "(missing)" not in set(dropped["cat"])
 
     for method in ("mean", "mean_mode", "median", "median_mode", "mode", "hybrid"):
-        prepared, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", method)
+        prepared, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", method, model_kind="neural")
         assert prepared.height == 30
         assert prepared["x"].is_null().sum() == 0
         assert "(missing)" not in set(prepared["cat"])
         assert set(prepared["cat"].gather([1, 5])) == {"a"}
 
-    hybrid, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", "hybrid")
+    hybrid, *_ = predictive._prepare(data, "y", ["x", "cat"], "regression", "hybrid", model_kind="neural")
     assert float(hybrid["x"].mean()) == pytest.approx(float(data["x"].mean()))
 
 

@@ -185,8 +185,14 @@ class DataTable:
         formula_errors: dict[str, str] | None = None,
         modified: bool = False,
     ) -> None:
-        frame = coerce_frame(df)
-        original_names = [str(column) for column in frame.columns if column != ROW_ID]
+        is_lazy = isinstance(df, pl.LazyFrame)
+        if is_lazy:
+            work: pl.DataFrame | pl.LazyFrame = df
+            column_names = list(work.collect_schema().names())
+        else:
+            work = coerce_frame(df)
+            column_names = list(work.columns)
+        original_names = [str(column) for column in column_names if column != ROW_ID]
         names: list[str] = []
         used: set[str] = set()
         for index, column in enumerate(original_names):
@@ -200,7 +206,7 @@ class DataTable:
             names.append(col_name)
         renames = {original: new for original, new in zip(original_names, names) if original != new}
         if renames:
-            frame = frame.rename(renames)
+            work = work.rename(renames)
         if specs:
             specs = {
                 new_name: specs[original]
@@ -208,22 +214,30 @@ class DataTable:
                 if original in specs
             }
         provided_ids = getattr(df, "_statstudio_row_ids", None)
-        if ROW_ID in frame.columns:
-            frame = frame.drop(ROW_ID)
+        if ROW_ID in column_names:
+            work = work.drop(ROW_ID)
         ids: list[int] | None = None
-        if provided_ids is not None and len(provided_ids) == frame.height:
+        if not is_lazy and provided_ids is not None and len(provided_ids) == work.height:
             try:
                 ids = [int(value) for value in provided_ids]
             except (TypeError, ValueError):
                 ids = None
         if ids is not None:
-            frame = frame.with_columns(pl.Series(ROW_ID, ids, dtype=pl.Int64))
+            work = work.with_columns(pl.Series(ROW_ID, ids, dtype=pl.Int64))
         else:
-            frame = frame.with_row_index(ROW_ID).with_columns(pl.col(ROW_ID).cast(pl.Int64))
-        self._df = frame
+            work = work.with_row_index(ROW_ID).with_columns(pl.col(ROW_ID).cast(pl.Int64))
+        self._eager: pl.DataFrame | None = None
+        self._lazy: pl.LazyFrame | None = None
+        self._height: int | None = None
+        if is_lazy:
+            self._lazy = work
+        else:
+            self._eager = work
+            self._height = work.height
         self.name = name
         self.source = source
-        self.specs = infer_specs(frame, specs)
+        schema_frame = pl.DataFrame(schema=work.collect_schema() if is_lazy else work.schema)
+        self.specs = infer_specs(schema_frame, specs)
         self.metadata = dict(metadata or {})
         self.row_filter = row_filter
         self.sort_spec = list(sort_spec or [])
@@ -238,6 +252,49 @@ class DataTable:
         self.modified = modified
 
     @property
+    def _df(self) -> pl.DataFrame:
+        return self._materialize()
+
+    @_df.setter
+    def _df(self, value: pl.DataFrame) -> None:
+        self._eager = value
+        self._lazy = None
+        self._height = None if value is None else value.height
+
+    def _materialize(self) -> pl.DataFrame:
+        if self._eager is None:
+            if self._lazy is None:
+                self._eager = pl.DataFrame()
+            else:
+                try:
+                    self._eager = self._lazy.collect(engine="streaming")
+                except Exception:
+                    self._eager = self._lazy.collect()
+                self._lazy = None
+            self._height = self._eager.height
+        return self._eager
+
+    def _row_count(self) -> int:
+        if self._eager is not None:
+            return self._eager.height
+        if self._height is None:
+            if self._lazy is None:
+                self._height = 0
+            else:
+                try:
+                    self._height = int(self._lazy.select(pl.len()).collect().item())
+                except Exception:
+                    self._height = self._materialize().height
+        return self._height
+
+    def _column_names(self) -> list[str]:
+        if self._eager is not None:
+            return list(self._eager.columns)
+        if self._lazy is not None:
+            return list(self._lazy.collect_schema().names())
+        return []
+
+    @property
     def data(self) -> pl.DataFrame:
         return _attach_rows(self._df.drop(ROW_ID), self._df[ROW_ID].to_list())
 
@@ -246,14 +303,14 @@ class DataTable:
 
     @property
     def columns(self) -> list[str]:
-        return [column for column in self._df.columns if column != ROW_ID]
+        return [column for column in self._column_names() if column != ROW_ID]
 
     @property
     def shape(self) -> tuple[int, int]:
-        return (self._df.height, len(self.columns))
+        return (self._row_count(), len(self.columns))
 
     def __len__(self) -> int:
-        return self._df.height
+        return self._row_count()
 
     def spec(self, column: str) -> ColumnSpec:
         return self.specs[column]

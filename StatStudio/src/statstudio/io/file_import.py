@@ -10,6 +10,7 @@ from typing import Any, Iterable
 import polars as pl
 
 from statstudio.core import dtypes
+from statstudio.core.performance import downcast_frame
 from statstudio.core.table import DataTable
 
 
@@ -19,6 +20,7 @@ class FileImportError(ValueError):
 
 MAX_IMPORT_BYTES = 4 * 1024 * 1024 * 1024
 MAX_CLIPBOARD_CHARS = 512 * 1024 * 1024
+LAZY_IMPORT_BYTES = 64 * 1024 * 1024
 
 _DATE_SHAPE = re.compile(
     r"\d{1,4}[-/]\d{1,2}[-/]\d{1,4}"
@@ -54,11 +56,12 @@ def _unique_columns(columns: Iterable[Any]) -> list[str]:
     return names
 
 
-def _clean_frame(frame: pl.DataFrame) -> pl.DataFrame:
-    names = _unique_columns(frame.columns)
+def _clean_frame(frame: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame | pl.LazyFrame:
+    columns = list(frame.collect_schema().names()) if isinstance(frame, pl.LazyFrame) else list(frame.columns)
+    names = _unique_columns(columns)
     renames = {
         original: name
-        for original, name in zip(frame.columns, names)
+        for original, name in zip(columns, names)
         if name != original
     }
     if renames:
@@ -91,21 +94,37 @@ def _trim_empty_edges(frame: pl.DataFrame) -> pl.DataFrame:
     return frame
 
 
-def _convert_date_columns(frame: pl.DataFrame) -> pl.DataFrame:
+def _convert_date_columns(frame: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame | pl.LazyFrame:
     """Best-effort date detection for text columns."""
+    is_lazy = isinstance(frame, pl.LazyFrame)
+    schema = frame.collect_schema() if is_lazy else frame.schema
     expressions = []
-    for column in frame.columns:
-        if not dtypes.is_string(frame.schema[column]):
+    for column in schema.names():
+        if not dtypes.is_string(schema.get(column)):
             continue
-        values = [value for value in frame[column].to_list() if value is not None and str(value).strip() != ""]
+        if is_lazy:
+            sample_series = frame.select(pl.col(column).drop_nulls().head(200)).collect().to_series()
+        else:
+            sample_series = frame[column].drop_nulls().head(200)
+        values = [str(value) for value in sample_series.to_list() if str(value).strip() != ""]
         if not values:
             continue
-        sample = [str(value) for value in values[:200]]
-        if not all(_DATE_SHAPE.search(value) for value in sample):
+        if not all(_DATE_SHAPE.search(value) for value in values):
             continue
-        parsed = frame[column].cast(pl.Utf8).str.to_datetime(strict=False)
-        if parsed.null_count() == frame[column].null_count():
-            expressions.append(parsed.alias(column))
+        parsed = pl.col(column).cast(pl.Utf8).str.to_datetime(strict=False)
+        if is_lazy:
+            try:
+                unmatched = frame.select(
+                    (parsed.is_null().sum() - pl.col(column).is_null().sum()).alias("__unmatched__")
+                ).collect().item()
+            except Exception:
+                continue
+            if unmatched == 0:
+                expressions.append(parsed.alias(column))
+        else:
+            parsed_series = frame[column].cast(pl.Utf8).str.to_datetime(strict=False)
+            if parsed_series.null_count() == frame[column].null_count():
+                expressions.append(parsed.alias(column))
     if expressions:
         return frame.with_columns(expressions)
     return frame
@@ -252,6 +271,36 @@ def _read_stat(path: Path, suffix: str) -> pl.DataFrame:
     return frame
 
 
+def _scan_csv(path: Path, options: CSVOptions) -> pl.LazyFrame | None:
+    """Build a lazy CSV scan for large UTF-8 files, or None to fall back to eager."""
+    separator = options.delimiter or guess_delimiter(path)
+    if len(separator) != 1:
+        separator = separator[0] if separator else ","
+    if options.encoding and options.encoding.lower().replace("-", "") not in {"utf8", "utf8sig"}:
+        return None
+    if _detect_encoding(path):
+        return None
+    kwargs: dict[str, Any] = {
+        "separator": separator,
+        "has_header": options.header is not None,
+        "infer_schema_length": 10000,
+        "decimal_comma": options.decimal == ",",
+    }
+    if options.header:
+        kwargs["skip_rows"] = int(options.header)
+    if options.na_values:
+        kwargs["null_values"] = list(options.na_values)
+    try:
+        frame = pl.scan_csv(path, **kwargs)
+        frame.select(pl.len()).collect()
+    except Exception:
+        return None
+    if options.header is None:
+        names = frame.collect_schema().names()
+        frame = frame.rename({column: f"Column {index + 1}" for index, column in enumerate(names)})
+    return _convert_date_columns(frame)
+
+
 def read_file(path: str | Path, options: CSVOptions | None = None, sheet_name: str | int = 0) -> DataTable:
     path = Path(path)
     try:
@@ -270,25 +319,33 @@ def read_file(path: str | Path, options: CSVOptions | None = None, sheet_name: s
 
 def _read_file(path: Path, options: CSVOptions | None = None, sheet_name: str | int = 0) -> DataTable:
     suffix = path.suffix.lower()
+    try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    use_lazy = size > LAZY_IMPORT_BYTES
     if suffix in {".csv", ".tsv", ".txt"}:
         if suffix == ".tsv" and (options is None or not options.delimiter):
             options = replace(options, delimiter="\t") if options else CSVOptions(delimiter="\t")
-        frame = _read_csv(path, options or CSVOptions())
+        resolved = options or CSVOptions()
+        frame: pl.DataFrame | pl.LazyFrame | None = _scan_csv(path, resolved) if use_lazy else None
+        if frame is None:
+            frame = _read_csv(path, resolved)
     elif suffix in {".xlsx", ".xlsm"}:
         frame = _read_xlsx(path, sheet_name)
     elif suffix == ".xls":
         frame = _read_xls(path, sheet_name)
     elif suffix in {".parquet", ".pq"}:
-        frame = pl.read_parquet(path)
+        frame = pl.scan_parquet(path) if use_lazy else pl.read_parquet(path)
     elif suffix == ".json":
         frame = pl.read_json(path)
     elif suffix == ".jsonl":
-        frame = pl.read_ndjson(path)
+        frame = pl.scan_ndjson(path) if use_lazy else pl.read_ndjson(path)
     elif suffix in {".dta", ".sav", ".sas7bdat", ".xpt"}:
         frame = _read_stat(path, suffix)
     else:
         raise FileImportError(f"Unsupported file type: {suffix or 'unknown'}")
-    frame = _clean_frame(frame)
+    frame = downcast_frame(_clean_frame(frame))
     table = DataTable(frame, name=path.stem, source=str(path))
     table.metadata["import"] = {"path": str(path), "suffix": suffix}
     return table

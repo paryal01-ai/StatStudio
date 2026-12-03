@@ -720,12 +720,18 @@ class MainWindow(QMainWindow):
         self._add_action(tools_menu, "Re-run Stale Reports...", self._rerun_all_stale)
         self._add_action(tools_menu, "Analysis Journal...", self._show_journal)
         self._add_action(tools_menu, "ODBC Drivers / DSNs", self._show_odbc_info)
+        self._add_action(tools_menu, "Performance...", self._show_performance)
 
         help_menu = menu_bar.addMenu("&Help")
         self._add_action(help_menu, "StatStudio Help...", lambda: self._statstudio_help(), "F1")
         self._add_action(help_menu, "About StatStudio", self._about)
 
         self._refresh_recent_projects_menu()
+
+    def _show_performance(self) -> None:
+        from statstudio.ui.dialogs.performance_dialog import PerformanceDialog
+
+        PerformanceDialog(self).exec()
 
     def _make_action(self, text: str, slot, shortcut: str | None = None) -> QAction:
         action = QAction(text, self)

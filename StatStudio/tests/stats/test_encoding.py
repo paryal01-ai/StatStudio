@@ -16,6 +16,8 @@ def test_detect_role_and_encoding_suggestions():
 
     assert encoding.suggest_encoding(encoding.NOMINAL, 3) == encoding.DROP_FIRST
     assert encoding.suggest_encoding(encoding.NOMINAL, 25) == encoding.FREQUENCY
+    assert encoding.suggest_encoding(encoding.NOMINAL, 3, "cart") == encoding.NONE
+    assert encoding.suggest_encoding(encoding.BINARY, 2, "random_forest") == encoding.NONE
     assert encoding.suggest_encoding(encoding.CONTINUOUS, 100, "neural") == encoding.PASSTHROUGH
     assert encoding.suggest_encoding(encoding.CONTINUOUS, 100, "cart") == encoding.PASSTHROUGH
 
@@ -85,7 +87,7 @@ def test_target_encoding_is_out_of_fold_for_training_rows():
     assert values[5] == pytest.approx(5.5)
 
 
-def test_predictive_groups_encoded_importance_by_original_variable():
+def test_tree_models_default_to_no_encoding():
     rng = np.random.default_rng(3)
     n = 80
     frame = pl.DataFrame(
@@ -96,14 +98,38 @@ def test_predictive_groups_encoded_importance_by_original_variable():
         }
     )
     result = predictive.cart(frame, "y", ["x", "cat"], validation=20)
+    session = result.prediction_session
+    assert session.grouping == {"x": ["x"], "cat": ["cat"]}
+    assert set(session.encoders) == {"x", "cat"}
+    assert [spec.column for spec in session.specs] == ["x", "cat"]
+    assert result.params["encodings"][1]["encoding"] == encoding.NONE
+
+
+def test_predictive_groups_encoded_importance_by_original_variable():
+    rng = np.random.default_rng(3)
+    n = 80
+    frame = pl.DataFrame(
+        {
+            "x": rng.normal(size=n),
+            "cat": rng.choice(["a", "b", "c"], size=n),
+            "y": rng.normal(size=n),
+        }
+    )
+    result = predictive.cart(
+        frame,
+        "y",
+        ["x", "cat"],
+        validation=20,
+        encodings=[{"column": "cat", "role": encoding.NOMINAL, "encoding": encoding.ONEHOT}],
+    )
     importance = next(table.frame for table in result.tables if table.title == "Variable Importance")
     assert set(importance["Variable"]) == {"x", "cat"}
 
     session = result.prediction_session
-    assert session.grouping == {"x": ["x"], "cat": ["cat"]}
-    assert session.encoders == {}
+    assert session.grouping == {"x": ["x"], "cat": ["cat_a", "cat_b", "cat_c"]}
+    assert set(session.encoders) == {"x", "cat"}
     assert [spec.column for spec in session.specs] == ["x", "cat"]
-    assert result.params["encodings"][1]["encoding"] == encoding.DROP_FIRST
+    assert result.params["encodings"][1]["encoding"] == encoding.ONEHOT
 
 def test_multiclass_target_encoding_uses_numeric_codes():
     frame = pl.DataFrame({"cat": ["a", "a", "b", "b", "c", "c"], "y": ["u", "u", "v", "v", "w", "w"]})
@@ -123,6 +149,29 @@ def test_multiclass_target_encoding_uses_numeric_codes():
     assert transformed["cat_te_u"][0] > transformed["cat_te_v"][0]
     assert transformed["cat_te_v"][1] > transformed["cat_te_u"][1]
     assert transformed["cat_te_w"][2] > transformed["cat_te_u"][2]
+
+
+def test_non_tree_models_reject_no_encoding():
+    rng = np.random.default_rng(1)
+    frame = pl.DataFrame({"cat": rng.choice(["a", "b"], size=30), "y": rng.normal(size=30)})
+    with pytest.raises(ValueError, match="only available for tree-based models"):
+        predictive.neural_network(
+            frame,
+            "y",
+            ["cat"],
+            validation=20,
+            encodings=[{"column": "cat", "role": encoding.NOMINAL, "encoding": encoding.NONE}],
+        )
+
+
+def test_continuous_role_rejects_no_encoding():
+    frame = pl.DataFrame({"x": [1.0, 2.0, 3.0]})
+    with pytest.raises(ValueError, match="continuous"):
+        encoding.resolve_specs(
+            frame,
+            ["x"],
+            [{"column": "x", "role": encoding.CONTINUOUS, "encoding": encoding.NONE}],
+        )
 
 
 def test_continuous_role_rejects_text_columns():
