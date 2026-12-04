@@ -326,7 +326,8 @@ class DataTable:
     def set_modeling_type(self, column: str, modeling_type: str) -> None:
         if column not in self.specs:
             raise KeyError(column)
-        self.specs[column].modeling_type = modeling_type
+        spec = self.specs[column]
+        spec.modeling_type = dtypes.normalize_modeling_type(spec.data_type, modeling_type)
         self.modified = True
 
     def set_column_notes(self, column: str, notes: str) -> None:
@@ -371,12 +372,7 @@ class DataTable:
         self._df = self._df.with_columns(converted.alias(column))
         spec = self.specs[column]
         spec.data_type = data_type
-        if modeling_type:
-            spec.modeling_type = modeling_type
-        elif data_type in {"text", "categorical"}:
-            spec.modeling_type = "nominal"
-        else:
-            spec.modeling_type = "continuous"
+        spec.modeling_type = dtypes.normalize_modeling_type(data_type, modeling_type)
         self.modified = True
         return max(0, int(converted.null_count()) - before_missing)
 

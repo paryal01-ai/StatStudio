@@ -175,6 +175,17 @@ def test_column_properties_exposes_format_and_missing_values(sample_table):
     dialog.deleteLater()
 
 
+def test_column_properties_rejects_continuous_for_categorical(sample_table):
+    _app()
+    dialog = ColumnPropertiesDialog(sample_table, "group")
+    dialog.data_type_combo.setCurrentText("categorical")
+    dialog.modeling_combo.setCurrentText("continuous")
+    values = dialog.compute()
+    assert values["data_type"] == "categorical"
+    assert values["modeling_type"] == "nominal"
+    dialog.deleteLater()
+
+
 def test_formula_error_badge_in_model(sample_table):
     _app()
     sample_table.specs["x"].formula = 'col("missing")'

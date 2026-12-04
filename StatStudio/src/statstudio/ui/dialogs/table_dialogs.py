@@ -584,10 +584,13 @@ class ColumnPropertiesDialog(BaseDialog):
         name = text_value(self.name_edit)
         if not name:
             raise ValueError("Enter a column name.")
+        data_type = combo_value(self.data_type_combo) or "numeric"
         return {
             "name": name,
-            "modeling_type": combo_value(self.modeling_combo) or "continuous",
-            "data_type": combo_value(self.data_type_combo) or "numeric",
+            "modeling_type": dtypes.normalize_modeling_type(
+                data_type, combo_value(self.modeling_combo)
+            ),
+            "data_type": data_type,
             "units": text_value(self.units_edit),
             "notes": text_value(self.notes_edit),
             "formula": text_value(self.formula_edit) or None,

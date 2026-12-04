@@ -53,6 +53,22 @@ def test_modeling_types():
     assert dtypes.is_numeric(typed["value"].dtype)
 
 
+def test_modeling_type_cannot_be_continuous_for_text_data():
+    frame = pl.DataFrame({"label": ["a", "b", "c"]})
+    table = DataTable(frame, "Labels")
+    table.set_modeling_type("label", "continuous")
+    assert table.specs["label"].data_type == "text"
+    assert table.specs["label"].modeling_type == "nominal"
+
+
+def test_convert_column_rejects_continuous_for_categorical_data():
+    frame = pl.DataFrame({"code": [1, 2, 3]})
+    table = DataTable(frame, "Coded")
+    table.convert_column("code", "categorical", "continuous")
+    assert table.specs["code"].data_type == "categorical"
+    assert table.specs["code"].modeling_type == "nominal"
+
+
 def test_table_duplicate_and_rename():
     frame = pl.DataFrame({"a": [1, 2, 3]})
     project = Project(tables=[DataTable(frame, "One")])

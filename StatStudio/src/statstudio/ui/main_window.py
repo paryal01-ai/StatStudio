@@ -2705,7 +2705,9 @@ class MainWindow(QMainWindow):
                     lost["count"] += table.convert_column(column, type_changes[column], values.get("modeling_type"))
                 else:
                     spec.data_type = values.get("data_type", spec.data_type)
-                    spec.modeling_type = values.get("modeling_type", spec.modeling_type)
+                    spec.modeling_type = dtypes.normalize_modeling_type(
+                        spec.data_type, values.get("modeling_type", spec.modeling_type)
+                    )
                 spec.units = values.get("units", spec.units)
                 spec.notes = values.get("notes", spec.notes)
                 spec.format = values.get("format", spec.format)
@@ -2760,8 +2762,10 @@ class MainWindow(QMainWindow):
             if convert:
                 lost["count"] = table.convert_column(target, new_type, values.get("modeling_type"))
             else:
-                spec.modeling_type = values.get("modeling_type", spec.modeling_type)
                 spec.data_type = new_type
+                spec.modeling_type = dtypes.normalize_modeling_type(
+                    new_type, values.get("modeling_type", spec.modeling_type)
+                )
             table.recompute_formulas()
             table.modified = True
 

@@ -76,6 +76,22 @@ def modeling_type(dtype: Any) -> str:
     return "nominal"
 
 
+def normalize_modeling_type(data_type: str, modeling_type: str | None) -> str:
+    """Return a modeling type consistent with the column's storage type.
+
+    Numeric and date columns can be continuous, nominal, or ordinal.  Text and
+    categorical columns are stored as strings, so treating them as continuous
+    is contradictory; such requests fall back to nominal.
+    """
+    kind = str(data_type or "").strip().lower()
+    modeling = str(modeling_type or "").strip().lower()
+    if modeling not in {"continuous", "nominal", "ordinal"}:
+        modeling = "continuous" if kind in {"numeric", "date"} else "nominal"
+    if modeling == "continuous" and kind not in {"numeric", "date"}:
+        return "nominal"
+    return modeling
+
+
 def is_missing(value: Any) -> bool:
     """Scalar missing check that works for python, numpy, and polars values."""
     if value is None:
