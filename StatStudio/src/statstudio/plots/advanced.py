@@ -55,7 +55,7 @@ def _nested_levels(data: pl.DataFrame, columns: list[str]) -> list[str]:
     try:
         unique = unique.sort(columns, nulls_last=True, maintain_order=True)
     except Exception:
-        unique = unique.with_columns([pl.col(column).cast(pl.String, strict=False).alias(column) for column in columns])
+        unique = unique.with_columns([pl.col(column).cast(pl.Utf8, strict=False).alias(column) for column in columns])
         unique = unique.sort(columns, nulls_last=True, maintain_order=True)
     return [" / ".join(_level_label(value) for value in row) for row in unique.iter_rows()]
 
@@ -536,7 +536,7 @@ def pie(spec: PlotSpec):
     if not category or category not in data.columns:
         ax.set_title(spec.title or "Pie Chart", fontsize=11, fontweight="bold")
         return figure
-    labels = data[category].cast(pl.String, strict=False).fill_null("(missing)")
+    labels = data[category].cast(pl.Utf8, strict=False).fill_null("(missing)")
     if count and count in data.columns:
         totals = pl.DataFrame({"label": labels, "value": numeric(data, count)}).drop_nulls()
         totals = totals.group_by("label", maintain_order=True).agg(pl.col("value").sum())
@@ -602,7 +602,7 @@ def parallel_coordinates(spec: PlotSpec):
             normalized = normalized.with_columns(((pl.col(name) - low) / (high - low)).alias(name))
     groups = None
     if group_name and group_name in data.columns:
-        groups = data[group_name].gather(clean["__pos__"].to_numpy()).cast(pl.String, strict=False).fill_null("(missing)")
+        groups = data[group_name].gather(clean["__pos__"].to_numpy()).cast(pl.Utf8, strict=False).fill_null("(missing)")
     limit = int(spec.params.get("max_lines", 400))
     positions = np.arange(len(numeric_columns))
     if groups is not None:
@@ -659,7 +659,7 @@ def heatmap(spec: PlotSpec):
     try:
         pivot = pivot.sort(y_name, nulls_last=True)
     except Exception:
-        pivot = pivot.sort(pl.col(y_name).cast(pl.String, strict=False), nulls_last=True)
+        pivot = pivot.sort(pl.col(y_name).cast(pl.Utf8, strict=False), nulls_last=True)
     column_names = [column for column in pivot.columns if column != y_name]
     values = pivot.select(column_names).to_numpy().astype(float)
     image = ax.imshow(values, aspect="auto", origin="lower", cmap="RdYlBu_r")

@@ -402,6 +402,31 @@ def test_logistic_regression_rejects_separated_data():
         regression.logistic_regression(frame, "y", ["x"])
 
 
+def test_binomial_positive_class_replays_for_numeric_and_boolean_responses():
+    from statstudio.stats import regression
+
+    cases = [
+        pl.DataFrame({"y": [0, 1, 0, 1, 0, 1, 0, 1], "x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]}),
+        pl.DataFrame({"y": [False, True, False, True, False, True, False, True], "x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]}),
+    ]
+    for frame in cases:
+        for run in (regression.logistic_regression, lambda f, r, p, **kw: regression.glm_regression(f, r, p, family="binomial", **kw)):
+            result = run(frame, "y", ["x"])
+            positive = result.params["positive"]
+            assert positive is not None
+            replayed = run(frame, "y", ["x"], positive=positive)
+            assert replayed.tables
+
+
+def test_logistic_regression_drops_nan_rows():
+    from statstudio.stats import regression
+
+    frame = pl.DataFrame({"y": pl.Series([0.0, 1.0, 0.0, float("nan")]), "x": pl.Series([1.0, 2.0, 3.0, 4.0])})
+    result = regression.logistic_regression(frame, "y", ["x"])
+    fitted = result.models["regression"]
+    assert fitted.frame.height == int(fitted.model.nobs) == 3
+
+
 def test_exponential_two_parameter_fit_does_not_use_lilliefors():
     from statstudio.stats import distributions
 

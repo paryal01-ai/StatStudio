@@ -67,7 +67,7 @@ def is_date_like(series: pl.Series) -> bool:
     if dtypes.is_temporal(series.dtype):
         return True
     if dtypes.is_string(series.dtype) or dtypes.is_categorical(series.dtype) or series.dtype == pl.Object:
-        sample = series.drop_nulls().head(200).cast(pl.String, strict=False)
+        sample = series.drop_nulls().head(200).cast(pl.Utf8, strict=False)
         if sample.len() == 0:
             return False
         has_sep = bool(sample.str.contains(r"[-/:T]").any())
@@ -82,7 +82,7 @@ def to_datetime(series: pl.Series) -> pl.Series:
             return series.cast(pl.Datetime, strict=False)
         except Exception:
             pass
-    return series.cast(pl.String, strict=False).str.to_datetime(strict=False)
+    return series.cast(pl.Utf8, strict=False).str.to_datetime(strict=False)
 
 
 def date_numeric(series: pl.Series) -> np.ndarray:
@@ -102,7 +102,7 @@ def group_frames(frame: pl.DataFrame, name: str | None) -> list[tuple[str, pl.Da
     try:
         work = work.sort(key, nulls_last=True, maintain_order=True)
     except Exception:
-        work = work.with_columns(pl.col(key).cast(pl.String, strict=False).alias(key))
+        work = work.with_columns(pl.col(key).cast(pl.Utf8, strict=False).alias(key))
         work = work.sort(key, nulls_last=True, maintain_order=True)
     chunks = work.partition_by(key, maintain_order=True)
     result: list[tuple[str, pl.DataFrame]] = []

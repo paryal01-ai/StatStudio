@@ -108,7 +108,8 @@ def kmeans_clustering(
     if columns is None:
         columns = numeric_columns(df)
     frame, matrix = _numeric_matrix(df, columns)
-    matrix = StandardScaler().fit_transform(matrix)
+    if standardize:
+        matrix = StandardScaler().fit_transform(matrix)
     n_clusters = max(1, min(n_clusters, len(frame)))
     model = KMeans(n_clusters=n_clusters, n_init=10, random_state=42)
     labels = model.fit_predict(matrix)

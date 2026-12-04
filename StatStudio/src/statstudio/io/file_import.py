@@ -57,7 +57,7 @@ def _unique_columns(columns: Iterable[Any]) -> list[str]:
 
 
 def _clean_frame(frame: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame | pl.LazyFrame:
-    columns = list(frame.collect_schema().names()) if isinstance(frame, pl.LazyFrame) else list(frame.columns)
+    columns = dtypes.schema_names(dtypes.frame_schema(frame))
     names = _unique_columns(columns)
     renames = {
         original: name
@@ -97,7 +97,7 @@ def _trim_empty_edges(frame: pl.DataFrame) -> pl.DataFrame:
 def _convert_date_columns(frame: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame | pl.LazyFrame:
     """Best-effort date detection for text columns."""
     is_lazy = isinstance(frame, pl.LazyFrame)
-    schema = frame.collect_schema() if is_lazy else frame.schema
+    schema = dtypes.frame_schema(frame)
     expressions = []
     for column in schema.names():
         if not dtypes.is_string(schema.get(column)):
@@ -304,7 +304,7 @@ def _scan_csv(path: Path, options: CSVOptions) -> pl.LazyFrame | None:
     except Exception:
         return None
     if options.header is None:
-        names = frame.collect_schema().names()
+        names = dtypes.schema_names(dtypes.frame_schema(frame))
         frame = frame.rename({column: f"Column {index + 1}" for index, column in enumerate(names)})
     return _convert_date_columns(frame)
 

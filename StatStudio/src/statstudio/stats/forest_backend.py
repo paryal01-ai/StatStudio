@@ -48,6 +48,9 @@ def _dtype_sets():
     global _NUMERIC_DTYPES, _INTEGER_DTYPES
     if _NUMERIC_DTYPES is None:
         numeric = [pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64, pl.Float32, pl.Float64, pl.Boolean]
+        decimal = getattr(pl, "Decimal", None)
+        if decimal is not None:
+            numeric.append(decimal)
         _NUMERIC_DTYPES = tuple(numeric)
         _INTEGER_DTYPES = (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64)
     return _NUMERIC_DTYPES, _INTEGER_DTYPES
@@ -55,7 +58,9 @@ def _dtype_sets():
 
 def _is_numeric_dtype(dtype: Any) -> bool:
     numeric, _ = _dtype_sets()
-    return any(dtype == item for item in numeric)
+    if any(dtype == item for item in numeric):
+        return True
+    return isinstance(dtype, getattr(pl, "Decimal", ()))
 
 
 def _is_integer_dtype(dtype: Any) -> bool:
@@ -125,7 +130,7 @@ class YDFEstimator:
 
     def __init__(self, kind: str, classification: bool, params: Mapping[str, Any] | None = None) -> None:
         if not available():  # pragma: no cover
-            raise ValueError("The 'ydf' package is required for tree models. Install the 'ml' extra.")
+            raise ValueError("The 'ydf' package is required for tree models. Install the 'ydf' package.")
         self.kind = str(kind).lower()
         self.classification = bool(classification)
         self.params = dict(params or {})
@@ -148,7 +153,7 @@ class YDFEstimator:
             dtype = frame.schema.get(name)
             if dtype is None:
                 continue
-            if _is_integer_dtype(dtype):
+            if _is_integer_dtype(dtype) or isinstance(dtype, getattr(pl, "Decimal", ())):
                 exprs.append(pl.col(name).cast(pl.Float64))
             elif dtype == pl.Boolean:
                 exprs.append(pl.col(name).cast(pl.Int8).cast(pl.Float64))

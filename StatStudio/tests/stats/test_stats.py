@@ -30,7 +30,7 @@ def test_descriptive_grouped_panel_has_group_columns(sample_frame):
     assert panel.title == "x"
     assert panel.table.frame.columns[0] == "Statistic"
     assert set(panel.table.frame.columns[1:]) == set(
-        sample_frame["group"].drop_nulls().cast(pl.String).unique().to_list()
+        sample_frame["group"].drop_nulls().cast(pl.Utf8).unique().to_list()
     )
 
 
@@ -178,6 +178,20 @@ def test_multivariate(sample_frame):
     assert multivariate.discriminant_analysis(sample_frame, "group", ["x", "y", "z"]).tables
     assert multivariate.factor_analysis(sample_frame, ["x", "y", "z"], 2).tables
     assert multivariate.manova(sample_frame, ["x", "y", "z"], "group").tables
+
+
+def test_kmeans_respects_standardize_flag():
+    frame = pl.DataFrame({
+        "a": [0.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+        "b": [0.0, 100.0, 0.0, 100.0, 50.0, 50.0],
+    })
+    standardized = multivariate.kmeans_clustering(frame, ["a", "b"], 2, standardize=True)
+    raw = multivariate.kmeans_clustering(frame, ["a", "b"], 2, standardize=False)
+
+    def assignments(result):
+        return next(t.frame for t in result.tables if t.title == "Cluster Assignments")["Cluster"].to_list()
+
+    assert assignments(standardized) != assignments(raw)
 
 
 def test_timeseries(sample_frame):

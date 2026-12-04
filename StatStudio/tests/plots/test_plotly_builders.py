@@ -246,7 +246,7 @@ def test_plotly_area_respects_grouping(sample_frame):
 
 def test_plotly_heatmap_coerces_numeric_strings(sample_frame):
     frame = sample_frame.with_columns(
-        pl.col("y").round(2).cast(pl.String).alias("z_text")
+        pl.col("y").round(2).cast(pl.Utf8).alias("z_text")
     )
     figure = build_plotly_figure(
         PlotSpec("heatmap", {"x": "group", "y": "flag", "z": "z_text"}, data=frame)

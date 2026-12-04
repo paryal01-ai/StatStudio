@@ -25,7 +25,7 @@ _INTEGER = (
 _FLOAT = (pl.Float32, pl.Float64)
 _TEMPORAL = (pl.Date, pl.Datetime, pl.Time)
 _CATEGORICAL = (pl.Categorical, pl.Enum)
-_STRING = (pl.Utf8, pl.String)
+_STRING = (pl.Utf8, getattr(pl, "String", pl.Utf8))
 
 
 def is_integer(dtype: Any) -> bool:
@@ -36,8 +36,12 @@ def is_float(dtype: Any) -> bool:
     return any(dtype == item for item in _FLOAT)
 
 
+def is_decimal(dtype: Any) -> bool:
+    return isinstance(dtype, pl.Decimal)
+
+
 def is_numeric(dtype: Any) -> bool:
-    return is_integer(dtype) or is_float(dtype)
+    return is_integer(dtype) or is_float(dtype) or is_decimal(dtype)
 
 
 def is_boolean(dtype: Any) -> bool:
@@ -124,3 +128,17 @@ def to_list(series: pl.Series) -> list[Any]:
 def column_names(frame: pl.DataFrame, exclude: Iterable[str] = ()) -> list[str]:
     blocked = set(exclude)
     return [name for name in frame.columns if name not in blocked]
+
+
+def frame_schema(frame: pl.DataFrame | pl.LazyFrame) -> Any:
+    if isinstance(frame, pl.LazyFrame):
+        collect = getattr(frame, "collect_schema", None)
+        return collect() if collect is not None else frame.schema
+    return frame.schema
+
+
+def schema_names(schema: Any) -> list[str]:
+    names = getattr(schema, "names", None)
+    if callable(names):
+        return list(names())
+    return list(schema.keys())

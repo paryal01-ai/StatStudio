@@ -82,19 +82,51 @@ def _constant_predictors(frame: pl.DataFrame, predictors: Sequence[str]) -> list
     return [name for name in predictors if frame[name].drop_nulls().n_unique() <= 1]
 
 
+def _select_complete(df: pl.DataFrame, response: str, predictors: Sequence[str]) -> pl.DataFrame:
+    columns = list(dict.fromkeys([response] + [p for p in predictors if p != response]))
+    missing = [c for c in columns if c not in df.columns]
+    if missing:
+        raise KeyError(f"Missing columns: {', '.join(missing)}")
+    frame = df.select(columns)
+    frame = frame.with_columns(
+        [pl.col(column).fill_nan(None) for column in columns if dtypes.is_float(frame.schema[column])]
+    )
+    return frame.drop_nulls()
+
+
+def _coerce_positive_candidates(value: str) -> list[Any]:
+    candidates: list[Any] = []
+    lowered = value.strip().lower()
+    if lowered in {"true", "false"}:
+        candidates.append(lowered == "true")
+    try:
+        candidates.append(int(value))
+    except (TypeError, ValueError):
+        pass
+    try:
+        candidates.append(float(value))
+    except (TypeError, ValueError):
+        pass
+    return candidates
+
+
 def _resolve_positive(values: Sequence[Any], positive: Any | None) -> Any:
     if isinstance(values, pl.Series):
         unique = values.drop_nulls().unique(maintain_order=True).to_list()
     else:
         unique = list(dict.fromkeys(values))
     if positive is not None:
-        if positive not in unique:
-            raise ValueError(f"Positive value {positive!r} is not present in the response.")
-        return positive
-    if set(unique) == {0, 1}:
-        return 1
+        if positive in unique:
+            return positive
+        if isinstance(positive, str):
+            for candidate in _coerce_positive_candidates(positive):
+                if candidate in unique:
+                    return candidate
+        raise ValueError(f"Positive value {positive!r} is not present in the response.")
     if all(isinstance(value, (bool, np.bool_)) for value in unique):
         return True
+    if set(unique) == {0, 1}:
+        return 1
     try:
         return max(unique)
     except TypeError:
@@ -616,11 +648,7 @@ def logistic_regression(
 ) -> AnalysisResult:
     if not predictors:
         raise ValueError("Choose at least one predictor.")
-    columns = list(dict.fromkeys([response] + [p for p in predictors if p != response]))
-    missing = [c for c in columns if c not in df.columns]
-    if missing:
-        raise KeyError(f"Missing columns: {', '.join(missing)}")
-    frame = df.select(columns).drop_nulls()
+    frame = _select_complete(df, response, predictors)
     values = frame[response].unique(maintain_order=True).to_list()
     if len(values) != 2:
         raise ValueError("Logistic regression requires a binary response with exactly two observed values.")
@@ -636,7 +664,7 @@ def logistic_regression(
     result = AnalysisResult(
         title=f"Logistic Regression: {response}",
         analysis_type="logistic_regression",
-        params={"response": response, "predictors": list(predictors), "interactions": interactions, "positive": str(positive), "formula": formula},
+        params={"response": response, "predictors": list(predictors), "interactions": interactions, "positive": positive, "formula": formula},
     )
     result.add_table("Coefficients", _coefficient_table(model, exponential=True))
     predicted = np.asarray(model.predict(data))
@@ -712,11 +740,7 @@ def glm_regression(
     if not predictors:
         raise ValueError("Choose at least one predictor.")
     if family == "binomial":
-        columns = list(dict.fromkeys([response] + [p for p in predictors if p != response]))
-        missing = [c for c in columns if c not in df.columns]
-        if missing:
-            raise KeyError(f"Missing columns: {', '.join(missing)}")
-        frame = df.select(columns).drop_nulls()
+        frame = _select_complete(df, response, predictors)
     else:
         frame = _clean(df, response, predictors)
     families = {
@@ -757,7 +781,7 @@ def glm_regression(
     result = AnalysisResult(
         title=f"GLM ({family}{' / ' + link if link else ''}): {response}",
         analysis_type="glm",
-        params={"response": response, "predictors": list(predictors), "family": family, "interactions": interactions, "formula": formula, "link": link, "test_size": test_size, "positive": str(chosen_positive) if chosen_positive is not None else None},
+        params={"response": response, "predictors": list(predictors), "family": family, "interactions": interactions, "formula": formula, "link": link, "test_size": test_size, "positive": chosen_positive},
     )
     link_name = link or ("logit" if family == "binomial" else "log" if family in {"poisson", "negative_binomial"} else "inverse" if family in {"gamma", "inverse_gaussian"} else "identity")
     exponential_label = None

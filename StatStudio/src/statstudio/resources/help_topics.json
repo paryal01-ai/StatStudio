@@ -11776,7 +11776,7 @@
         "Use the base install for core statistics, graphs, reports, and supported file formats.",
         "Install legacy .xls support with python -m pip install \"statstudio[excel]\".",
         "Install SPSS .sav support with python -m pip install \"statstudio[spss]\".",
-        "Install Gradient Boosting models with python -m pip install \"statstudio[ml]\".",
+        "Gradient Boosting models (YDF) and SHAP plots ship with the base install.",
         "Install Bayesian analysis with python -m pip install \"statstudio[bayesian]\" for PyMC and ArviZ.",
         "Install development tools with python -m pip install \"statstudio[dev]\" for pytest, ruff, and PyInstaller.",
         "Restart StatStudio and open Help > StatStudio Help... to check installed/not installed badges."
@@ -12448,7 +12448,7 @@
         "keyring",
         "dependency"
       ],
-      "scripting": "python -m pip install \"statstudio[ml]\"\npython -m pip install \"statstudio[bayesian]\"",
+      "scripting": "python -m pip install \"statstudio[bayesian]\"",
       "see_also": [
         "optional-libraries",
         "frozen-app-packages",
@@ -12480,7 +12480,7 @@
         },
         {
           "field": "ydf",
-          "guidance": "Needed for gradient-boosting predictive models; install with python -m pip install \"statstudio[ml]\"."
+          "guidance": "Included in the base install; gradient-boosting models need no extra package."
         },
         {
           "field": "pymc and arviz",

@@ -9,7 +9,7 @@ from statstudio.stats.results import PlotSpec
 
 
 def _selected_parameters(data, requested) -> list[str]:
-    available = list(dict.fromkeys(data["Parameter"].cast(pl.String, strict=False).fill_null("nan").to_list()))
+    available = list(dict.fromkeys(data["Parameter"].cast(pl.Utf8, strict=False).fill_null("nan").to_list()))
     if requested:
         selected = [str(name) for name in requested if str(name) in available]
         if selected:
@@ -26,7 +26,7 @@ def bayes_trace(spec: PlotSpec):
     figure = new_figure(7.5, max(2.4, 1.8 * len(parameters)))
     for index, parameter in enumerate(parameters, start=1):
         ax = figure.add_subplot(len(parameters), 1, index)
-        subset = data.filter(data["Parameter"].cast(pl.String, strict=False) == parameter)
+        subset = data.filter(data["Parameter"].cast(pl.Utf8, strict=False) == parameter)
         for chain_index, (_label, chain) in enumerate(group_frames(subset, "Chain")):
             ax.plot(chain["Draw"].to_numpy(), numeric(chain, "Value").to_numpy(), color=color(chain_index), linewidth=0.7, alpha=0.85)
         style_axes(ax, parameter, "Draw" if index == len(parameters) else "", "Value")
@@ -44,7 +44,7 @@ def bayes_posterior(spec: PlotSpec):
     rows = int(np.ceil(len(parameters) / columns))
     for index, parameter in enumerate(parameters, start=1):
         ax = figure.add_subplot(rows, columns, index)
-        subset = data.filter(data["Parameter"].cast(pl.String, strict=False) == parameter)
+        subset = data.filter(data["Parameter"].cast(pl.Utf8, strict=False) == parameter)
         values = numeric(subset, "Value").drop_nulls().to_numpy()
         if len(values) > 2 and np.unique(values).size > 2:
             grid = np.linspace(float(values.min()), float(values.max()), 300)
@@ -62,7 +62,7 @@ def bayes_forest(spec: PlotSpec):
     required = {"Term", "Mean", "HDI Low", "HDI High"}
     if data.is_empty() or not required.issubset(data.columns):
         return new_figure()
-    terms = data["Term"].cast(pl.String, strict=False).to_list()
+    terms = data["Term"].cast(pl.Utf8, strict=False).to_list()
     means = numeric(data, "Mean").to_numpy()
     lows = numeric(data, "HDI Low").to_numpy()
     highs = numeric(data, "HDI High").to_numpy()
@@ -85,7 +85,7 @@ def bayes_caterpillar(spec: PlotSpec):
     if data.is_empty() or not required.issubset(data.columns):
         return new_figure()
     ordered = data.with_columns(numeric(data, "Mean").alias("_mean")).sort("_mean", maintain_order=True)
-    groups = ordered["Group"].cast(pl.String, strict=False).to_list()
+    groups = ordered["Group"].cast(pl.Utf8, strict=False).to_list()
     means = numeric(ordered, "Mean").to_numpy()
     lows = numeric(ordered, "HDI Low").to_numpy()
     highs = numeric(ordered, "HDI High").to_numpy()

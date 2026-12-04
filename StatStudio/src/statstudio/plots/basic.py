@@ -218,14 +218,14 @@ def bar(spec: PlotSpec):
     ax = figure.add_subplot(111)
     work = pl.DataFrame(
         {
-            "__x": data[x_name].cast(pl.String, strict=False).fill_null("(missing)"),
+            "__x": data[x_name].cast(pl.Utf8, strict=False).fill_null("(missing)"),
             "__y": numeric(data, y_name),
         }
     )
     work = work.with_columns(pl.Series("__row_id__", row_ids_for(spec, range(data.height))))
     if group_name and group_name in data.columns:
         work = work.with_columns(
-            data[group_name].cast(pl.String, strict=False).fill_null("(missing)").alias("__g")
+            data[group_name].cast(pl.Utf8, strict=False).fill_null("(missing)").alias("__g")
         )
         if error_name:
             work = work.with_columns(numeric(data, error_name).alias("__e"))
@@ -556,7 +556,7 @@ def mosaic(spec: PlotSpec):
         try:
             table = table.sort("__row__", nulls_last=True)
         except Exception:
-            table = table.sort(pl.col("__row__").cast(pl.String, strict=False), nulls_last=True)
+            table = table.sort(pl.col("__row__").cast(pl.Utf8, strict=False), nulls_last=True)
     row_values = table["__row__"].to_list() if "__row__" in table.columns else []
     column_names = [column for column in table.columns if column != "__row__"]
     matrix = (
@@ -598,7 +598,7 @@ def pareto(spec: PlotSpec):
     figure = new_figure()
     ax = figure.add_subplot(111)
     ordered = data.with_columns(numeric(data, count).alias("__count")).sort("__count", descending=True, nulls_last=True, maintain_order=True)
-    x = ordered[category].cast(pl.String, strict=False).to_list()
+    x = ordered[category].cast(pl.Utf8, strict=False).to_list()
     values = ordered["__count"].fill_null(0).to_numpy()
     ax.bar(x, values, color=color(0))
     rotate_labels(ax)
@@ -620,7 +620,7 @@ def components_of_variation(spec: PlotSpec):
     work = (
         data.select(
             [
-                data[category].cast(pl.String, strict=False).fill_null("(missing)").alias("__category"),
+                data[category].cast(pl.Utf8, strict=False).fill_null("(missing)").alias("__category"),
                 numeric(data, value).fill_null(0.0).alias("__value"),
             ]
         )
@@ -701,7 +701,7 @@ def _nested_x_levels(data: pl.DataFrame, columns: list[str]) -> list[str]:
     try:
         unique = unique.sort(columns, nulls_last=True, maintain_order=True)
     except Exception:
-        unique = unique.with_columns([pl.col(column).cast(pl.String, strict=False).alias(column) for column in columns])
+        unique = unique.with_columns([pl.col(column).cast(pl.Utf8, strict=False).alias(column) for column in columns])
         unique = unique.sort(columns, nulls_last=True, maintain_order=True)
     return [" / ".join(_x_value_label(value) for value in row) for row in unique.iter_rows()]
 
@@ -797,7 +797,7 @@ def control_chart(spec: PlotSpec):
             bbox={"boxstyle": "round,pad=0.15", "facecolor": "white", "edgecolor": "none", "alpha": 0.85},
         )
     if "Phase" in data.columns:
-        phases = data["Phase"].cast(pl.String, strict=False).to_list()
+        phases = data["Phase"].cast(pl.Utf8, strict=False).to_list()
         for index in range(1, len(phases)):
             if phases[index] != phases[index - 1]:
                 boundary = (positions[index - 1] + positions[index]) / 2
@@ -806,7 +806,7 @@ def control_chart(spec: PlotSpec):
     status_name = spec.params.get("status", "Status")
     status = data[status_name] if status_name in data.columns else None
     if status is not None:
-        status_str = status.cast(pl.String, strict=False)
+        status_str = status.cast(pl.Utf8, strict=False)
         out_mask = (status_str == "out").fill_null(False).to_numpy()
         rule_mask = status_str.str.starts_with("rule").fill_null(False).to_numpy()
         if out_mask.any():
@@ -858,7 +858,7 @@ def forecast(spec: PlotSpec):
     forecast_name = spec.params["forecast"]
     figure = new_figure()
     ax = figure.add_subplot(111)
-    x = data[x_name].cast(pl.String, strict=False).to_list()
+    x = data[x_name].cast(pl.Utf8, strict=False).to_list()
     actual = numeric(data, actual_name).to_numpy()
     predicted = numeric(data, forecast_name).to_numpy()
     ax.plot(x, actual, color=color(0), linewidth=1.8, label="Actual", marker="o", markersize=3)
@@ -1051,7 +1051,7 @@ def _add_secondary(
     }
     numeric_y = numeric(data, y2_name)
     if categories is not None:
-        keys = data[x_name].cast(pl.String, strict=False).fill_null("(missing)")
+        keys = data[x_name].cast(pl.Utf8, strict=False).fill_null("(missing)")
         totals = pl.DataFrame({"__key": keys, "__value": numeric_y}).group_by("__key", maintain_order=True).agg(pl.col("__value").sum())
         totals_map = dict(zip(totals["__key"].to_list(), totals["__value"].to_list()))
         secondary = np.array([totals_map.get(category, np.nan) for category in categories], dtype=float)

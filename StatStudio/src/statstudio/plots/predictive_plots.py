@@ -20,7 +20,7 @@ def importance(spec: PlotSpec):
     data = data.sort(importance_name, descending=False, nulls_last=True, maintain_order=True)
     figure = new_figure(7, max(3.2, 0.36 * len(data) + 1.4))
     ax = figure.add_subplot(111)
-    ax.barh(data[variable_name].cast(pl.String, strict=False).to_list(), numeric(data, importance_name).to_numpy(), color=color(0))
+    ax.barh(data[variable_name].cast(pl.Utf8, strict=False).to_list(), numeric(data, importance_name).to_numpy(), color=color(0))
     style_axes(ax, spec.title or "Variable Importance", importance_name, variable_name)
     return figure
 
@@ -36,7 +36,7 @@ def shap_importance(spec: PlotSpec):
     data = data.sort(importance_name, descending=False, nulls_last=True, maintain_order=True)
     figure = new_figure(7, max(3.2, 0.36 * len(data) + 1.4))
     ax = figure.add_subplot(111)
-    ax.barh(data[feature_name].cast(pl.String, strict=False).to_list(), numeric(data, importance_name).to_numpy(), color=color(0))
+    ax.barh(data[feature_name].cast(pl.Utf8, strict=False).to_list(), numeric(data, importance_name).to_numpy(), color=color(0))
     style_axes(ax, spec.title or "SHAP Importance", str(importance_name), str(feature_name))
     return figure
 
@@ -176,7 +176,7 @@ def model_comparison(spec: PlotSpec):
     score_name = spec.params.get("score", "Score")
     figure = new_figure()
     ax = figure.add_subplot(111)
-    ax.bar(data[model_name].cast(pl.String, strict=False).to_list(), numeric(data, score_name).to_numpy(), color=[color(i) for i in range(len(data))])
+    ax.bar(data[model_name].cast(pl.Utf8, strict=False).to_list(), numeric(data, score_name).to_numpy(), color=[color(i) for i in range(len(data))])
     rotate_labels(ax)
     style_axes(ax, spec.title or "Model Comparison", str(model_name), str(score_name))
     return figure
@@ -188,7 +188,7 @@ def _group_means(data: pl.DataFrame, x_name: str, y_name: str) -> pl.DataFrame:
     try:
         return means.sort(x_name, nulls_last=True)
     except Exception:
-        return means.sort(pl.col(x_name).cast(pl.String, strict=False), nulls_last=True)
+        return means.sort(pl.col(x_name).cast(pl.Utf8, strict=False), nulls_last=True)
 
 
 def interaction_grouped(spec: PlotSpec):

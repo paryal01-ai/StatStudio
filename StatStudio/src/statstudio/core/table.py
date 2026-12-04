@@ -188,7 +188,7 @@ class DataTable:
         is_lazy = isinstance(df, pl.LazyFrame)
         if is_lazy:
             work: pl.DataFrame | pl.LazyFrame = df
-            column_names = list(work.collect_schema().names())
+            column_names = dtypes.schema_names(dtypes.frame_schema(work))
         else:
             work = coerce_frame(df)
             column_names = list(work.columns)
@@ -244,7 +244,7 @@ class DataTable:
             self._height = work.height
         self.name = name
         self.source = source
-        schema_frame = pl.DataFrame(schema=work.collect_schema() if is_lazy else work.schema)
+        schema_frame = pl.DataFrame(schema=dtypes.frame_schema(work))
         self.specs = infer_specs(schema_frame, specs)
         self.metadata = dict(metadata or {})
         self.row_filter = row_filter
@@ -299,7 +299,7 @@ class DataTable:
         if self._eager is not None:
             return list(self._eager.columns)
         if self._lazy is not None:
-            return list(self._lazy.collect_schema().names())
+            return dtypes.schema_names(dtypes.frame_schema(self._lazy))
         return []
 
     @property

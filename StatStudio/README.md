@@ -30,7 +30,6 @@ Install optional format and modeling support as needed:
 ```bash
 python -m pip install "statstudio[excel]"     # legacy .xls via xlrd
 python -m pip install "statstudio[spss]"      # SPSS .sav via pyreadstat
-python -m pip install "statstudio[ml]"        # gradient-boosting (YDF) models and SHAP plots
 python -m pip install "statstudio[bayesian]"  # PyMC/ArviZ analysis
 ```
 
@@ -118,8 +117,10 @@ Optional packages enable additional formats and methods:
 
 - `xlrd` for legacy `.xls` files
 - `pyreadstat` for SPSS `.sav` files
-- `ydf` for gradient-boosting predictive models and `shap` for SHAP plots
 - `pymc` and `arviz` for Bayesian analysis
+
+Gradient-boosting models (YDF) and SHAP explainability plots are part of the
+core install and ship by default.
 
 Development and packaging use `pytest`, `ruff`, and PyInstaller; the package
 builds with `setuptools`.
@@ -181,7 +182,6 @@ python -m pip install "statstudio[spss]"    # SPSS .sav support via pyreadstat
 Other extras:
 
 ```bash
-python -m pip install "statstudio[ml]"        # gradient-boosting (YDF) models and SHAP plots
 python -m pip install "statstudio[bayesian]"  # PyMC/ArviZ Bayesian analysis
 python -m pip install "statstudio[dev]"       # pytest, ruff, and PyInstaller
 ```

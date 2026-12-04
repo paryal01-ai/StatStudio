@@ -38,7 +38,11 @@ def downcast_frame(frame: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame | pl.Lazy
     if not downcast_enabled():
         return frame
     is_lazy = isinstance(frame, pl.LazyFrame)
-    schema = frame.collect_schema() if is_lazy else frame.schema
+    if is_lazy:
+        collect = getattr(frame, "collect_schema", None)
+        schema = collect() if collect is not None else frame.schema
+    else:
+        schema = frame.schema
     expressions = []
     int_columns = [name for name in schema.names() if schema.get(name) == pl.Int64]
     if int_columns:

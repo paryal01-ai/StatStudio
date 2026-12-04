@@ -137,3 +137,13 @@ def test_preview_query_can_be_cancelled_before_connecting():
     profile = odbc.OdbcProfile(name="Test", use_dsn=True, dsn="MyDSN")
     with pytest.raises(odbc.OdbcError, match="cancelled"):
         odbc.preview_query(profile, "SELECT 1", cancel=lambda: True)
+
+
+def test_coerce_frame_marks_decimal_as_numeric():
+    from decimal import Decimal
+
+    frame = pl.DataFrame({"amount": [Decimal("0.1"), Decimal("0.2")]})
+    converted = odbc._coerce_frame(frame)
+    assert dtypes.is_numeric(converted["amount"].dtype)
+    assert dtypes.data_type(converted["amount"].dtype) == "numeric"
+    assert dtypes.modeling_type(converted["amount"].dtype) == "continuous"
