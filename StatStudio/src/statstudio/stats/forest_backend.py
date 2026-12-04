@@ -10,6 +10,7 @@ handling for free.
 from __future__ import annotations
 
 import math
+import sys
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -38,6 +39,24 @@ _INTEGER_DTYPES = None
 
 def available() -> bool:
     return ydf is not None and pl is not None
+
+
+def supported() -> bool:
+    """YDF is supported only on Linux and only when the optional dep is installed."""
+    return sys.platform.startswith("linux") and available()
+
+
+def unavailable_reason() -> str:
+    if not sys.platform.startswith("linux"):
+        return "YDF is only available on Linux. Using scikit-learn."
+    if ydf is None:
+        return (
+            "The optional 'ydf' package is not installed. Install it with "
+            "'pip install statstudio[ydf]' on Linux to enable YDF. Using scikit-learn."
+        )
+    if pl is None:
+        return "polars is required for the YDF backend. Using scikit-learn."
+    return ""
 
 
 def is_tree_kind(kind: str) -> bool:
@@ -129,8 +148,9 @@ class YDFEstimator:
     is_ydf = True
 
     def __init__(self, kind: str, classification: bool, params: Mapping[str, Any] | None = None) -> None:
-        if not available():  # pragma: no cover
-            raise ValueError("The 'ydf' package is required for tree models. Install the 'ydf' package.")
+        if not supported():  # pragma: no cover
+            reason = unavailable_reason() or "The 'ydf' package is required for tree models."
+            raise ValueError(reason)
         self.kind = str(kind).lower()
         self.classification = bool(classification)
         self.params = dict(params or {})

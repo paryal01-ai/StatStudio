@@ -4,9 +4,10 @@ import polars as pl
 
 from statstudio.core import dtypes
 from statstudio.core.table import DataTable
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QDialog, QMessageBox
 
-from statstudio.stats import distributions, hypothesis, predictive, quality, survival, timeseries
+from statstudio.stats import distributions, forest_backend, hypothesis, predictive, quality, survival, timeseries
 from statstudio.stats.encoding import RAW_FAMILIES, EncodingSpec, resolve_specs
 from statstudio.stats.results import AnalysisResult
 from statstudio.ui.dialogs.base import BaseDialog, combo_value, text_value
@@ -280,6 +281,12 @@ class PredictiveDialog(BaseDialog):
         self.threshold_spin = self.add_float("Classification threshold", 0.5, 0.0, 1.0, 2)
         self.balance_check = self.add_bool("Balance class weights", False)
         self.learning_curve_check = self.add_bool("Learning curve (slower)", False)
+        self.backend_check = self.add_bool("Use YDF backend (Linux only)", False)
+        self.backend_check.setToolTip(self._ydf_tooltip())
+        self.backend_check.setEnabled(forest_backend.supported())
+        if forest_backend.supported():
+            saved = QSettings("StatStudio", "StatStudio").value("predictive/backend", "sklearn")
+            self.backend_check.setChecked(str(saved).lower() == "ydf")
         self.depth_spin = self.add_int("Max tree depth", 6, 1, 50)
         self.unlimited_depth_check = self.add_bool("Unlimited max depth", False)
         self.leaf_spin = self.add_int("Min samples per leaf", 1, 1, 1000)
@@ -333,13 +340,21 @@ class PredictiveDialog(BaseDialog):
         unlimited = model in {"Decision Tree", "Random Forest", "Auto Model"} and self.unlimited_depth_check.isChecked()
         self.depth_spin.setEnabled(not unlimited)
 
+    def _ydf_tooltip(self) -> str:
+        if forest_backend.supported():
+            return (
+                "Use the Yggdrasil Decision Forests (YDF) backend for tree models. "
+                "Requires the optional 'ydf' package."
+            )
+        return forest_backend.unavailable_reason()
+
     def _set_visible(self, widget, visible: bool) -> None:
         self._form.setRowVisible(widget, visible)
 
     def _update_model_controls(self, *_args) -> None:
         model = combo_value(self.type_combo) or "Decision Tree"
         visible = {
-            "Decision Tree": {"criterion_combo", "depth_spin", "unlimited_depth_check", "leaf_spin", "cp_spin"},
+            "Decision Tree": {"criterion_combo", "depth_spin", "unlimited_depth_check", "leaf_spin", "cp_spin", "backend_check"},
             "Random Forest": {
                 "criterion_combo",
                 "depth_spin",
@@ -348,6 +363,7 @@ class PredictiveDialog(BaseDialog):
                 "trees_spin",
                 "max_features_combo",
                 "rf_criterion_combo",
+                "backend_check",
             },
             "Neural Network": {"criterion_combo", "hidden_spin", "decay_spin", "max_iter_spin", "activation_combo", "solver_combo"},
             "SVM": {"criterion_combo", "c_spin", "gamma_combo"},
@@ -362,6 +378,7 @@ class PredictiveDialog(BaseDialog):
                 "min_child_weight_spin",
                 "reg_lambda_spin",
                 "reg_alpha_spin",
+                "backend_check",
             },
             "Auto Model": {
                 "criterion_combo",
@@ -385,6 +402,7 @@ class PredictiveDialog(BaseDialog):
                 "min_child_weight_spin",
                 "reg_lambda_spin",
                 "reg_alpha_spin",
+                "backend_check",
             },
         }.get(model, set())
         widgets = {
@@ -413,6 +431,7 @@ class PredictiveDialog(BaseDialog):
             "var_smoothing_spin": self.var_smoothing_spin,
             "activation_combo": self.activation_combo,
             "solver_combo": self.solver_combo,
+            "backend_check": self.backend_check,
         }
         for name, widget in widgets.items():
             self._set_visible(widget, name in visible)
@@ -560,6 +579,9 @@ class PredictiveDialog(BaseDialog):
         for key, widget in aliases.items():
             if params.get(key) is not None:
                 widget.setValue(params.pop(key))
+        backend = params.pop("backend", None)
+        if backend is not None and forest_backend.supported():
+            self.backend_check.setChecked(str(backend).lower() == "ydf")
         super().apply_params(params)
         self._update_model_controls()
 
@@ -651,6 +673,7 @@ class PredictiveDialog(BaseDialog):
             "activation": activation,
             "solver": solver,
             "encodings": [spec.to_dict() for spec in self._encoding_specs] if self._encoding_specs else None,
+            "backend": "ydf" if self.backend_check.isChecked() and forest_backend.supported() else "sklearn",
         }
 
     def accept(self) -> None:
@@ -682,11 +705,23 @@ class PredictiveDialog(BaseDialog):
                 "Gradient Boosting": "xgboost",
                 "Auto Model": "automl",
             }.get(values.get("kind"), "")
-            specs = resolve_specs(frame, predictors, None, model_family=family)
-            dialog = EncodingReviewDialog(specs, counts, numeric, self, allow_none=family in RAW_FAMILIES)
+            use_ydf = values.get("backend") == "ydf"
+            allow_none = use_ydf and family in RAW_FAMILIES
+            specs = resolve_specs(
+                frame,
+                predictors,
+                None,
+                model_family=family if allow_none else "",
+            )
+            dialog = EncodingReviewDialog(specs, counts, numeric, self, allow_none=allow_none)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
             self._encoding_specs = dialog.specs()
+        if forest_backend.supported():
+            QSettings("StatStudio", "StatStudio").setValue(
+                "predictive/backend",
+                "ydf" if values.get("backend") == "ydf" else "sklearn",
+            )
         super().accept()
 
     @staticmethod
@@ -702,6 +737,7 @@ class PredictiveDialog(BaseDialog):
         threshold = values["threshold"]
         class_weight = values["class_weight"]
         learning_curve = values["learning_curve"]
+        backend = values.get("backend", "sklearn")
         if kind == "Decision Tree":
             return predictive.cart(
                 df=df,
@@ -718,6 +754,7 @@ class PredictiveDialog(BaseDialog):
                 class_weight=class_weight,
                 learning_curve=learning_curve,
                 encodings=values.get("encodings"),
+                backend=backend,
             )
         if kind == "Random Forest":
             return predictive.random_forest(
@@ -737,6 +774,7 @@ class PredictiveDialog(BaseDialog):
                 class_weight=class_weight,
                 learning_curve=learning_curve,
                 encodings=values.get("encodings"),
+                backend=backend,
             )
         if kind == "Neural Network":
             return predictive.neural_network(
@@ -807,6 +845,7 @@ class PredictiveDialog(BaseDialog):
                 class_weight=class_weight,
                 learning_curve=learning_curve,
                 encodings=values.get("encodings"),
+                backend=backend,
             )
         return predictive.automl(
             df=df,
@@ -839,6 +878,7 @@ class PredictiveDialog(BaseDialog):
             class_weight=class_weight,
             learning_curve=learning_curve,
             encodings=values.get("encodings"),
+            backend=backend,
         )
 
     def make_job(self):

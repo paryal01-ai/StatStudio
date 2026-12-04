@@ -118,9 +118,10 @@ Optional packages enable additional formats and methods:
 - `xlrd` for legacy `.xls` files
 - `pyreadstat` for SPSS `.sav` files
 - `pymc` and `arviz` for Bayesian analysis
+- `ydf` for the optional Linux-only YDF tree backend
 
-Gradient-boosting models (YDF) and SHAP explainability plots are part of the
-core install and ship by default.
+Decision trees, random forests, and gradient boosting use scikit-learn by
+default on every platform. SHAP explainability plots ship with the core install.
 
 Development and packaging use `pytest`, `ruff`, and PyInstaller; the package
 builds with `setuptools`.
@@ -199,8 +200,9 @@ and are never written to project files.
 
 ## Current limitations
 
-- Optional features: `.xls`, `.sav`, Bayesian, gradient boosting (YDF), and SHAP require optional
-  extras and are not part of the default install or CI.
+- Optional features: `.xls`, `.sav`, Bayesian, and the YDF tree backend require optional
+  extras and are not part of the default install or CI. YDF is Linux-only; tree models
+  otherwise use scikit-learn.
 - Data and performance: tables and analysis frames are held in memory; very large
   imports and analyses are limited by RAM. Dense plots and large reports may be
   slow, facet/multi-plot pages are truncated to 12, and interactive HTML files

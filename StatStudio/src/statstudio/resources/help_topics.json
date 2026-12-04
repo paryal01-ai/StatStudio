@@ -6484,7 +6484,7 @@
       ],
       "libraries": [
         "scikit-learn \u2014 trees, forests, SVM, neural networks, naive Bayes, preprocessing, validation",
-        "Gradient boosting (YDF) \u2014 optional",
+        "Gradient boosting \u2014 scikit-learn default; YDF optional on Linux",
         "polars \u2014 feature frames",
         "NumPy \u2014 arrays",
         "Matplotlib \u2014 diagnostics"
@@ -6501,7 +6501,7 @@
         "Save Predictions creates a separate project data table; it is not inserted into the report."
       ],
       "limitations": [
-        "Gradient boosting requires the ml extra (YDF); other models use the base scikit-learn install.",
+        "Gradient boosting uses scikit-learn by default; the optional YDF backend requires Linux and the ydf extra.",
         "Predictive accuracy is not causal evidence.",
         "Preprocessing, leakage, class imbalance, and validation design strongly affect results.",
         "AutoML selects among supported candidates; it does not search every possible pipeline.",
@@ -11776,7 +11776,7 @@
         "Use the base install for core statistics, graphs, reports, and supported file formats.",
         "Install legacy .xls support with python -m pip install \"statstudio[excel]\".",
         "Install SPSS .sav support with python -m pip install \"statstudio[spss]\".",
-        "Gradient Boosting models (YDF) and SHAP plots ship with the base install.",
+        "Decision trees, random forests, and gradient boosting use scikit-learn in the base install; SHAP plots ship with the base install.",
         "Install Bayesian analysis with python -m pip install \"statstudio[bayesian]\" for PyMC and ArviZ.",
         "Install development tools with python -m pip install \"statstudio[dev]\" for pytest, ruff, and PyInstaller.",
         "Restart StatStudio and open Help > StatStudio Help... to check installed/not installed badges."
@@ -11795,7 +11795,7 @@
         "keyring \u2014 credentials",
         "xlrd \u2014 legacy .xls (optional)",
         "pyreadstat \u2014 SPSS (optional)",
-        "Gradient boosting (YDF) \u2014 optional",
+        "Gradient boosting \u2014 scikit-learn default; YDF optional on Linux",
         "PyMC \u2014 Bayesian sampling (optional)",
         "ArviZ \u2014 Bayesian diagnostics (optional)"
       ],
@@ -11855,8 +11855,8 @@
           "guidance": "Adds SPSS .sav import."
         },
         {
-          "field": "ml / ydf",
-          "guidance": "Adds the Gradient Boosting predictive model; the UI reports an install hint when missing."
+          "field": "ydf / ydf",
+          "guidance": "Adds the optional Linux-only YDF backend for tree models; scikit-learn remains the default."
         },
         {
           "field": "bayesian / pymc and arviz",
@@ -12154,7 +12154,7 @@
         "Package plugins with plugins",
         "Use troubleshooting for runtime errors"
       ],
-      "example": "Install ydf in the build environment, add any required hidden imports to packaging/statstudio.spec, rebuild, and verify Predictive Modeling offers Gradient Boosting (YDF) on a clean machine."
+      "example": "Install ydf in a Linux build environment, add any required hidden imports to packaging/statstudio.spec, rebuild, and verify the YDF toggle is enabled in Predictive Modeling on a clean Linux machine."
     },
     {
       "id": "odbc-connections",
@@ -12411,7 +12411,7 @@
       "menu_path": "Error dialog; Help > StatStudio Help > Optional Python libraries",
       "steps": [
         "Read the missing module and install command in the error dialog or Help > StatStudio Help...",
-        "Map the module to its extra: xlrd to excel, pyreadstat to spss, ydf to ml, and pymc/arviz to bayesian.",
+        "Map the module to its extra: xlrd to excel, pyreadstat to spss, ydf to ydf (Linux only), and pymc/arviz to bayesian.",
         "Run the matching command, such as python -m pip install \"statstudio[excel]\" or python -m pip install \"statstudio[bayesian]\".",
         "For pyodbc or keyring, install the module directly with python -m pip install pyodbc or python -m pip install keyring.",
         "Restart StatStudio and retry the original action.",
@@ -12420,7 +12420,7 @@
       ],
       "libraries": [
         "pip \u2014 installation",
-        "Gradient boosting (YDF) \u2014 ml extra",
+        "Gradient boosting (YDF) \u2014 ydf extra (Linux only)",
         "PyMC/ArviZ \u2014 bayesian extra",
         "xlrd \u2014 excel extra",
         "pyreadstat \u2014 spss extra",
@@ -12480,7 +12480,7 @@
         },
         {
           "field": "ydf",
-          "guidance": "Included in the base install; gradient-boosting models need no extra package."
+          "guidance": "Optional Linux-only backend; install with python -m pip install \"statstudio[ydf]\". Tree models use scikit-learn by default."
         },
         {
           "field": "pymc and arviz",

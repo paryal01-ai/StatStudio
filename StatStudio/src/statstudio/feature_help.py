@@ -106,7 +106,7 @@ DEPENDENCIES: dict[str, DependencyInfo] = {
     "pymc": DependencyInfo("PyMC", "pymc", "bayesian", "Bayesian model sampling"),
     "pyodbc": DependencyInfo("pyodbc", "pyodbc", "", "ODBC database connections"),
     "pyreadstat": DependencyInfo("pyreadstat", "pyreadstat", "spss", "SPSS .sav import"),
-    "ydf": DependencyInfo("YDF", "ydf", "", "Decision-tree, forest, and gradient-boosted predictive models"),
+    "ydf": DependencyInfo("YDF", "ydf", "ydf", "Optional Linux-only decision-tree, forest, and gradient-boosted backend"),
     "shap": DependencyInfo("SHAP", "shap", "", "SHAP model-explainability plots"),
     "xlrd": DependencyInfo("xlrd", "xlrd", "excel", "Legacy .xls import"),
 }
@@ -117,7 +117,6 @@ _DEPENDENCY_ALIASES = {
     "pymc": "pymc",
     "pyodbc": "pyodbc",
     "pyreadstat": "pyreadstat",
-    "xgboost": "ydf",
     "ydf": "ydf",
     "shap": "shap",
     "xlrd": "xlrd",

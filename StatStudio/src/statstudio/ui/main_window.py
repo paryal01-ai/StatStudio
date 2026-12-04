@@ -4120,7 +4120,7 @@ class MainWindow(QMainWindow):
             "graphs; reports and export; Python scripting and automation.</p>"
             "<p><b>Built with:</b> Python 3.11+, PySide6, polars, NumPy, SciPy, statsmodels, "
             "scikit-learn, Matplotlib, Plotly, pyreadstat, pyarrow, openpyxl, pyodbc, "
-            "and keyring. Optional: PyMC/ArviZ, YDF, SHAP, and xlrd.</p>"
+            "and keyring. Optional: PyMC/ArviZ, YDF (Linux), and xlrd.</p>"
             "<p>Press F1 for searchable feature help. See the README for optional dependencies "
             "and current limitations.</p>",
         )

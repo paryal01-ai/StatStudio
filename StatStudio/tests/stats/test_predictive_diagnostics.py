@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from statstudio.stats import predictive
+from statstudio.stats import forest_backend, predictive
 
 
 @pytest.fixture()
@@ -210,7 +210,17 @@ def test_shap_plots_are_added_collapsed_without_table(frame, monkeypatch):
         def __call__(self, sample):
             return FakeExplanation(len(sample))
 
+    class FakeTreeExplainer:
+        expected_value = 0.0
+
+        def __init__(self, model, model_output=None):
+            pass
+
+        def shap_values(self, sample):
+            return np.zeros((len(sample), 2), dtype=float)
+
     fake.Explainer = FakeExplainer
+    fake.TreeExplainer = FakeTreeExplainer
     monkeypatch.setitem(sys.modules, "shap", fake)
 
     result = predictive.cart(frame, "y", ["x", "z"], validation=20)
@@ -243,7 +253,17 @@ def test_shap_waterfall_uses_original_labels_and_values(monkeypatch):
         def __call__(self, sample):
             return FakeExplanation(len(sample))
 
+    class FakeTreeExplainer:
+        expected_value = 0.0
+
+        def __init__(self, model, model_output=None):
+            pass
+
+        def shap_values(self, sample):
+            return np.full((len(sample), 2), 0.1, dtype=float)
+
     fake.Explainer = FakeExplainer
+    fake.TreeExplainer = FakeTreeExplainer
     monkeypatch.setitem(sys.modules, "shap", fake)
 
     rng = np.random.default_rng(7)
@@ -274,24 +294,41 @@ def test_model_summary_uses_display_names(frame):
 
 
 def test_random_forest_max_features_defaults_and_mapping(frame):
+    from sklearn.ensemble import RandomForestClassifier
+
     binary = frame.with_columns((pl.col("x") > pl.col("x").median()).cast(pl.Int64).alias("target"))
     default = predictive.random_forest(binary, "target", ["x", "z"], validation=20, trees=10, seed=1)
-    assert default.prediction_session.model.params["max_features"] == "auto"
+    model = default.prediction_session.model
+    assert isinstance(model, RandomForestClassifier)
+    assert model.n_estimators == 10
+    assert model.max_features in {"sqrt", "log2", None} or isinstance(model.max_features, (int, float))
 
     all_features = predictive.random_forest(
         binary, "target", ["x", "z"], validation=20, trees=10, seed=1, max_features="all"
     )
-    assert all_features.prediction_session.model.params["max_features"] == "all"
+    assert all_features.prediction_session.model.max_features is None
 
     fixed = predictive.random_forest(
         binary, "target", ["x", "z"], validation=20, trees=10, seed=1, max_features=1
     )
-    assert fixed.prediction_session.model.params["max_features"] == 1
+    assert fixed.prediction_session.model.max_features == 1
 
     legacy = predictive.random_forest(
         binary, "target", ["x", "z"], validation=20, trees=10, seed=1, mtry=1
     )
-    assert legacy.prediction_session.model.params["max_features"] == 1
+    assert legacy.prediction_session.model.max_features == 1
+
+
+@pytest.mark.skipif(not forest_backend.supported(), reason="YDF backend unavailable")
+def test_random_forest_ydf_backend_keeps_backend_params(frame):
+    binary = frame.with_columns((pl.col("x") > pl.col("x").median()).cast(pl.Int64).alias("target"))
+    result = predictive.random_forest(
+        binary, "target", ["x", "z"], validation=20, trees=10, seed=1, backend="ydf"
+    )
+    model = result.prediction_session.model
+    assert getattr(model, "is_ydf", False)
+    assert model.params["max_features"] == "auto"
+    assert result.params["backend"] == "ydf"
 
 
 def test_svm_pipeline_scales_features_and_target(frame):
@@ -347,7 +384,17 @@ def test_shap_waterfall_prediction_matches_base_plus_total(monkeypatch):
         def __call__(self, sample):
             return FakeExplanation(len(sample))
 
+    class FakeTreeExplainer:
+        expected_value = 0.6
+
+        def __init__(self, model, model_output=None):
+            pass
+
+        def shap_values(self, sample):
+            return np.full((len(sample), 2), 0.2, dtype=float)
+
     fake.Explainer = FakeExplainer
+    fake.TreeExplainer = FakeTreeExplainer
     monkeypatch.setitem(sys.modules, "shap", fake)
 
     rng = np.random.default_rng(9)

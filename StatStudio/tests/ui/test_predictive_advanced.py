@@ -562,3 +562,47 @@ def test_multiclass_threshold_control_is_hidden(app, sample_table):
         assert _visible(dialog, "threshold_spin")
     finally:
         dialog.deleteLater()
+
+
+def test_backend_toggle_visibility_and_tooltip(app, sample_table, monkeypatch):
+    from statstudio.stats import forest_backend
+
+    monkeypatch.setattr(forest_backend, "supported", lambda: False)
+    monkeypatch.setattr(
+        forest_backend,
+        "unavailable_reason",
+        lambda: "YDF is only available on Linux. Using scikit-learn.",
+    )
+    dialog = PredictiveDialog(sample_table)
+    try:
+        assert _visible(dialog, "backend_check")
+        assert not dialog.backend_check.isEnabled()
+        assert "Linux" in dialog.backend_check.toolTip()
+
+        dialog.type_combo.setCurrentText("Neural Network")
+        assert not _visible(dialog, "backend_check")
+        dialog.type_combo.setCurrentText("Random Forest")
+        assert _visible(dialog, "backend_check")
+    finally:
+        dialog.deleteLater()
+
+
+def test_backend_toggle_passes_selected_backend(app, sample_table, monkeypatch):
+    from statstudio.stats import forest_backend
+
+    monkeypatch.setattr(forest_backend, "supported", lambda: True)
+    dialog = PredictiveDialog(sample_table)
+    captured: dict[str, object] = {}
+
+    def fake_random_forest(**kwargs):
+        captured.update(kwargs)
+        return AnalysisResult(title="rf", analysis_type="random_forest")
+
+    monkeypatch.setattr(predictive, "random_forest", fake_random_forest)
+    try:
+        dialog.type_combo.setCurrentText("Random Forest")
+        dialog.backend_check.setChecked(True)
+        dialog._run_request(dialog._request())
+        assert captured["backend"] == "ydf"
+    finally:
+        dialog.deleteLater()

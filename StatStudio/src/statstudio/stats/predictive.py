@@ -8,6 +8,12 @@ import polars as pl
 from sklearn.base import clone
 from sklearn.calibration import calibration_curve
 from sklearn.compose import TransformedTargetRegressor
+from sklearn.ensemble import (
+    HistGradientBoostingClassifier,
+    HistGradientBoostingRegressor,
+    RandomForestClassifier,
+    RandomForestRegressor,
+)
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
@@ -33,6 +39,7 @@ from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC, SVR
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from statstudio.core import dtypes
 from statstudio.core.parallel import configured_workers
@@ -45,10 +52,12 @@ from statstudio.stats.encoding import (
     transform_frame,
     transform_frame_polars,
 )
-from statstudio.stats.forest_backend import YDFEstimator, is_tree_kind
+from statstudio.stats.forest_backend import YDFEstimator, is_tree_kind, supported as ydf_supported
 from statstudio.stats.results import AnalysisResult
 
 DEFAULT_PREDICTORS = "__default__"
+DEFAULT_BACKEND = "sklearn"
+BACKENDS = frozenset({"sklearn", "ydf"})
 TREE_DISPLAY_DEPTH = 4
 
 MODEL_DISPLAY_NAMES: dict[str, str] = {
@@ -187,6 +196,17 @@ def _tree_default_predictor(series: pl.Series) -> bool:
     return int(series.drop_nulls().n_unique()) <= 50
 
 
+def _normalize_backend(backend: str | None) -> str:
+    value = str(backend or DEFAULT_BACKEND).strip().lower()
+    if value not in BACKENDS:
+        raise ValueError("Backend must be scikit-learn or YDF.")
+    if value == "ydf" and not ydf_supported():
+        raise ValueError(
+            "YDF is only available on Linux with the optional 'ydf' package installed."
+        )
+    return value
+
+
 def _prepare(
     df: pl.DataFrame,
     response: str,
@@ -197,6 +217,7 @@ def _prepare(
     seed: int = 42,
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
     model_kind: str = "cart",
+    backend: str = DEFAULT_BACKEND,
 ) -> tuple[
     pl.DataFrame,
     pl.DataFrame | np.ndarray,
@@ -212,6 +233,8 @@ def _prepare(
 ]:
     if response not in df.columns:
         raise KeyError(response)
+    backend = _normalize_backend(backend)
+    raw_features = backend == "ydf" and is_tree_kind(model_kind)
     if not predictors:
         if is_tree_kind(model_kind):
             predictors = [c for c in df.columns if c != response and _tree_default_predictor(df[c])]
@@ -249,8 +272,13 @@ def _prepare(
         if frame.height < 10:
             raise ValueError("At least ten complete numeric response rows are required.")
 
-    specs = resolve_specs(frame, predictors, encodings, model_family=model_kind)
-    if is_tree_kind(model_kind):
+    specs = resolve_specs(
+        frame,
+        predictors,
+        encodings,
+        model_family=model_kind if raw_features else "",
+    )
+    if raw_features:
         train_idx, test_idx = _split_indices(frame.height, y_array, validation, seed, classification)
         encoders = fit_encoders(
             frame,
@@ -278,8 +306,8 @@ def _prepare(
         )
     if any(spec.encoding == NONE for spec in specs):
         raise ValueError(
-            "The 'None (no encoding)' option is only available for tree-based models; "
-            "choose an encoding for this model."
+            "The 'None (no encoding)' option is only available for the YDF tree backend; "
+            "choose an encoding for scikit-learn models."
         )
     numeric_predictors = [spec.column for spec in specs if spec.role == "continuous"]
     categorical_predictors = [spec.column for spec in specs if spec.role != "continuous"]
@@ -1255,8 +1283,36 @@ def _outcome_table(name: str, train_metrics: dict[str, float], test_metrics: dic
     )
 
 
-def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
-    if kind in {"cart", "random_forest", "xgboost"}:
+def _hist_max_features(value: Any) -> float | int | str:
+    if value is None:
+        return 1.0
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"", "auto", "all", "none"}:
+            return 1.0
+        if text in {"sqrt", "log2"}:
+            return text
+        try:
+            value = float(text)
+        except (TypeError, ValueError):
+            return 1.0
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    if number <= 0:
+        return 1.0
+    return min(1.0, number)
+
+
+def _model_wrapper(
+    kind: str,
+    classification: bool,
+    params: dict[str, Any],
+    backend: str = DEFAULT_BACKEND,
+):
+    backend = _normalize_backend(backend)
+    if is_tree_kind(kind):
         if kind == "random_forest":
             split_criterion = params.get("split_criterion")
             allowed = (
@@ -1267,7 +1323,73 @@ def _model_wrapper(kind: str, classification: bool, params: dict[str, Any]):
             if split_criterion is not None and split_criterion not in allowed:
                 task = "classification" if classification else "regression"
                 raise ValueError(f"Split criterion '{split_criterion}' is not supported for {task}.")
-        return YDFEstimator(kind, classification, params)
+        if backend == "ydf":
+            return YDFEstimator(kind, classification, params)
+        if kind == "cart":
+            if classification:
+                return DecisionTreeClassifier(
+                    max_depth=params.get("max_depth"),
+                    min_samples_leaf=params.get("min_leaf", 1),
+                    ccp_alpha=params.get("cp", 0.0),
+                    class_weight=params.get("class_weight"),
+                    random_state=params.get("seed", 42),
+                )
+            return DecisionTreeRegressor(
+                max_depth=params.get("max_depth"),
+                min_samples_leaf=params.get("min_leaf", 1),
+                ccp_alpha=params.get("cp", 0.0),
+                random_state=params.get("seed", 42),
+            )
+        if kind == "random_forest":
+            common: dict[str, Any] = dict(
+                n_estimators=max(1, int(params.get("trees", 100) or 100)),
+                max_depth=params.get("max_depth"),
+                min_samples_leaf=max(1, int(params.get("min_leaf", 1) or 1)),
+                random_state=params.get("seed", 42),
+                n_jobs=configured_workers(),
+            )
+            max_features = params.get("max_features", params.get("mtry", "auto"))
+            if max_features is None:
+                common["max_features"] = None
+            elif isinstance(max_features, str):
+                text = max_features.strip().lower()
+                if text in {"sqrt", "log2"}:
+                    common["max_features"] = text
+                elif text in {"all", "none", ""}:
+                    common["max_features"] = None
+                elif text != "auto":
+                    try:
+                        common["max_features"] = int(text)
+                    except ValueError:
+                        pass
+            else:
+                common["max_features"] = max_features
+            if classification:
+                common["class_weight"] = params.get("class_weight")
+            split_criterion = params.get("split_criterion")
+            if split_criterion is not None:
+                common["criterion"] = split_criterion
+            return RandomForestClassifier(**common) if classification else RandomForestRegressor(**common)
+        if kind == "xgboost":
+            depth = params.get("max_depth")
+            if depth is None:
+                depth = params.get("boost_depth", 3)
+            common = dict(
+                max_iter=max(1, int(params.get("rounds", 100) or 100)),
+                max_depth=None if depth is None else max(1, int(depth)),
+                learning_rate=float(params.get("learning_rate", 0.1)),
+                max_features=_hist_max_features(params.get("colsample", 1.0)),
+                min_samples_leaf=max(
+                    1,
+                    int(round(float(params.get("min_child_weight", 1.0) or 1.0))),
+                ),
+                l2_regularization=max(0.0, float(params.get("reg_lambda", 0.0) or 0.0)),
+                random_state=params.get("seed", 42),
+            )
+            if classification:
+                common["class_weight"] = params.get("class_weight")
+                return HistGradientBoostingClassifier(**common)
+            return HistGradientBoostingRegressor(**common)
     if kind == "svm":
         gamma = params.get("gamma", "scale")
         if isinstance(gamma, (int, float)) and (not np.isfinite(gamma) or gamma <= 0):
@@ -1323,9 +1445,11 @@ def _run_model(
     class_weight: str | None = None,
     learning_curve: bool = False,
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
+    backend: str = DEFAULT_BACKEND,
 ) -> AnalysisResult:
     threshold = _validate_threshold(threshold)
     imputation = _normalize_imputation(imputation)
+    backend = _normalize_backend(backend)
     if class_weight not in (None, "balanced"):
         raise ValueError("Class weights must be None or Balanced.")
     (
@@ -1350,13 +1474,14 @@ def _run_model(
         seed,
         encodings=encodings,
         model_kind=kind,
+        backend=backend,
     )
     X_train = _take_rows(X, train_idx)
     X_test = _take_rows(X, test_idx)
     y_train, y_test = y[train_idx], y[test_idx]
     model_params = {**params, "seed": seed}
     if class_weight == "balanced":
-        if kind == "xgboost":
+        if backend == "ydf" and kind == "xgboost":
             if classification and len(np.unique(y_train)) == 2:
                 positive = float(np.sum(y_train == 1))
                 negative = float(np.sum(y_train == 0))
@@ -1364,7 +1489,7 @@ def _run_model(
                     model_params["scale_pos_weight"] = negative / positive
         else:
             model_params["class_weight"] = "balanced"
-    model = _model_wrapper(kind, classification, model_params)
+    model = _model_wrapper(kind, classification, model_params, backend=backend)
     model.fit(X_train, y_train)
     train_matrix = _probability_matrix(model, X_train, classification)
     test_matrix = _probability_matrix(model, X_test, classification)
@@ -1390,6 +1515,7 @@ def _run_model(
         "threshold": threshold,
         "learning_curve": bool(learning_curve),
         "encodings": [spec.to_dict() for spec in specs],
+        "backend": backend,
         **params,
     }
     if class_weight:
@@ -1535,6 +1661,7 @@ def cart(
     class_weight: str | None = None,
     learning_curve: bool = False,
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
+    backend: str = DEFAULT_BACKEND,
 ) -> AnalysisResult:
     return _run_model(
         "cart",
@@ -1551,6 +1678,7 @@ def cart(
         class_weight=class_weight,
         learning_curve=learning_curve,
         encodings=encodings,
+        backend=backend,
     )
 
 
@@ -1572,6 +1700,7 @@ def random_forest(
     class_weight: str | None = None,
     learning_curve: bool = False,
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
+    backend: str = DEFAULT_BACKEND,
 ) -> AnalysisResult:
     if mtry is not None:
         max_features = mtry
@@ -1591,6 +1720,7 @@ def random_forest(
         class_weight=class_weight,
         learning_curve=learning_curve,
         encodings=encodings,
+        backend=backend,
     )
 
 
@@ -1649,6 +1779,7 @@ def xgboost_model(
     class_weight: str | None = None,
     learning_curve: bool = False,
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
+    backend: str = DEFAULT_BACKEND,
 ) -> AnalysisResult:
     return _run_model(
         "xgboost",
@@ -1675,6 +1806,7 @@ def xgboost_model(
         class_weight=class_weight,
         learning_curve=learning_curve,
         encodings=encodings,
+        backend=backend,
     )
 
 
@@ -1710,9 +1842,11 @@ def automl(
     class_weight: str | None = None,
     learning_curve: bool = False,
     encodings: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
+    backend: str = DEFAULT_BACKEND,
 ) -> AnalysisResult:
     threshold = _validate_threshold(threshold)
     imputation = _normalize_imputation(imputation)
+    backend = _normalize_backend(backend)
     if class_weight not in (None, "balanced"):
         raise ValueError("Class weights must be None or Balanced.")
     (
@@ -1737,6 +1871,7 @@ def automl(
         seed,
         encodings=encodings,
         model_kind="automl",
+        backend=backend,
     )
     X_train, X_test, y_train, y_test = _take_rows(X, train_idx), _take_rows(X, test_idx), y[train_idx], y[test_idx]
     balanced = class_weight == "balanced"
@@ -1753,20 +1888,23 @@ def automl(
         "reg_alpha": reg_alpha,
         "seed": seed,
     }
-    if balanced and classification and len(np.unique(y_train)) == 2:
-        positive = float(np.sum(y_train == 1))
-        negative = float(np.sum(y_train == 0))
-        if positive > 0:
-            xgb_params["scale_pos_weight"] = negative / positive
+    if balanced:
+        if backend == "ydf" and classification and len(np.unique(y_train)) == 2:
+            positive = float(np.sum(y_train == 1))
+            negative = float(np.sum(y_train == 0))
+            if positive > 0:
+                xgb_params["scale_pos_weight"] = negative / positive
+        else:
+            xgb_params["class_weight"] = "balanced"
     if rf_mtry is not None:
         rf_max_features = rf_mtry
     candidates = {
-        "Decision Tree": _model_wrapper("cart", classification, {"max_depth": max_depth, "cp": cp, "seed": seed, "class_weight": cart_weight}),
-        "Random Forest": _model_wrapper("random_forest", classification, {"trees": rf_trees, "max_features": rf_max_features, "min_leaf": rf_min_leaf, "seed": seed, "class_weight": forest_weight}),
-        "Neural Network": _model_wrapper("neural", classification, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver, "seed": seed}),
+        "Decision Tree": _model_wrapper("cart", classification, {"max_depth": max_depth, "cp": cp, "seed": seed, "class_weight": cart_weight}, backend=backend),
+        "Random Forest": _model_wrapper("random_forest", classification, {"trees": rf_trees, "max_features": rf_max_features, "min_leaf": rf_min_leaf, "seed": seed, "class_weight": forest_weight}, backend=backend),
+        "Neural Network": _model_wrapper("neural", classification, {"hidden": hidden, "decay": decay, "max_iter": max_iter, "activation": activation, "solver": solver, "seed": seed}, backend=backend),
     }
     try:
-        candidates["Gradient Boosting"] = _model_wrapper("xgboost", classification, xgb_params)
+        candidates["Gradient Boosting"] = _model_wrapper("xgboost", classification, xgb_params, backend=backend)
     except Exception:
         pass
     if folds < 2:
@@ -1856,6 +1994,7 @@ def automl(
         "threshold": threshold,
         "learning_curve": bool(learning_curve),
         "encodings": [spec.to_dict() for spec in specs],
+        "backend": backend,
     }
     if class_weight:
         result_params["class_weight"] = class_weight

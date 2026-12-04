@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from statstudio.stats import encoding, predictive
+from statstudio.stats import encoding, forest_backend, predictive
 
 
 def test_detect_role_and_encoding_suggestions():
@@ -87,7 +87,7 @@ def test_target_encoding_is_out_of_fold_for_training_rows():
     assert values[5] == pytest.approx(5.5)
 
 
-def test_tree_models_default_to_no_encoding():
+def test_tree_models_use_encoding_by_default():
     rng = np.random.default_rng(3)
     n = 80
     frame = pl.DataFrame(
@@ -99,10 +99,31 @@ def test_tree_models_default_to_no_encoding():
     )
     result = predictive.cart(frame, "y", ["x", "cat"], validation=20)
     session = result.prediction_session
+    assert session.grouping == {"x": ["x"], "cat": ["cat_b", "cat_c"]}
+    assert set(session.encoders) == {"x", "cat"}
+    assert [spec.column for spec in session.specs] == ["x", "cat"]
+    assert result.params["encodings"][1]["encoding"] != encoding.NONE
+    assert result.params["backend"] == "sklearn"
+
+
+@pytest.mark.skipif(not forest_backend.supported(), reason="YDF backend unavailable")
+def test_tree_models_use_no_encoding_with_ydf_backend():
+    rng = np.random.default_rng(3)
+    n = 80
+    frame = pl.DataFrame(
+        {
+            "x": rng.normal(size=n),
+            "cat": rng.choice(["a", "b", "c"], size=n),
+            "y": rng.normal(size=n),
+        }
+    )
+    result = predictive.cart(frame, "y", ["x", "cat"], validation=20, backend="ydf")
+    session = result.prediction_session
     assert session.grouping == {"x": ["x"], "cat": ["cat"]}
     assert set(session.encoders) == {"x", "cat"}
     assert [spec.column for spec in session.specs] == ["x", "cat"]
     assert result.params["encodings"][1]["encoding"] == encoding.NONE
+    assert result.params["backend"] == "ydf"
 
 
 def test_predictive_groups_encoded_importance_by_original_variable():
@@ -154,7 +175,7 @@ def test_multiclass_target_encoding_uses_numeric_codes():
 def test_non_tree_models_reject_no_encoding():
     rng = np.random.default_rng(1)
     frame = pl.DataFrame({"cat": rng.choice(["a", "b"], size=30), "y": rng.normal(size=30)})
-    with pytest.raises(ValueError, match="only available for tree-based models"):
+    with pytest.raises(ValueError, match="YDF tree backend"):
         predictive.neural_network(
             frame,
             "y",
