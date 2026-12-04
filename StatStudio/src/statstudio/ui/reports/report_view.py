@@ -255,6 +255,31 @@ class CopyableTableWidget(QTableWidget):
         self.build_context_menu().exec(event.globalPos())
 
 
+def _refresh_layout_chain(widget: QWidget) -> None:
+    """Propagate a size-hint change through nested splitters/layouts.
+
+    A plot canvas is wrapped in several layout containers inside a scroll
+    area.  Changing its fixed size updates local geometries, but Qt does not
+    always recompute the scroll area's content size until an ancestor is
+    explicitly invalidated.  Without this the first horizontal resize leaves
+    the canvas clipped and no scrollbar appears.
+    """
+    current: QWidget | None = widget
+    while current is not None:
+        current.updateGeometry()
+        current = current.parentWidget()
+
+
+def _ensure_handle_visible(widget: QWidget) -> None:
+    """Scroll the enclosing report so a resize handle stays reachable."""
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QScrollArea):
+            parent.ensureWidgetVisible(widget, 24, 24)
+            return
+        parent = parent.parentWidget()
+
+
 class PlotResizeHandle(QWidget):
     """Thin draggable handle that changes a plot canvas's height."""
 
@@ -271,6 +296,7 @@ class PlotResizeHandle(QWidget):
     def apply_height(self, height: int) -> None:
         height = max(180, min(1600, int(height)))
         self._target.setFixedHeight(height)
+        _refresh_layout_chain(self._target)
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton:
@@ -289,7 +315,9 @@ class PlotResizeHandle(QWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
-        self._start_y = None
+        if self._start_y is not None:
+            self._start_y = None
+            _ensure_handle_visible(self)
         super().mouseReleaseEvent(event)
 
 
@@ -313,6 +341,7 @@ class PlotWidthHandle(QWidget):
             self._target._statstudio_fixed_width = width
         except Exception:
             pass
+        _refresh_layout_chain(self._target)
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton:
@@ -331,7 +360,9 @@ class PlotWidthHandle(QWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
-        self._start_x = None
+        if self._start_x is not None:
+            self._start_x = None
+            _ensure_handle_visible(self)
         super().mouseReleaseEvent(event)
 
 
@@ -1321,7 +1352,11 @@ class ReportView(QWidget):
             details.setVisible(visible)
         splitter = entry.get("splitter")
         if splitter is not None:
-            splitter.setSizes([520, 260] if visible else [1, 0])
+            changed = entry.get("_details_visible") != visible
+            if changed or not entry.get("_details_initialized"):
+                splitter.setSizes([520, 260] if visible else [1, 0])
+                entry["_details_visible"] = visible
+                entry["_details_initialized"] = True
 
     def _request_subset(self, plot) -> None:
         if self.create_subset is not None:

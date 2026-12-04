@@ -77,6 +77,47 @@ def test_plot_has_horizontal_resize_handle(app):
         view.deleteLater()
 
 
+def test_horizontal_resize_updates_scroll_area_and_repeats(app):
+    view, _result, _frame = _histogram_view(app)
+    try:
+        view.resize(640, 480)
+        view.show()
+        app.processEvents()
+        entry = view._plot_views[0]
+        handle = entry["width_handle"]
+        canvas = entry["canvas"]
+        handle.apply_width(1200)
+        app.processEvents()
+        assert canvas.width() == 1200
+        assert view.scroll.horizontalScrollBar().maximum() > 0
+        handle.apply_width(1500)
+        app.processEvents()
+        assert canvas.width() == 1500
+        assert view.content.minimumSizeHint().width() >= 1500
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_details_splitter_resize_survives_detail_updates(app):
+    view, _result, _frame = _histogram_view(app)
+    try:
+        view.resize(1400, 700)
+        view.show()
+        app.processEvents()
+        entry = view._plot_views[0]
+        splitter = entry["splitter"]
+        splitter.setSizes([400, 900])
+        app.processEvents()
+        resized = splitter.sizes()
+        view._update_details(entry)
+        app.processEvents()
+        assert splitter.sizes() == resized
+    finally:
+        view.close()
+        view.deleteLater()
+
+
 def test_bins_slider_updates_plot_and_reports_change(app):
     changes: list = []
     view, result, _frame = _histogram_view(app, changes)
