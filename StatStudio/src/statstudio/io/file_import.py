@@ -143,11 +143,57 @@ def _detect_encoding(path: Path) -> str | None:
     return None
 
 
+def _is_schema_parse_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return "csv parsing" in message or (
+        "could not parse" in message and "dtype" in message
+    )
+
+
+def _rewind_source(source: Any) -> None:
+    seek = getattr(source, "seek", None)
+    if callable(seek):
+        try:
+            seek(0)
+        except (OSError, ValueError):
+            pass
+
+
+def _read_csv_with_inference_retry(source: Any, kwargs: dict[str, Any]) -> pl.DataFrame:
+    """Read CSV data, retrying with full-file inference on type conflicts.
+
+    Polars infers a schema from a limited sample by default.  A column that
+    looks numeric in the sample can then fail when a later row contains a
+    decimal, a missing-value token, or whitespace.  Retry those cases with
+    full-file inference so the whole column gets the correct dtype.
+    """
+
+    def read(infer_schema_length: int | None) -> pl.DataFrame:
+        _rewind_source(source)
+        options = dict(kwargs)
+        options["infer_schema_length"] = infer_schema_length
+        return pl.read_csv(source, **options)
+
+    try:
+        return read(10000)
+    except Exception as exc:
+        if not _is_schema_parse_error(exc):
+            raise
+        try:
+            return read(None)
+        except Exception as retry_exc:
+            raise FileImportError(
+                "Could not parse CSV data. The file may mix text and numbers, "
+                "use unexpected missing-value tokens, or contain thousands separators. "
+                "Try adjusting the delimiter, encoding, or missing-value tokens in the "
+                f"CSV import options. Details: {retry_exc}"
+            ) from retry_exc
+
+
 def _read_csv_frame(source: Any, options: CSVOptions, separator: str, encoding: str | None) -> pl.DataFrame:
     kwargs: dict[str, Any] = {
         "separator": separator,
         "has_header": options.header is not None,
-        "infer_schema_length": 10000,
         "decimal_comma": options.decimal == ",",
     }
     if options.header:
@@ -156,7 +202,7 @@ def _read_csv_frame(source: Any, options: CSVOptions, separator: str, encoding: 
         kwargs["null_values"] = list(options.na_values)
     if encoding is not None:
         kwargs["encoding"] = encoding
-    frame = pl.read_csv(source, **kwargs)
+    frame = _read_csv_with_inference_retry(source, kwargs)
     if options.header is None:
         frame = frame.rename({column: f"Column {index + 1}" for index, column in enumerate(frame.columns)})
     return _convert_date_columns(frame)
@@ -184,6 +230,8 @@ def _read_csv(path: Path, options: CSVOptions) -> pl.DataFrame:
         return _read_csv_frame(io.StringIO(text), options, separator, None)
     except UnicodeError:
         pass
+    except FileImportError:
+        raise
     except Exception as exc:
         raise FileImportError(f"Could not read {path.name}: {exc}") from exc
     try:
@@ -291,7 +339,9 @@ def _scan_csv(path: Path, options: CSVOptions) -> pl.LazyFrame | None:
     kwargs: dict[str, Any] = {
         "separator": separator,
         "has_header": options.header is not None,
-        "infer_schema_length": 10000,
+        # Lazy scans cannot recover from a late type conflict, so inspect the
+        # whole file when inferring the schema.
+        "infer_schema_length": None,
         "decimal_comma": options.decimal == ",",
     }
     if options.header:
@@ -368,11 +418,9 @@ def parse_clipboard_frame(text: str, delimiter: str | None = None, header: bool 
     if len(separator) != 1:
         separator = separator[0] if separator else ","
     try:
-        frame = pl.read_csv(
+        frame = _read_csv_with_inference_retry(
             io.StringIO(text),
-            separator=separator,
-            has_header=header,
-            infer_schema_length=10000,
+            {"separator": separator, "has_header": header},
         )
     except Exception as exc:
         raise FileImportError(f"Could not parse clipboard data: {exc}") from exc

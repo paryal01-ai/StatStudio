@@ -163,6 +163,59 @@ def test_read_file_uses_cp1252_fallback_with_warning(tmp_path):
     assert table.data["name"].tolist() == ["\u00e9"]
 
 
+def _write_late_type_csv(path, last_value):
+    lines = ["value"] + [str(index) for index in range(10_000)] + [last_value]
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def test_csv_late_decimal_uses_full_schema_inference(tmp_path):
+    from statstudio.core import dtypes
+
+    path = _write_late_type_csv(tmp_path / "late.csv", "1.5")
+    table = read_file(path)
+    assert dtypes.is_float(table.data["value"].dtype)
+    assert table.data["value"].to_list()[-1] == 1.5
+
+
+def test_csv_late_missing_token_uses_full_schema_inference(tmp_path):
+    from statstudio.core import dtypes
+
+    path = _write_late_type_csv(tmp_path / "late_missing.csv", "NA")
+    table = read_file(path)
+    assert dtypes.is_string(table.data["value"].dtype)
+    assert table.data["value"].to_list()[-1] == "NA"
+
+
+def test_lazy_csv_late_type_change_uses_full_schema_inference(tmp_path, monkeypatch):
+    import statstudio.io.file_import as file_import
+    from statstudio.core import dtypes
+
+    monkeypatch.setattr(file_import, "LAZY_IMPORT_BYTES", 0)
+    path = _write_late_type_csv(tmp_path / "late_lazy.csv", "1.5")
+    table = read_file(path)
+    assert table._lazy is not None
+    assert dtypes.is_float(table.data["value"].dtype)
+    assert table.data["value"].to_list()[-1] == 1.5
+
+
+def test_clipboard_late_type_change_uses_full_schema_inference():
+    from statstudio.core import dtypes
+
+    text = "\n".join(["value"] + [str(index) for index in range(10_000)] + ["NA"])
+    frame = parse_clipboard_frame(text)
+    assert dtypes.is_string(frame["value"].dtype)
+
+
+def test_read_file_handles_windows_bom_and_crlf(tmp_path):
+    path = tmp_path / "windows.csv"
+    path.write_bytes("\ufeffa,b\r\n1,x\r\n2,y\r\n".encode("utf-8"))
+    table = read_file(path)
+    assert table.columns == ["a", "b"]
+    assert table.data["a"].to_list() == [1, 2]
+    assert table.data["b"].to_list() == ["x", "y"]
+
+
 def test_read_clipboard_wraps_errors(monkeypatch):
     import statstudio.io.file_import as file_import
 
